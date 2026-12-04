@@ -1,0 +1,177 @@
+import AppKit
+
+// The boundary of the editor (ADR-006). The rest of the app uses only the types in this file.
+// No code outside this package uses NSTextView, TextKit, or NSAttributedString of the editor.
+// A different engine replaces only the code behind `NoteEditor`, and it must pass the same tests.
+
+/// A change of the text, in UTF-16 units: replace `delete` units at `at` with `insert`.
+/// It is the same as `TextChange.splice` of the core, so the app saves it with no conversion.
+public struct TextSplice: Equatable, Sendable {
+    public var at: Int
+    public var delete: Int
+    public var insert: String
+
+    public init(at: Int, delete: Int, insert: String) {
+        self.at = at
+        self.delete = delete
+        self.insert = insert
+    }
+}
+
+/// A selection in UTF-16 units. A length of 0 is the cursor.
+public struct EditorSelection: Equatable, Sendable {
+    public var location: Int
+    public var length: Int
+
+    public init(location: Int, length: Int = 0) {
+        self.location = location
+        self.length = length
+    }
+
+    public init(_ r: NSRange) { self.init(location: r.location, length: r.length) }
+    public var range: NSRange { NSRange(location: location, length: length) }
+}
+
+/// The top or the bottom edge of the text.
+public enum EditorEdge: Sendable { case top, bottom }
+
+/// Keys that the owner of the editor can take, for example the outliner of phase 2 (ADR-008).
+public enum EditorKey: Sendable { case returnKey, backspaceAtStart, tab, shiftTab, escape }
+
+/// The editor commands. Each one is one step of undo.
+public enum EditorCommand: Equatable, Sendable {
+    case bold, italic, code, strikethrough, link
+    /// A heading of level 1 to 6 on each selected line; the same level again or 0 removes it.
+    case heading(Int)
+    /// Makes each selected line a task, or a task a normal line again.
+    case task
+    /// Changes an open task to done and a done task to open.
+    case toggleDone
+    case quote, bulletList
+    case undo, redo
+}
+
+/// Input as the user gives it, for the tests and the benchmarks of the protocol.
+public enum EditorInput: Sendable {
+    case type(String)
+    case returnKey, backspace, tab, shiftTab, escape, up, down
+}
+
+/// A color in sRGB, so that the theme has no type of one engine.
+public struct EditorColor: Equatable, Sendable {
+    public var red, green, blue, alpha: Double
+
+    public init(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double = 1) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+
+    public init(gray: Double, alpha: Double = 1) { self.init(gray, gray, gray, alpha) }
+}
+
+/// The colors and fonts of the editor. Grayscale with one accent (principle 6).
+public struct EditorTheme: Equatable, Sendable {
+    /// The font family for text. If it cannot load, the editor uses SF Pro.
+    public var textFamily: String
+    /// The font family for code. If it cannot load, the editor uses SF Mono.
+    public var monoFamily: String
+    public var background: EditorColor
+    public var text: EditorColor
+    /// Quotes, code blocks, and done tasks.
+    public var secondary: EditorColor
+    /// The Markdown characters.
+    public var syntax: EditorColor
+    /// Links, tags, task marks, and the cursor.
+    public var accent: EditorColor
+
+    public init(textFamily: String, monoFamily: String, background: EditorColor, text: EditorColor,
+                secondary: EditorColor, syntax: EditorColor, accent: EditorColor) {
+        self.textFamily = textFamily
+        self.monoFamily = monoFamily
+        self.background = background
+        self.text = text
+        self.secondary = secondary
+        self.syntax = syntax
+        self.accent = accent
+    }
+
+    public static let light = EditorTheme(
+        textFamily: "IBM Plex Sans", monoFamily: "IBM Plex Mono",
+        background: EditorColor(0.98, 0.975, 0.965), text: EditorColor(gray: 0.17),
+        secondary: EditorColor(gray: 0.42), syntax: EditorColor(gray: 0.66), accent: EditorColor(0.15, 0.39, 0.78))
+
+    public static let dark = EditorTheme(
+        textFamily: "IBM Plex Sans", monoFamily: "IBM Plex Mono",
+        background: EditorColor(gray: 0.11), text: EditorColor(gray: 0.88),
+        secondary: EditorColor(gray: 0.62), syntax: EditorColor(gray: 0.42), accent: EditorColor(0.45, 0.65, 1.0))
+}
+
+/// The reading settings of principle 6.
+public struct ReadingSettings: Equatable, Sendable {
+    /// The size of the text font in points.
+    public var fontSize: Double
+    /// The line height as a multiple of the font size.
+    public var lineHeight: Double
+    /// The maximum line width in characters; nil uses the full width.
+    public var lineWidth: Int?
+
+    public init(fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72) {
+        self.fontSize = fontSize
+        self.lineHeight = lineHeight
+        self.lineWidth = lineWidth
+    }
+}
+
+/// The owner of an editor: the note window, or a row of the outliner.
+@MainActor
+public protocol NoteEditorDelegate: AnyObject {
+    /// The text changed. Take the changes with `takeChanges()` and save them in the background.
+    func editorTextDidChange(_ editor: any NoteEditor)
+    /// The cursor tries to leave at an edge. `x` is its horizontal position in the text.
+    /// Return true if the owner moved the focus; false keeps the default behaviour.
+    func editor(_ editor: any NoteEditor, leaveAt edge: EditorEdge, x: Double) -> Bool
+    /// Return true if the owner handled the key; false keeps the default behaviour.
+    func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool
+}
+
+public extension NoteEditorDelegate {
+    func editorTextDidChange(_ editor: any NoteEditor) {}
+    func editor(_ editor: any NoteEditor, leaveAt edge: EditorEdge, x: Double) -> Bool { false }
+    func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool { false }
+}
+
+/// A Markdown editor for one text.
+@MainActor
+public protocol NoteEditor: AnyObject {
+    /// The view to put in a window.
+    var view: NSView { get }
+    var delegate: (any NoteEditorDelegate)? { get set }
+    /// Shows the text with the cursor at `location`, which is on the screen. Clears the undo
+    /// history and the changes.
+    func open(_ text: String, at location: Int)
+    /// The full text now.
+    var text: String { get }
+    /// The changes since the last call or since `open`, in order.
+    func takeChanges() -> [TextSplice]
+    var selection: EditorSelection { get set }
+    func perform(_ command: EditorCommand)
+    var theme: EditorTheme { get set }
+    var reading: ReadingSettings { get set }
+    /// Makes the editor the target of the keyboard.
+    func focus()
+    /// Puts the cursor on the first or the last line, at the horizontal position `x`.
+    func placeCaret(at edge: EditorEdge, x: Double)
+
+    // For the tests and the benchmarks of the protocol.
+
+    /// Gives the input as if the user typed it.
+    func simulate(_ input: EditorInput)
+    /// Does the layout and the display now.
+    func flush()
+    /// True if the location is in the visible part of the editor.
+    func isVisible(_ location: Int) -> Bool
+    /// The style names of the styler at the location.
+    func styles(at location: Int) -> Set<StyleName>
+}

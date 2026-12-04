@@ -1,0 +1,86 @@
+import AppKit
+import ChaozEditor
+import Testing
+
+/// The editor benchmarks of principle 1 (ADR-006), through the protocol. Run them in release
+/// on the reference Mac of F005. CHAOZ_BENCH_SCALE multiplies each budget, for example 0.01 to
+/// see that a broken budget fails.
+@MainActor
+@Suite(.serialized) struct BenchmarkTests {
+    static let note = testNote(words: 100_000, longParagraphWords: 2_000)
+    static let scale = Double(ProcessInfo.processInfo.environment["CHAOZ_BENCH_SCALE"] ?? "") ?? 1
+
+    func ms(_ f: () -> Void) -> Double {
+        let t = CACurrentMediaTime()
+        f()
+        return (CACurrentMediaTime() - t) * 1000
+    }
+
+    func report(_ name: String, _ samples: [Double], budget: Double) -> Double {
+        let s = samples.sorted()
+        let p99 = s[min(s.count - 1, Int((Double(s.count - 1) * 0.99).rounded()))]
+        print(String(format: "bench: %@: median %.2f ms, p99 %.2f ms, max %.2f ms, budget %.1f ms",
+                     name, s[s.count / 2], p99, s.last!, budget * Self.scale))
+        return p99
+    }
+
+    /// A new editor in a window, as the app opens a note. Fonts are loaded before, as at the
+    /// cold start of the app.
+    func editor() -> Host {
+        let h = Host(makeEditor(), size: NSSize(width: 900, height: 1000))
+        h.editor.open("warm **up**", at: 0)
+        h.editor.flush()
+        return h
+    }
+
+    @Test func openANoteOf100000WordsAtItsStart() {
+        var samples: [Double] = []
+        for _ in 0..<5 {
+            let h = editor()
+            samples.append(ms {
+                h.editor.open(Self.note.0, at: 0)
+                h.editor.flush()
+            })
+            #expect(h.editor.isVisible(0))
+            h.close()
+        }
+        #expect(report("open a note of 100,000 words at its start", samples, budget: 50) <= 50 * Self.scale)
+    }
+
+    @Test func openANoteOf100000WordsInTheMiddle() {
+        let text = Self.note.0
+        let length = (text as NSString).length
+        var samples: [Double] = []
+        for frac in [0.25, 0.5, 0.75, 0.9, 0.5] {
+            let h = editor()
+            let target = Int(Double(length) * frac)
+            samples.append(ms {
+                h.editor.open(text, at: target)
+                h.editor.flush()
+            })
+            #expect(h.editor.isVisible(target), "the target at \(frac) is on the screen")
+            h.close()
+        }
+        #expect(report("open a note of 100,000 words in the middle", samples, budget: 50) <= 50 * Self.scale)
+    }
+
+    @Test func typeInTheMiddleOfAParagraphOf2000Words() {
+        let (text, longAt) = Self.note
+        let h = editor()
+        defer { h.close() }
+        let e = h.editor
+        // About 1,000 words into the paragraph of 2,000 words.
+        e.open(text, at: longAt + 7_000)
+        e.flush()
+        e.focus()
+        var samples: [Double] = []
+        for ch in "the quick brown fox writes a **bold** and *italic* note with `code` and #tag " {
+            samples.append(ms {
+                e.simulate(.type(String(ch)))
+                e.flush()
+            })
+        }
+        #expect(apply(e.takeChanges(), to: text) == e.text)
+        #expect(report("key press in a paragraph of 2,000 words", samples, budget: 16) <= 16 * Self.scale)
+    }
+}

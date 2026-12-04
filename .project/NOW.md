@@ -1,10 +1,9 @@
 # Now
 
 Focus:
-- F006 Editor protocol and TextKit 2 adapter with lazy Markdown styling
+- F007 Spike: hide the Markdown characters with correct cursor movement
 
 Next:
-- F007 Spike: hide the Markdown characters with correct cursor movement
 - F008 Palette for items and commands
 - F009 macOS app shell: note list, editor, autosave, themes
 - F010 Global shortcut for quick capture

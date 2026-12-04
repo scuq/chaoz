@@ -1,0 +1,100 @@
+//! The Markdown parser of the core: CommonMark with task lists, tables, and strikethrough (ADR-012).
+//!
+//! The parser is the truth for the structure of a text, for example tasks and named subitems
+//! (ADR-002). The styler of an editor is for the display only, and a test compares the two
+//! (ADR-006). Positions are in UTF-16 units, as in the editors.
+
+use pulldown_cmark::{Event, Options, Parser, Tag};
+
+/// The kind of a Markdown span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpanKind {
+    /// A heading of level 1 to 6.
+    Heading(u8),
+    Emphasis,
+    Strong,
+    Strikethrough,
+    /// Inline code, with its backticks.
+    Code,
+    /// A fenced or indented code block, with its fence lines.
+    CodeBlock,
+    /// A link, from `[` to `)`.
+    Link,
+    Quote,
+    ListItem,
+    /// The marker `[ ]` or `[x]` of a task list item.
+    Task { done: bool },
+    Table,
+}
+
+/// One span of the structure of a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Span {
+    /// The start in UTF-16 units.
+    pub start: usize,
+    /// The length in UTF-16 units.
+    pub len: usize,
+    pub kind: SpanKind,
+}
+
+/// The spans of the text, in the order of their start.
+pub fn spans(text: &str) -> Vec<Span> {
+    // UTF-16 offset of each byte offset at a character boundary.
+    let mut u16_at = vec![0usize; text.len() + 1];
+    let mut u = 0;
+    for (b, c) in text.char_indices() {
+        u16_at[b] = u;
+        u += c.len_utf16();
+    }
+    u16_at[text.len()] = u;
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
+    let mut out = Vec::new();
+    for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
+        let kind = match ev {
+            Event::Start(Tag::Heading { level, .. }) => SpanKind::Heading(level as u8),
+            Event::Start(Tag::Emphasis) => SpanKind::Emphasis,
+            Event::Start(Tag::Strong) => SpanKind::Strong,
+            Event::Start(Tag::Strikethrough) => SpanKind::Strikethrough,
+            Event::Start(Tag::CodeBlock(_)) => SpanKind::CodeBlock,
+            Event::Start(Tag::Link { .. }) => SpanKind::Link,
+            Event::Start(Tag::BlockQuote(_)) => SpanKind::Quote,
+            Event::Start(Tag::Item) => SpanKind::ListItem,
+            Event::Start(Tag::Table(_)) => SpanKind::Table,
+            Event::Code(_) => SpanKind::Code,
+            Event::TaskListMarker(done) => SpanKind::Task { done },
+            _ => continue,
+        };
+        let (s, e) = (u16_at[r.start], u16_at[r.end]);
+        out.push(Span { start: s, len: e - s, kind });
+    }
+    out.sort_by_key(|s| s.start);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find(text: &str, kind: SpanKind) -> Vec<String> {
+        let u: Vec<u16> = text.encode_utf16().collect();
+        spans(text)
+            .into_iter()
+            .filter(|s| s.kind == kind)
+            .map(|s| String::from_utf16(&u[s.start..s.start + s.len]).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn spans_cover_their_marks_in_utf16() {
+        let t = "## Tö **do** 😀 *it*\n\n- [x] `a` ~~b~~ [c](d)\n\n> q\n\n```\nx\n```\n";
+        assert_eq!(find(t, SpanKind::Heading(2)), ["## Tö **do** 😀 *it*\n"]);
+        assert_eq!(find(t, SpanKind::Strong), ["**do**"]);
+        assert_eq!(find(t, SpanKind::Emphasis), ["*it*"]);
+        assert_eq!(find(t, SpanKind::Task { done: true }), ["[x]"]);
+        assert_eq!(find(t, SpanKind::Code), ["`a`"]);
+        assert_eq!(find(t, SpanKind::Strikethrough), ["~~b~~"]);
+        assert_eq!(find(t, SpanKind::Link), ["[c](d)"]);
+        assert_eq!(find(t, SpanKind::Quote), ["> q\n"]);
+        assert_eq!(find(t, SpanKind::CodeBlock), ["```\nx\n```"]);
+    }
+}

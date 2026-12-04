@@ -19,10 +19,15 @@ You need Rust 1.90 or later. For the Swift package, you need Xcode 27 on a Mac w
 cargo test --workspace
 scripts/build-swift-core.sh
 swift test --package-path app/ChaozCore
+swift test -c release --package-path app/ChaozEditor
 ```
 
 `scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
 Run it again after each change in `core/` or `ffi/`.
+
+`app/ChaozEditor` is the Markdown editor (ADR-006). Its tests include the editor benchmarks of
+principle 1, so run them in release on the reference Mac. To see that a broken budget fails the
+tests, set `CHAOZ_BENCH_SCALE=0.01`.
 
 ## Command-line tool
 

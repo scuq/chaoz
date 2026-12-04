@@ -141,6 +141,57 @@ pub struct SearchHit {
     pub snippet_length: u32,
 }
 
+/// The kind of a Markdown span of the core parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SpanKind {
+    Heading { level: u8 },
+    Emphasis,
+    Strong,
+    Strikethrough,
+    Code,
+    CodeBlock,
+    Link,
+    Quote,
+    ListItem,
+    Task { done: bool },
+    Table,
+}
+
+/// One span of the structure of a Markdown text. Positions are in UTF-16 units.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct MarkdownSpan {
+    pub start: u32,
+    pub length: u32,
+    pub kind: SpanKind,
+}
+
+/// The structure of a Markdown text, from the parser of the core (ADR-012). The editor styler
+/// is for the display; this is the truth for tasks and named subitems.
+#[uniffi::export]
+pub fn markdown_spans(text: String) -> Vec<MarkdownSpan> {
+    use core::markdown::SpanKind as K;
+    core::markdown::spans(&text)
+        .into_iter()
+        .map(|s| MarkdownSpan {
+            start: s.start as u32,
+            length: s.len as u32,
+            kind: match s.kind {
+                K::Heading(level) => SpanKind::Heading { level },
+                K::Emphasis => SpanKind::Emphasis,
+                K::Strong => SpanKind::Strong,
+                K::Strikethrough => SpanKind::Strikethrough,
+                K::Code => SpanKind::Code,
+                K::CodeBlock => SpanKind::CodeBlock,
+                K::Link => SpanKind::Link,
+                K::Quote => SpanKind::Quote,
+                K::ListItem => SpanKind::ListItem,
+                K::Task { done } => SpanKind::Task { done },
+                K::Table => SpanKind::Table,
+            },
+        })
+        .collect()
+}
+
 /// The app implements this to know when items change, also by a change from another device later.
 #[uniffi::export(with_foreign)]
 pub trait StoreObserver: Send + Sync {

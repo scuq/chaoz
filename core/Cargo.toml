@@ -9,6 +9,7 @@ description = "The core of chaoz: store, tree, text merge, and search index."
 name = "chaoz_core"
 
 [dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
 loro = "1.20"
 rusqlite = { version = "0.43", features = ["bundled"] }
 thiserror = "2"

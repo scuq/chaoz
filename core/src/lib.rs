@@ -11,6 +11,7 @@ mod error;
 mod hlc;
 mod id;
 pub mod keys;
+pub mod markdown;
 mod search;
 mod store;
 
