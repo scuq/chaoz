@@ -38,6 +38,9 @@ scripts/build-swift-core.sh
 swift run -c release --package-path app/Chaoz
 ```
 
+Command-K opens the palette: type to find a note, or `>` and a word to find a command.
+Each command of the menus is in the palette with its key.
+
 ## Command-line tool
 
 `chaoz` reads and changes the same store as the app.

@@ -15,7 +15,9 @@ enum MainMenu {
 
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Note", action: #selector(AppDelegate.newNote(_:)), keyEquivalent: "n")
-        file.addItem(withTitle: "Find Notes", action: #selector(AppDelegate.findNotes(_:)), keyEquivalent: "k")
+        file.addItem(withTitle: "Open Palette", action: #selector(AppDelegate.openPalette(_:)), keyEquivalent: "k")
+        file.addItem(withTitle: "Search in Sidebar", action: #selector(AppDelegate.findNotes(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .shift]
         let delete = file.addItem(withTitle: "Move Note to Trash", action: #selector(AppDelegate.deleteNote(_:)), keyEquivalent: "\u{8}")
         delete.keyEquivalentModifierMask = [.command]
         file.addItem(.separator())

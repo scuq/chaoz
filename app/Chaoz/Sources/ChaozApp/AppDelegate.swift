@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var listRefresh: Timer?
     private var seenVersion: UInt64 = 0
     private var appearance: NSKeyValueObservation?
+    private var palette: Palette!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -62,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         window.setFrameAutosaveName("chaoz.main")
         window.makeKeyAndOrderFront(nil)
 
+        palette = Palette(model: PaletteModel(menu: NSApp.mainMenu ?? NSMenu()) { [weak self] q in
+            self?.paletteNotes(q) ?? []
+        })
+        palette.onOpenNote = { [weak self] n in self?.show(n.id, at: n.position, length: n.length) }
+
         appearance = NSApp.observe(\.effectiveAppearance, options: [.initial]) { [weak self] app, _ in
             let dark = app.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             MainActor.assumeIsolated { self?.editor.theme = dark ? .dark : .light }
@@ -92,15 +98,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
     // MARK: Notes
 
-    private func show(_ id: String) {
-        guard id != current else { return }
+    /// Opens the note, at a match if `length` is not 0, with the match selected.
+    private func show(_ id: String, at position: Int = 0, length: Int = 0) {
+        guard id != current || length > 0 else { return }
         saveChanges()
         // Wait for the saves in the queue, then read the note.
         guard let item = queue.sync(execute: { try? store.get(id: id) }) else { return }
         current = id
-        editor.open(item.text, at: 0)
+        editor.open(item.text, at: position)
+        if length > 0 { editor.selection = EditorSelection(location: position, length: length) }
         list.select(id)
         editor.focus()
+    }
+
+    /// The notes of the palette: the newest for an empty query, else the core search.
+    private func paletteNotes(_ query: String) -> [PaletteModel.Note] {
+        if query.trimmingCharacters(in: .whitespaces).isEmpty {
+            let ids = (try? store.recent(limit: 20)) ?? []
+            return ids.compactMap { id in
+                guard let item = try? store.get(id: id) else { return nil }
+                return PaletteModel.Note(id: id, title: Self.title(item.text), detail: Self.second(item.text))
+            }
+        }
+        let hits = (try? store.search(query: query, limit: 30, includeTrash: false)) ?? []
+        return hits.compactMap { h in
+            guard let item = try? store.get(id: h.item) else { return nil }
+            return PaletteModel.Note(id: h.item, title: Self.title(item.text), detail: h.snippet,
+                                     position: Int(h.position), length: Int(h.length))
+        }
     }
 
     private func reloadList(query: String) {
@@ -194,6 +219,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
 
     @objc func findNotes(_ sender: Any?) { list.focusSearch() }
+
+    @objc func openPalette(_ sender: Any?) {
+        saveChanges()
+        if palette.isOpen { palette.close() } else { palette.open(over: window) }
+    }
 
     @objc func focusEditor() { editor.focus() }
 
