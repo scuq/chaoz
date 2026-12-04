@@ -24,6 +24,24 @@ swift test --package-path app/ChaozCore
 `scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
 Run it again after each change in `core/` or `ffi/`.
 
+## Command-line tool
+
+`chaoz` reads and changes the same store as the app.
+
+```sh
+cargo install --path cli
+chaoz add "buy oat milk"        # prints the id of the new item
+echo "text" | chaoz add --in ID # the text from stdin, as the last child of ID
+chaoz list                      # the top-level items; `--recent 20`, `--trash`
+chaoz show ID
+chaoz search oat milk
+chaoz export --dir notes/       # one Markdown file for each top-level item
+```
+
+Each command takes `--json` for output that programs read.
+The store is `~/Library/Group Containers/group.6X9SR4MVJ7.at.73c.chaoz/chaoz.db`.
+To use a different file, give `--store PATH` or set `CHAOZ_STORE`.
+
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.
 The first run generates the store in `target/bench/`, which takes some minutes and about 2 GB.
 The command fails if a benchmark is slower than its budget:

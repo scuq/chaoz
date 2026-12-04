@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "ffi", "bench"]
+members = ["core", "ffi", "cli", "bench"]
 
 [workspace.package]
 edition = "2024"

@@ -204,10 +204,18 @@ impl Store {
         db.execute_batch(SCHEMA)?;
         // `maintain` merges the segments of the full-text index, not a save (principle 1). Only when
         // 16 segments collect on one level does a save merge them.
-        db.execute_batch(
-            "INSERT INTO search(search, rank) VALUES('automerge', 0);
-             INSERT INTO search(search, rank) VALUES('crisismerge', 16);",
+        // Written only once: a write at each open would show as a change in each other process.
+        let set: i64 = db.query_row(
+            "SELECT count(*) FROM search_config WHERE (k='automerge' AND v=0) OR (k='crisismerge' AND v=16)",
+            [],
+            |r| r.get(0),
         )?;
+        if set < 2 {
+            db.execute_batch(
+                "INSERT INTO search(search, rank) VALUES('automerge', 0);
+                 INSERT INTO search(search, rank) VALUES('crisismerge', 16);",
+            )?;
+        }
         // The command-line tool can write to the same store while the app is open.
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         let stored: Option<i64> =
@@ -240,6 +248,12 @@ impl Store {
     /// The device id of this store.
     pub fn device(&self) -> u64 {
         self.hlc.dev
+    }
+
+    /// A number that changes when another connection, for example the command-line tool,
+    /// commits a change to the store file. Changes of this store do not change it.
+    pub fn data_version(&self) -> Result<u64> {
+        Ok(self.db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))? as u64)
     }
 
     /// The largest timestamp that this store gave or received.

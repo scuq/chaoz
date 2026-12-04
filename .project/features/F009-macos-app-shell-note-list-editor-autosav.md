@@ -22,6 +22,8 @@ The macOS app with a note list and the editor, which saves each change with no c
 - Fallback: if a Plex font cannot load, the app uses SF Pro and SF Mono. For characters that Plex does not have, the font cascade uses SF Pro first, then the system fallback.
 - GitHub Actions builds, signs with the Developer ID of the owner, and notarizes the app (ADR-007).
 - Benchmark: cold start of the app until the user can type, with the store of 1,000,000 items of F005 (budget 300 ms). A broken budget fails the build.
+- The chaoz binary of F004 is in the app bundle, signed with the same team and App Group, and the user can link it into the PATH.
+- The app shows a change from the command-line tool: it compares ChaozStore.data_version when it becomes active and when the store file changes, and reads again if the number changed.
 
 ## Acceptance
 - With the network off, create, edit, and find a note; restart the app and the note is there.

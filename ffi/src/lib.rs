@@ -301,6 +301,12 @@ impl ChaozStore {
             .collect())
     }
 
+    /// Changes when another process, for example the command-line tool, changed the store.
+    /// Compare it after the app becomes active or when the store file changes, then read again.
+    pub fn data_version(&self) -> Result<u64> {
+        Ok(self.lock().data_version()?)
+    }
+
     /// The items with the most recent changes.
     pub fn recent(&self, limit: u32) -> Result<Vec<String>> {
         Ok(self.lock().recent(limit as usize)?.into_iter().map(|i| i.to_string()).collect())
