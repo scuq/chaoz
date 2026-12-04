@@ -1,0 +1,6 @@
+/target/
+.build/
+.DS_Store
+*.db
+*.db-wal
+*.db-shm

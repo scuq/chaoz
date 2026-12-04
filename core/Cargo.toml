@@ -1,0 +1,19 @@
+[package]
+name = "chaoz-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The core of chaoz: store, tree, text merge, and search index."
+
+[lib]
+name = "chaoz_core"
+
+[dependencies]
+loro = "1.20"
+rusqlite = { version = "0.43", features = ["bundled"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+rand = "0.9"
+tempfile = "3"

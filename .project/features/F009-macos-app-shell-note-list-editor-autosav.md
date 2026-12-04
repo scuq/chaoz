@@ -4,7 +4,7 @@ title: macOS app shell: note list, editor, autosave, themes
 status: planned
 phase: P01
 tags: [app]
-decisions: [ADR-006, ADR-007]
+decisions: [ADR-006, ADR-007, ADR-013]
 files: [app/]
 ---
 
@@ -14,6 +14,7 @@ The macOS app with a note list and the editor, which saves each change with no c
 ## Requirements
 - A layout of up to three panes, each can hide (principle 6).
 - Autosave in the background after each change.
+- The app calls Store::maintain when the user is idle, for example after 2 seconds with no typing (ADR-013).
 - A light and a dark theme in grayscale with one accent, and controls for font size, line height, and line width.
 - macOS 27 or later, in the App Sandbox, with the store in the App Group container (ADR-007).
 - Bundle identifier at.73c.chaoz, App Group group.6X9SR4MVJ7.at.73c.chaoz, Developer ID team 6X9SR4MVJ7.

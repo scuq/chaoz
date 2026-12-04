@@ -4,7 +4,7 @@ title: Core search: FTS5 behind a search interface
 status: planned
 phase: P01
 tags: [core, search]
-decisions: [ADR-001, ADR-002]
+decisions: [ADR-001, ADR-002, ADR-013]
 files: [core/]
 ---
 
@@ -12,10 +12,11 @@ files: [core/]
 One global search over each item, with no registration and no index command (principle 3).
 
 ## Requirements
-- FTS5 with a word tokenizer and prefix indexes, in the store file (ADR-001).
+- FTS5 with a word tokenizer and prefix indexes, in the store file (ADR-001), on the chunks of ADR-013.
 - One Rust trait for the search, so that a different engine can replace FTS5.
+- A hit is a chunk: give the item id once, a snippet, and the position of the match in UTF-16 units (chunk start plus the offset in the chunk) for the editor (ADR-006).
+- Items in the trash are not in the default results.
 - Newest first by default. Order by relevance only when the number of matches is small enough for the budget.
-- Each result gives the item id, a snippet, and the position of the match for the editor (ADR-006).
 - No index for named subitems in this phase (ADR-002).
 
 ## Acceptance

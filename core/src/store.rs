@@ -1,0 +1,924 @@
+//! The store: items, the tree with its move log, fields, and text in one SQLite file.
+
+use crate::hlc::{Clock, Hlc, Stamp, wall_ms};
+use crate::{Error, ItemId, Result, chunks, keys};
+use loro::{ExportMode, LoroDoc, UpdateOptions, VersionVector};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+/// The number of Loro documents that stay loaded in memory.
+const DOC_CACHE: usize = 64;
+/// `maintain` writes one snapshot of a document that has this number of saved updates or more.
+const COMPACT_AFTER: u32 = 32;
+/// A save writes the snapshot itself only after this number of updates, if `maintain` did not run.
+const COMPACT_INLINE: u32 = 512;
+/// The longest time that one call of `maintain` merges the full-text index.
+const MAINTAIN_TIME: std::time::Duration = std::time::Duration::from_millis(50);
+/// The time between two checkpoints of the write-ahead log in the background.
+const CHECKPOINT_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+/// The name of the text container in each Loro document.
+const TEXT: &str = "t";
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS items(
+    rowid INTEGER PRIMARY KEY,
+    id BLOB NOT NULL UNIQUE,
+    parent BLOB,
+    key TEXT NOT NULL DEFAULT '',
+    state INTEGER NOT NULL DEFAULT 0,
+    state_ts INTEGER NOT NULL DEFAULT 0,
+    state_dev INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    changed INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS items_parent ON items(parent, key, id);
+CREATE TABLE IF NOT EXISTS moves(
+    ts INTEGER NOT NULL, dev INTEGER NOT NULL, item BLOB NOT NULL,
+    old_parent BLOB, old_key TEXT NOT NULL, new_parent BLOB NOT NULL, new_key TEXT NOT NULL,
+    applied INTEGER NOT NULL,
+    PRIMARY KEY(ts, dev)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS moves_item ON moves(item, ts);
+CREATE TABLE IF NOT EXISTS docs(item INTEGER PRIMARY KEY, snapshot BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS doc_updates(item INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL,
+    PRIMARY KEY(item, seq)) WITHOUT ROWID;
+-- The text of each item, in chunks for the search index (the only copy of the plain text).
+CREATE TABLE IF NOT EXISTS chunks(rowid INTEGER PRIMARY KEY, item INTEGER NOT NULL, start INTEGER NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS chunks_item ON chunks(item, start);
+CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, content='chunks', content_rowid='rowid',
+    prefix='2 3', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+    INSERT INTO search(rowid, text) VALUES (new.rowid, new.text); END;
+CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+    INSERT INTO search(search, rowid, text) VALUES ('delete', old.rowid, old.text); END;
+";
+
+/// Settings to open a store.
+#[derive(Default)]
+pub struct Options {
+    /// The device id of a new store. The default is a random id. An existing store keeps its id.
+    pub device: Option<u64>,
+    /// The wall clock. The default is the system clock.
+    pub clock: Option<Clock>,
+}
+
+/// The task state of an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum State {
+    /// The item is not a task.
+    None = 0,
+    Open = 1,
+    Done = 2,
+}
+
+impl State {
+    fn from_i64(v: i64) -> State {
+        match v {
+            1 => State::Open,
+            2 => State::Done,
+            _ => State::None,
+        }
+    }
+}
+
+/// An item as the store holds it now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub id: ItemId,
+    /// None for the root, the trash, and an item that no move has put in the tree.
+    pub parent: Option<ItemId>,
+    /// The fractional order key among the siblings.
+    pub key: String,
+    pub text: String,
+    pub state: State,
+    pub created_ms: u64,
+    pub changed_ms: u64,
+}
+
+/// Where a create or a move puts an item. The core reads at most the two neighbours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Position {
+    /// The first child of the item.
+    FirstIn(ItemId),
+    /// The last child of the item.
+    LastIn(ItemId),
+    /// The next sibling after the item.
+    After(ItemId),
+    /// The sibling before the item.
+    Before(ItemId),
+}
+
+/// A change of the text of an item.
+#[derive(Clone, Copy, Debug)]
+pub enum TextChange<'a> {
+    /// The new full text. The core finds the change.
+    Replace(&'a str),
+    /// Replace `delete` UTF-16 units at the UTF-16 offset `at` with `insert`.
+    Splice { at: usize, delete: usize, insert: &'a str },
+}
+
+/// One move operation: create, move, and delete are all moves (ADR-004).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveOp {
+    pub stamp: Stamp,
+    pub item: ItemId,
+    pub parent: ItemId,
+    pub key: String,
+}
+
+/// The result of a merge of remote move operations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MergeReport {
+    /// New operations, after the operations that the store had already were removed.
+    pub received: usize,
+    /// Local operations that the merge undid and applied again.
+    pub redone: usize,
+    /// Operations that were skipped because they made a cycle.
+    pub skipped: usize,
+}
+
+struct Cached {
+    doc: LoroDoc,
+    saved: VersionVector,
+    updates: u32,
+    tick: u64,
+}
+
+/// One store of items in one SQLite file.
+pub struct Store {
+    db: Connection,
+    hlc: Hlc,
+    docs: HashMap<i64, Cached>,
+    tick: u64,
+    depth: u32,
+    checkpointer: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        if let Some((stop, handle)) = self.checkpointer.take() {
+            drop(stop);
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Copies the write-ahead log into the database in a second connection, so that no commit
+/// of the store waits for a checkpoint. A passive checkpoint does not take the write lock.
+/// The thread does no other writes: a save that waits for a lock waits in steps of milliseconds.
+fn start_checkpointer(path: &Path) -> Result<(mpsc::Sender<()>, JoinHandle<()>)> {
+    let c = Connection::open(path)?;
+    let (tx, rx) = mpsc::channel::<()>();
+    let h = std::thread::spawn(move || {
+        while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(CHECKPOINT_EVERY) {
+            let _ = c.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
+        }
+        let _ = c.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
+    });
+    Ok((tx, h))
+}
+
+impl Store {
+    /// Opens or creates the store at the path, with the system clock.
+    pub fn open(path: impl AsRef<Path>) -> Result<Store> {
+        Self::open_with(path, Options::default())
+    }
+
+    /// Opens or creates the store at the path.
+    pub fn open_with(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
+        let path = path.as_ref();
+        let db = Connection::open(path)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536;
+             PRAGMA mmap_size=2147418112; PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=67108864;",
+        )?;
+        db.execute_batch(SCHEMA)?;
+        // `maintain` merges the segments of the full-text index, not a save (principle 1). Only when
+        // 16 segments collect on one level does a save merge them.
+        db.execute_batch(
+            "INSERT INTO search(search, rank) VALUES('automerge', 0);
+             INSERT INTO search(search, rank) VALUES('crisismerge', 16);",
+        )?;
+        // The command-line tool can write to the same store while the app is open.
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        let stored: Option<i64> =
+            db.query_row("SELECT value FROM meta WHERE key='device'", [], |r| r.get(0)).optional()?;
+        let dev = match stored {
+            Some(d) => d as u64,
+            None => {
+                // Below 2^63, so that SQLite and Rust sort device ids the same way.
+                let d = opts.device.unwrap_or_else(|| u64::from_le_bytes(ItemId::new().0[8..].try_into().unwrap())) >> 1;
+                let d = d.max(1);
+                db.execute("INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', 1)", [d as i64])?;
+                d
+            }
+        };
+        for fixed in [ItemId::ROOT, ItemId::TRASH] {
+            db.execute("INSERT OR IGNORE INTO items(id, created, changed) VALUES(?1, 0, 0)", [fixed])?;
+        }
+        let last: i64 = db.query_row(
+            "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items), 0))",
+            [],
+            |r| r.get(0),
+        )?;
+        let clock = opts.clock.unwrap_or_else(|| {
+            Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64)
+        });
+        let checkpointer = Some(start_checkpointer(path)?);
+        Ok(Store { db, hlc: Hlc::new(dev, last as u64, clock), docs: HashMap::new(), tick: 0, depth: 0, checkpointer })
+    }
+
+    /// The device id of this store.
+    pub fn device(&self) -> u64 {
+        self.hlc.dev
+    }
+
+    /// The largest timestamp that this store gave or received.
+    pub fn last_ts(&self) -> u64 {
+        self.hlc.last()
+    }
+
+    /// Runs `f` in one transaction. Each change of `f` stays, or none does.
+    pub fn batch<T>(&mut self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        // The outer transaction takes the write lock at its start. A deferred transaction that
+        // read first fails at once if the background connection wrote in between.
+        let outer = self.depth == 0;
+        self.depth += 1;
+        let name = format!("s{}", self.depth);
+        let begin = if outer { "BEGIN IMMEDIATE".to_string() } else { format!("SAVEPOINT {name}") };
+        let r = match self.db.execute_batch(&begin) {
+            Ok(()) => f(self),
+            Err(e) => {
+                self.depth -= 1;
+                return Err(e.into());
+            }
+        };
+        let end = match (&r, outer) {
+            (Ok(_), true) => self.db.execute_batch("COMMIT"),
+            (Ok(_), false) => self.db.execute_batch(&format!("RELEASE {name}")),
+            (Err(_), _) => {
+                // The documents in memory can have changes that the rollback removed.
+                self.docs.clear();
+                if outer {
+                    self.db.execute_batch("ROLLBACK")
+                } else {
+                    self.db.execute_batch(&format!("ROLLBACK TO {name}; RELEASE {name}"))
+                }
+            }
+        };
+        self.depth -= 1;
+        end?;
+        r
+    }
+
+    /// Work for a quiet moment, for example after two seconds with no typing: merges the
+    /// segments of the full-text index, and writes one snapshot for each text document with
+    /// many saved updates, so that saves, loads, and searches stay fast.
+    pub fn maintain(&mut self) -> Result<()> {
+        let many: Vec<i64> = self
+            .db
+            .prepare("SELECT item FROM doc_updates GROUP BY item HAVING count(*) >= ?1")?
+            .query_map([COMPACT_AFTER], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        // Merge steps of the full-text index until no work is left or the time is used.
+        let start = std::time::Instant::now();
+        while start.elapsed() < MAINTAIN_TIME {
+            let before = self.db.total_changes();
+            self.batch(|s| Ok(s.db.execute("INSERT INTO search(search, rank) VALUES('merge', 500)", [])?))?;
+            if self.db.total_changes() == before {
+                break;
+            }
+        }
+        for rowid in many {
+            self.batch(|s| {
+                s.doc(rowid)?;
+                let Store { db, docs, .. } = s;
+                compact(db, docs.get_mut(&rowid).expect("doc loaded it"), rowid)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Work after a bulk import: merges the full-text index into one segment and writes one
+    /// snapshot for each text document with saved updates. This can take seconds.
+    pub fn optimize(&mut self) -> Result<()> {
+        self.batch(|s| Ok(s.db.execute("INSERT INTO search(search) VALUES('optimize')", [])?))?;
+        let all: Vec<i64> = self
+            .db
+            .prepare("SELECT DISTINCT item FROM doc_updates")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for rowid in all {
+            self.batch(|s| {
+                s.doc(rowid)?;
+                let Store { db, docs, .. } = s;
+                compact(db, docs.get_mut(&rowid).expect("doc loaded it"), rowid)
+            })?;
+        }
+        // The import wrote much to the write-ahead log: copy it now and make the file small.
+        self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        Ok(())
+    }
+
+    // ---------- read ----------
+
+    /// The item with this id.
+    pub fn get(&self, id: ItemId) -> Result<Item> {
+        self.db
+            .prepare_cached(
+                "SELECT parent, key, (SELECT group_concat(text, '' ORDER BY start) FROM chunks WHERE item=items.rowid),
+                        state, created, changed FROM items WHERE id=?1",
+            )?
+            .query_row([id], |r| {
+                Ok(Item {
+                    id,
+                    parent: r.get(0)?,
+                    key: r.get(1)?,
+                    text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    state: State::from_i64(r.get(3)?),
+                    created_ms: r.get::<_, i64>(4)? as u64,
+                    changed_ms: r.get::<_, i64>(5)? as u64,
+                })
+            })
+            .optional()?
+            .ok_or(Error::NotFound(id))
+    }
+
+    /// The children of an item, in order.
+    pub fn children(&self, parent: ItemId) -> Result<Vec<ItemId>> {
+        let mut st = self.db.prepare_cached("SELECT id FROM items WHERE parent=?1 ORDER BY key, id")?;
+        let v = st.query_map([parent], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    /// True if the item is in the trash, also below a deleted item.
+    pub fn in_trash(&self, id: ItemId) -> Result<bool> {
+        Ok(id != ItemId::TRASH && self.is_ancestor(ItemId::TRASH, id)?)
+    }
+
+    /// Each item with its parent and key, sorted by id. For tests and checks.
+    #[doc(hidden)]
+    pub fn tree_dump(&self) -> Result<Vec<(ItemId, Option<ItemId>, String)>> {
+        let mut st = self.db.prepare("SELECT id, parent, key FROM items ORDER BY id")?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    // ---------- tree ----------
+
+    /// Creates an item with a text at a position.
+    pub fn create(&mut self, pos: Position, text: &str) -> Result<ItemId> {
+        self.batch(|s| {
+            let id = ItemId::new();
+            let (parent, key) = s.key_for(pos, id)?;
+            let stamp = s.hlc.now();
+            let w = wall_ms(stamp.ts) as i64;
+            s.db.prepare_cached("INSERT INTO items(id, created, changed) VALUES(?1, ?2, ?2)")?
+                .execute(params![id, w])?;
+            let rowid = s.db.last_insert_rowid();
+            let doc = LoroDoc::new();
+            doc.set_peer_id(s.hlc.dev)?;
+            if !text.is_empty() {
+                doc.get_text(TEXT).insert(0, text)?;
+            }
+            doc.commit();
+            s.db.prepare_cached("INSERT INTO docs(item, snapshot) VALUES(?1, ?2)")?
+                .execute(params![rowid, doc.export(ExportMode::Snapshot)?])?;
+            s.cache(rowid, doc, 0);
+            reindex(&s.db, rowid, text)?;
+            s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            Ok(id)
+        })
+    }
+
+    /// Moves an item to a position, with its children.
+    pub fn move_to(&mut self, id: ItemId, pos: Position) -> Result<()> {
+        self.batch(|s| {
+            if id.is_fixed() {
+                return Err(Error::Fixed(id));
+            }
+            s.rowid(id)?;
+            let (parent, key) = s.key_for(pos, id)?;
+            if s.is_ancestor(id, parent)? {
+                return Err(Error::Cycle(id));
+            }
+            let stamp = s.hlc.now();
+            s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            Ok(())
+        })
+    }
+
+    /// Moves an item, with its children, to the end of the trash.
+    pub fn delete(&mut self, id: ItemId) -> Result<()> {
+        if self.get(id)?.parent == Some(ItemId::TRASH) {
+            return Ok(());
+        }
+        self.move_to(id, Position::LastIn(ItemId::TRASH))
+    }
+
+    /// Moves an item from the trash back to its old position. If its old parent is in the trash
+    /// or does not exist, the item goes to the end of the root.
+    pub fn restore(&mut self, id: ItemId) -> Result<()> {
+        self.batch(|s| {
+            if s.get(id)?.parent != Some(ItemId::TRASH) {
+                return Err(Error::Position("the item is not directly in the trash"));
+            }
+            let prev: Option<(Option<ItemId>, String)> = s
+                .db
+                .prepare_cached(
+                    "SELECT old_parent, old_key FROM moves WHERE item=?1 AND new_parent=?2 AND applied=1 ORDER BY ts DESC LIMIT 1",
+                )?
+                .query_row(params![id, ItemId::TRASH], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
+            let (parent, key) = match prev {
+                Some((Some(p), k))
+                    if p != ItemId::TRASH && s.rowid(p).is_ok() && !s.in_trash(p)? && s.is_ancestor(ItemId::ROOT, p)? =>
+                {
+                    let next = s.neighbour_key(p, &k, id, true)?;
+                    (p, keys::between(Some(&k), next.as_deref())?)
+                }
+                _ => s.key_for(Position::LastIn(ItemId::ROOT), id)?,
+            };
+            let stamp = s.hlc.now();
+            s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            Ok(())
+        })
+    }
+
+    /// The move operations with a timestamp at or after `since`, in order. Sync sends these.
+    pub fn moves_since(&self, since: u64) -> Result<Vec<MoveOp>> {
+        let mut st = self
+            .db
+            .prepare_cached("SELECT ts, dev, item, new_parent, new_key FROM moves WHERE ts>=?1 ORDER BY ts, dev")?;
+        let v = st
+            .query_map([since as i64], |r| {
+                Ok(MoveOp {
+                    stamp: Stamp { ts: r.get::<_, i64>(0)? as u64, dev: r.get::<_, i64>(1)? as u64 },
+                    item: r.get(2)?,
+                    parent: r.get(3)?,
+                    key: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    /// Merges move operations from other devices (Kleppmann et al., 2021): undo the local moves
+    /// at or after the oldest new operation, then apply all of them in timestamp order.
+    /// A move that makes a cycle is skipped. Operations that the store has already are ignored.
+    pub fn apply_moves(&mut self, ops: &[MoveOp]) -> Result<MergeReport> {
+        for op in ops {
+            self.hlc.check(op.stamp.ts)?;
+        }
+        let mut seen = HashSet::new();
+        let mut new = Vec::new();
+        {
+            let mut st = self.db.prepare_cached("SELECT 1 FROM moves WHERE ts=?1 AND dev=?2")?;
+            for op in ops {
+                if seen.insert(op.stamp)
+                    && !st.exists(params![op.stamp.ts as i64, op.stamp.dev as i64])?
+                {
+                    new.push(op.clone());
+                }
+            }
+        }
+        let Some(tmin) = new.iter().map(|o| o.stamp.ts).min() else {
+            return Ok(MergeReport::default());
+        };
+        let tmax = new.iter().map(|o| o.stamp.ts).max().unwrap();
+        let report = self.batch(|s| {
+            let local: Vec<(MoveOp, bool, Option<ItemId>, String)> = s
+                .db
+                .prepare_cached(
+                    "SELECT ts, dev, item, new_parent, new_key, applied, old_parent, old_key FROM moves
+                     WHERE ts>=?1 ORDER BY ts DESC, dev DESC",
+                )?
+                .query_map([tmin as i64], |r| {
+                    Ok((
+                        MoveOp {
+                            stamp: Stamp { ts: r.get::<_, i64>(0)? as u64, dev: r.get::<_, i64>(1)? as u64 },
+                            item: r.get(2)?,
+                            parent: r.get(3)?,
+                            key: r.get(4)?,
+                        },
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            {
+                let mut undo = s.db.prepare_cached("UPDATE items SET parent=?1, key=?2 WHERE id=?3")?;
+                for (op, applied, old_parent, old_key) in &local {
+                    if *applied {
+                        undo.execute(params![old_parent, old_key, op.item])?;
+                    }
+                }
+            }
+            s.db.execute("DELETE FROM moves WHERE ts>=?1", [tmin as i64])?;
+            let redone = local.len();
+            let mut all: Vec<MoveOp> = local.into_iter().map(|x| x.0).collect();
+            all.extend(new.iter().cloned());
+            all.sort_by_key(|o| o.stamp);
+            let mut skipped = 0;
+            for op in &all {
+                if !s.apply_move(op)? {
+                    skipped += 1;
+                }
+            }
+            Ok(MergeReport { received: new.len(), redone, skipped })
+        })?;
+        self.hlc.observe(tmax);
+        Ok(report)
+    }
+
+    // ---------- text ----------
+
+    /// Saves a change of the text of an item: the Loro document, the text, and the search index.
+    pub fn save_text(&mut self, id: ItemId, change: TextChange<'_>) -> Result<()> {
+        self.batch(|s| {
+            let rowid = s.rowid(id)?;
+            let c = s.doc(rowid)?;
+            let t = c.doc.get_text(TEXT);
+            match change {
+                TextChange::Replace(new) => {
+                    t.update(new, UpdateOptions::default()).map_err(|e| Error::Text(format!("{e:?}")))?
+                }
+                TextChange::Splice { at, delete, insert } => {
+                    let len = t.len_utf16();
+                    if at > len || delete > len - at {
+                        return Err(Error::Position("the text range is outside the text"));
+                    }
+                    t.splice_utf16(at, delete, insert)?;
+                }
+            }
+            c.doc.commit();
+            s.persist(rowid)
+        })
+    }
+
+    /// The version of the text of an item, for `text_updates` of another device.
+    pub fn text_version(&mut self, id: ItemId) -> Result<Vec<u8>> {
+        let rowid = self.rowid(id)?;
+        Ok(self.doc(rowid)?.doc.oplog_vv().encode())
+    }
+
+    /// The text changes of an item after a version. An empty version gives all changes.
+    pub fn text_updates(&mut self, id: ItemId, since: &[u8]) -> Result<Vec<u8>> {
+        let rowid = self.rowid(id)?;
+        let vv = if since.is_empty() { VersionVector::default() } else { VersionVector::decode(since)? };
+        Ok(self.doc(rowid)?.doc.export(ExportMode::updates(&vv))?)
+    }
+
+    /// Merges text changes from another device into the text of an item.
+    pub fn import_text(&mut self, id: ItemId, updates: &[u8]) -> Result<()> {
+        self.batch(|s| {
+            let w = s.hlc.wall_now() as i64;
+            s.ensure_row(id, w)?;
+            let rowid = s.rowid(id)?;
+            s.doc(rowid)?.doc.import(updates)?;
+            s.persist(rowid)
+        })
+    }
+
+    // ---------- fields ----------
+
+    /// Sets the task state of an item.
+    pub fn set_state(&mut self, id: ItemId, state: State) -> Result<()> {
+        self.batch(|s| {
+            s.rowid(id)?;
+            let stamp = s.hlc.now();
+            s.db.prepare_cached(
+                "UPDATE items SET state=?1, state_ts=?2, state_dev=?3, changed=max(changed, ?4) WHERE id=?5",
+            )?
+            .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id])?;
+            Ok(())
+        })
+    }
+
+    /// The task state of an item and the stamp of its last change.
+    pub fn state_of(&self, id: ItemId) -> Result<(State, Stamp)> {
+        self.db
+            .prepare_cached("SELECT state, state_ts, state_dev FROM items WHERE id=?1")?
+            .query_row([id], |r| {
+                Ok((
+                    State::from_i64(r.get(0)?),
+                    Stamp { ts: r.get::<_, i64>(1)? as u64, dev: r.get::<_, i64>(2)? as u64 },
+                ))
+            })
+            .optional()?
+            .ok_or(Error::NotFound(id))
+    }
+
+    /// Merges a task state from another device: the newest write wins. True if it changed the item.
+    pub fn merge_state(&mut self, id: ItemId, state: State, stamp: Stamp) -> Result<bool> {
+        self.hlc.check(stamp.ts)?;
+        let n = self.batch(|s| {
+            s.ensure_row(id, wall_ms(stamp.ts) as i64)?;
+            Ok(s.db
+                .prepare_cached(
+                    "UPDATE items SET state=?1, state_ts=?2, state_dev=?3, changed=max(changed, ?4)
+                     WHERE id=?5 AND (state_ts < ?2 OR (state_ts = ?2 AND state_dev < ?3))",
+                )?
+                .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id])?)
+        })?;
+        self.hlc.observe(stamp.ts);
+        Ok(n > 0)
+    }
+
+    // ---------- inside ----------
+
+    fn rowid(&self, id: ItemId) -> Result<i64> {
+        self.db
+            .prepare_cached("SELECT rowid FROM items WHERE id=?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::NotFound(id))
+    }
+
+    /// Adds an empty row for an item that a remote operation names before the store knows it.
+    fn ensure_row(&self, id: ItemId, wall: i64) -> Result<()> {
+        self.db
+            .prepare_cached("INSERT OR IGNORE INTO items(id, created, changed) VALUES(?1, ?2, ?2)")?
+            .execute(params![id, wall])?;
+        Ok(())
+    }
+
+    /// True if `anc` is `node` or an ancestor of `node`.
+    fn is_ancestor(&self, anc: ItemId, node: ItemId) -> Result<bool> {
+        let mut st = self.db.prepare_cached("SELECT parent FROM items WHERE id=?1")?;
+        let mut cur = Some(node);
+        while let Some(c) = cur {
+            if c == anc {
+                return Ok(true);
+            }
+            cur = st.query_row([c], |r| r.get::<_, Option<ItemId>>(0)).optional()?.flatten();
+        }
+        Ok(false)
+    }
+
+    /// The key of the next (or previous) sibling after (or before) `key`, without `skip`.
+    fn neighbour_key(&self, parent: ItemId, key: &str, skip: ItemId, next: bool) -> Result<Option<String>> {
+        let sql = if next {
+            "SELECT key FROM items WHERE parent=?1 AND key>?2 AND id<>?3 ORDER BY key, id LIMIT 1"
+        } else {
+            "SELECT key FROM items WHERE parent=?1 AND key<?2 AND id<>?3 ORDER BY key DESC, id DESC LIMIT 1"
+        };
+        Ok(self.db.prepare_cached(sql)?.query_row(params![parent, key, skip], |r| r.get(0)).optional()?)
+    }
+
+    /// The parent and the new order key for a position. `moving` is not a neighbour of itself.
+    fn key_for(&self, pos: Position, moving: ItemId) -> Result<(ItemId, String)> {
+        let end = |parent: ItemId, last: bool| -> Result<Option<String>> {
+            let sql = if last {
+                "SELECT key FROM items WHERE parent=?1 AND id<>?2 ORDER BY key DESC, id DESC LIMIT 1"
+            } else {
+                "SELECT key FROM items WHERE parent=?1 AND id<>?2 ORDER BY key, id LIMIT 1"
+            };
+            Ok(self.db.prepare_cached(sql)?.query_row(params![parent, moving], |r| r.get(0)).optional()?)
+        };
+        let sibling = |x: ItemId| -> Result<(ItemId, String)> {
+            if x == moving {
+                return Err(Error::Position("an item cannot be its own neighbour"));
+            }
+            let it = self.get(x)?;
+            let p = it.parent.ok_or(Error::Position("the neighbour is not in the tree"))?;
+            Ok((p, it.key))
+        };
+        match pos {
+            Position::FirstIn(p) => {
+                self.rowid(p)?;
+                Ok((p, keys::between(None, end(p, false)?.as_deref())?))
+            }
+            Position::LastIn(p) => {
+                self.rowid(p)?;
+                Ok((p, keys::between(end(p, true)?.as_deref(), None)?))
+            }
+            Position::After(x) => {
+                let (p, a) = sibling(x)?;
+                let b = self.neighbour_key(p, &a, moving, true)?;
+                Ok((p, keys::between(Some(&a), b.as_deref())?))
+            }
+            Position::Before(x) => {
+                let (p, b) = sibling(x)?;
+                let a = self.neighbour_key(p, &b, moving, false)?;
+                Ok((p, keys::between(a.as_deref(), Some(&b))?))
+            }
+        }
+    }
+
+    /// Applies one move and writes it to the log. False if it was skipped because of a cycle.
+    fn apply_move(&mut self, op: &MoveOp) -> Result<bool> {
+        let w = wall_ms(op.stamp.ts) as i64;
+        self.ensure_row(op.item, w)?;
+        self.ensure_row(op.parent, w)?;
+        let (old_parent, old_key): (Option<ItemId>, String) = self
+            .db
+            .prepare_cached("SELECT parent, key FROM items WHERE id=?1")?
+            .query_row([op.item], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let skip = op.item.is_fixed() || self.is_ancestor(op.item, op.parent)?;
+        if !skip {
+            self.db
+                .prepare_cached("UPDATE items SET parent=?1, key=?2, changed=max(changed, ?3) WHERE id=?4")?
+                .execute(params![op.parent, op.key, w, op.item])?;
+        }
+        self.db
+            .prepare_cached("INSERT INTO moves VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?
+            .execute(params![
+                op.stamp.ts as i64,
+                op.stamp.dev as i64,
+                op.item,
+                old_parent,
+                old_key,
+                op.parent,
+                op.key,
+                !skip
+            ])?;
+        Ok(!skip)
+    }
+
+    fn cache(&mut self, rowid: i64, doc: LoroDoc, updates: u32) {
+        if self.docs.len() >= DOC_CACHE
+            && let Some(&old) = self.docs.iter().min_by_key(|(_, c)| c.tick).map(|(k, _)| k)
+        {
+            self.docs.remove(&old);
+        }
+        self.tick += 1;
+        let saved = doc.oplog_vv();
+        self.docs.insert(rowid, Cached { doc, saved, updates, tick: self.tick });
+    }
+
+    /// The Loro document of an item, from the cache or from the store.
+    fn doc(&mut self, rowid: i64) -> Result<&mut Cached> {
+        if !self.docs.contains_key(&rowid) {
+            let doc = LoroDoc::new();
+            let snap: Option<Vec<u8>> = self
+                .db
+                .prepare_cached("SELECT snapshot FROM docs WHERE item=?1")?
+                .query_row([rowid], |r| r.get(0))
+                .optional()?;
+            if let Some(s) = snap {
+                doc.import(&s)?;
+            }
+            let updates: Vec<Vec<u8>> = self
+                .db
+                .prepare_cached("SELECT data FROM doc_updates WHERE item=?1 ORDER BY seq")?
+                .query_map([rowid], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !updates.is_empty() {
+                doc.import_batch(&updates)?;
+            }
+            doc.set_peer_id(self.hlc.dev)?;
+            self.cache(rowid, doc, updates.len() as u32);
+        }
+        self.tick += 1;
+        let c = self.docs.get_mut(&rowid).expect("the document was put in the cache");
+        c.tick = self.tick;
+        Ok(c)
+    }
+
+    /// Writes the new changes of a document, its text, and the changed search chunks.
+    fn persist(&mut self, rowid: i64) -> Result<()> {
+        let now = self.hlc.wall_now() as i64;
+        let Store { db, docs, .. } = self;
+        let c = docs.get_mut(&rowid).expect("persist follows doc");
+        let vv = c.doc.oplog_vv();
+        if vv != c.saved {
+            c.updates += 1;
+            if c.updates >= COMPACT_INLINE {
+                compact(db, c, rowid)?;
+            } else {
+                db.prepare_cached(
+                    "INSERT INTO doc_updates(item, seq, data)
+                     VALUES(?1, (SELECT coalesce(max(seq), 0) + 1 FROM doc_updates WHERE item=?1), ?2)",
+                )?
+                .execute(params![rowid, c.doc.export(ExportMode::updates(&c.saved))?])?;
+            }
+            c.saved = vv;
+        }
+        let text = c.doc.get_text(TEXT).to_string();
+        if reindex(db, rowid, &text)? {
+            db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE rowid=?2")?.execute(params![now, rowid])?;
+        }
+        Ok(())
+    }
+}
+
+/// Replaces the saved updates of a document with one snapshot.
+fn compact(db: &Connection, c: &mut Cached, rowid: i64) -> Result<()> {
+    db.prepare_cached("INSERT OR REPLACE INTO docs(item, snapshot) VALUES(?1, ?2)")?
+        .execute(params![rowid, c.doc.export(ExportMode::Snapshot)?])?;
+    db.prepare_cached("DELETE FROM doc_updates WHERE item=?1")?.execute([rowid])?;
+    c.updates = 0;
+    c.saved = c.doc.oplog_vv();
+    Ok(())
+}
+
+/// Makes the chunks of an item equal to the chunks of its text. Only changed chunks are
+/// written and go through the full-text index. True if a chunk changed.
+fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
+    let old: Vec<(i64, i64, String)> = db
+        .prepare_cached("SELECT rowid, start, text FROM chunks WHERE item=?1")?
+        .query_map([rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut by_text: HashMap<&str, Vec<(i64, i64)>> = HashMap::new();
+    for (r, s, t) in &old {
+        by_text.entry(t.as_str()).or_default().push((*r, *s));
+    }
+    let mut changed = false;
+    let mut insert = db.prepare_cached("INSERT INTO chunks(item, start, text) VALUES(?1, ?2, ?3)")?;
+    let mut shift = db.prepare_cached("UPDATE chunks SET start=?1 WHERE rowid=?2")?;
+    for (start, t) in chunks::split(text) {
+        if t.is_empty() {
+            continue;
+        }
+        match by_text.get_mut(t).and_then(Vec::pop) {
+            Some((r, s)) => {
+                if s != start as i64 {
+                    shift.execute(params![start as i64, r])?;
+                }
+            }
+            None => {
+                insert.execute(params![rowid, start as i64, t])?;
+                changed = true;
+            }
+        }
+    }
+    let mut del = db.prepare_cached("DELETE FROM chunks WHERE rowid=?1")?;
+    for (r, _) in by_text.into_values().flatten() {
+        del.execute([r])?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hits(s: &Store, q: &str) -> Vec<(i64, i64)> {
+        let mut st = s
+            .db
+            .prepare("SELECT c.item, c.start FROM search JOIN chunks c ON c.rowid = search.rowid WHERE search MATCH ?1")
+            .unwrap();
+        st.query_map([q], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect()
+    }
+
+    #[test]
+    fn maintain_replaces_many_updates_with_one_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.db");
+        let mut s = Store::open(&path).unwrap();
+        let id = s.create(Position::LastIn(ItemId::ROOT), "x").unwrap();
+        for i in 0..100 {
+            s.save_text(id, TextChange::Splice { at: 0, delete: 0, insert: &format!("{i} ") }).unwrap();
+        }
+        let count = |s: &Store| -> i64 { s.db.query_row("SELECT count(*) FROM doc_updates", [], |r| r.get(0)).unwrap() };
+        assert_eq!(count(&s), 100);
+        s.maintain().unwrap();
+        assert_eq!(count(&s), 0);
+        let text = s.get(id).unwrap().text;
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        s.save_text(id, TextChange::Splice { at: 0, delete: 0, insert: "y" }).unwrap();
+        assert_eq!(s.get(id).unwrap().text, format!("y{text}"));
+    }
+
+    #[test]
+    fn a_save_updates_the_search_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("s.db")).unwrap();
+        let id = s.create(Position::LastIn(ItemId::ROOT), "hello world").unwrap();
+        assert_eq!(hits(&s, "hello").len(), 1);
+        s.save_text(id, TextChange::Replace("goodbye world")).unwrap();
+        assert!(hits(&s, "hello").is_empty());
+        assert_eq!(hits(&s, "goodbye").len(), 1);
+        assert_eq!(hits(&s, "goo*").len(), 1);
+    }
+
+    #[test]
+    fn a_save_of_a_long_note_reindexes_only_the_changed_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("s.db")).unwrap();
+        let text: String = (0..20_000).map(|i| format!("line {i} alpha beta gamma\n")).collect();
+        let id = s.create(Position::LastIn(ItemId::ROOT), &text).unwrap();
+        let before: Vec<i64> =
+            s.db.prepare("SELECT rowid FROM chunks ORDER BY rowid").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        assert!(before.len() > 50);
+        let at = text.find("line 10000 ").unwrap();
+        s.save_text(id, TextChange::Splice { at, delete: 0, insert: "zebra " }).unwrap();
+        let after: Vec<i64> =
+            s.db.prepare("SELECT rowid FROM chunks ORDER BY rowid").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        let new = after.iter().filter(|r| !before.contains(r)).count();
+        assert!(new <= 2, "{new} chunks were indexed again");
+        let h = hits(&s, "zebra");
+        assert_eq!(h.len(), 1);
+        assert!(h[0].1 <= at as i64);
+        let line9999 = text.find("line 9999 ").unwrap() as i64;
+        let start_of_later_chunk = hits(&s, "\"line 19999\"")[0].1;
+        assert!(start_of_later_chunk > line9999);
+    }
+}
