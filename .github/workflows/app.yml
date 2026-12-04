@@ -1,0 +1,82 @@
+# Builds, tests, and benchmarks chaoz; then signs the app with the Developer ID of the owner and
+# sends it to Apple for notarization (ADR-016). The signed app is an artifact of the run.
+#
+# Secrets:
+#   DEVELOPER_ID_P12           the Developer ID Application certificate and key, .p12 in base64
+#   DEVELOPER_ID_P12_PASSWORD  the password of the .p12
+#   ASC_KEY_P8                 the App Store Connect API key, .p8 in base64
+#   ASC_KEY_ID, ASC_ISSUER_ID  the key ID and the issuer ID of that key
+# Variables:
+#   CHAOZ_BENCH_SCALE          multiplies the editor budgets in the tests; the default is 1.
+#                              A runner is slower than the reference Mac of principle 1.
+name: app
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CHAOZ_BENCH_SCALE: ${{ vars.CHAOZ_BENCH_SCALE || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the count of commits
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Tests
+        # The same command as "test" in .project/config.
+        run: cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && swift test -c release --package-path app/ChaozEditor && swift test --package-path app/Chaoz
+      - name: Cache of the benchmark store
+        uses: actions/cache@v4
+        with:
+          path: target/bench/base-*
+          key: bench-store-${{ hashFiles('bench/src/**', 'core/src/**') }}
+      - name: Benchmarks, with the cold start of the app
+        run: |
+          swift build -c release --package-path app/Chaoz
+          cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz
+      - name: Keychain with the Developer ID
+        if: github.event_name != 'pull_request'
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain-db"
+          KC_PASSWORD="$(uuidgen)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security create-keychain -p "$KC_PASSWORD" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASSWORD" "$KC"
+          security import "$RUNNER_TEMP/id.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASSWORD" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/id.p12"
+      - name: Build and sign the app
+        if: github.event_name != 'pull_request'
+        run: scripts/build-app.sh
+      - name: Notarize
+        if: github.event_name != 'pull_request'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          export ASC_KEY_PATH="$RUNNER_TEMP/key.p8"
+          echo "$ASC_KEY_P8" | base64 --decode > "$ASC_KEY_PATH"
+          scripts/notarize.sh
+          rm "$ASC_KEY_PATH"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: chaoz-app
+          path: target/app/chaoz.zip
+      - name: Remove the keychain
+        if: always() && github.event_name != 'pull_request'
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true

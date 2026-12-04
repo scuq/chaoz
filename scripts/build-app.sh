@@ -1,0 +1,37 @@
+#!/bin/sh
+# Builds target/app/chaoz.app: the app, the fonts, and the command-line tool, signed with the
+# Developer ID of the team, with the hardened runtime (ADR-016).
+#
+#   scripts/build-app.sh            sign with the Developer ID identity in the keychain
+#   SIGN_IDENTITY=- scripts/...     sign with no identity, for a local test
+#
+# Notarize the result with scripts/notarize.sh.
+set -eu
+cd "$(dirname "$0")/.."
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+export MACOSX_DEPLOYMENT_TARGET=27.0
+IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Stefan Nistelberger (6X9SR4MVJ7)}"
+VERSION="${VERSION:-0.1.0}"
+BUILD="$(git rev-list --count HEAD)"
+
+scripts/build-swift-core.sh
+swift build -c release --package-path app/Chaoz --product Chaoz
+cargo build --release -p chaoz-cli --target aarch64-apple-darwin
+
+APP=target/app/chaoz.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/Helpers"
+cp app/Chaoz/.build/release/Chaoz "$APP/Contents/MacOS/Chaoz"
+cp target/aarch64-apple-darwin/release/chaoz "$APP/Contents/Helpers/chaoz"
+cp app/Chaoz/Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" app/Chaoz/Bundle/Info.plist > "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist" > /dev/null
+
+# Inside first: the tool, then the app.
+# The tool has no sandbox and no entitlements (ADR-016).
+codesign --force --timestamp --options runtime --identifier at.73c.chaoz.cli \
+    --sign "$IDENTITY" "$APP/Contents/Helpers/chaoz"
+codesign --force --timestamp --options runtime \
+    --entitlements app/Chaoz/Bundle/Chaoz.entitlements --sign "$IDENTITY" "$APP"
+codesign --verify --strict --deep "$APP"
+echo "built $APP ($VERSION, build $BUILD)"

@@ -167,4 +167,13 @@ final class NoteCell: NSTableCellView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// On a selected row of the key window, the text takes the color for the accent background.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            let selected = backgroundStyle == .emphasized
+            title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
+            detail.textColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
+        }
+    }
 }

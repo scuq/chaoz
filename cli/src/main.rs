@@ -1,6 +1,6 @@
 //! chaoz: the command-line tool of chaoz (principle 7, F004).
 //!
-//! It opens the same store file as the app, in the App Group container (ADR-007). Each command
+//! It opens the same store file as the app, in ~/Library/Application Support/chaoz (ADR-016). Each command
 //! has output for people and, with `--json`, output for programs.
 
 mod export;
@@ -13,8 +13,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
 
-/// The App Group that the app and the tool share (ADR-007).
-const APP_GROUP: &str = "group.6X9SR4MVJ7.at.73c.chaoz";
 
 #[derive(Parser)]
 #[command(name = "chaoz", version, about = "Add, list, show, search, and export the items of chaoz.")]
@@ -91,15 +89,6 @@ fn store_path(given: &Option<PathBuf>) -> Res<PathBuf> {
         return Ok(p.clone());
     }
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set; give --store")?);
-    let dir = home.join("Library/Group Containers").join(APP_GROUP);
-    let db = dir.join("chaoz.db");
-    // macOS lets only a program with the App Group in its signature use the group container, and
-    // a create of the folder can report success and make nothing. So only a store file that
-    // opens for writing counts. A build with no signature uses the same fallback as the app.
-    let _ = std::fs::create_dir_all(&dir);
-    if std::fs::OpenOptions::new().create(true).append(true).open(&db).is_ok() {
-        return Ok(db);
-    }
     let dir = home.join("Library/Application Support/chaoz");
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("chaoz.db"))

@@ -1,6 +1,8 @@
 //! The benchmarks of the budgets of principle 1 (F005), on a store of 1,000,000 items.
 //!
-//! cargo run --release -p chaoz-bench [-- --items N] [--scale F] [--rebuild]
+//! cargo run --release -p chaoz-bench [-- --items N] [--scale F] [--rebuild] [--app PATH]
+//!
+//! `--app PATH` also measures the cold start of the app binary at PATH (F009).
 //!
 //! The first run generates the store once (minutes) in target/bench/. Each run works on a copy.
 //! The command exits with status 1 if the p99 of a benchmark is above its budget.
@@ -300,6 +302,30 @@ fn main() -> ExitCode {
     }
     benches.push(b);
     drop(s);
+
+    // Cold start of the app until the user can type (F009, budget 300 ms). The app prints
+    // startup_ms and quits. The first launch after a build is not counted: macOS checks a new
+    // binary once.
+    if let Some(app) = arg("--app") {
+        let mut b = Bench::new("cold start of the app until the user can type", 300.0);
+        for k in 0..6 {
+            let out = std::process::Command::new(&app)
+                .env("CHAOZ_STORE", &run)
+                .env("CHAOZ_STARTUP", "1")
+                .output()
+                .expect("--app PATH: the app binary");
+            let text = String::from_utf8_lossy(&out.stdout);
+            let ms: f64 = text
+                .lines()
+                .find_map(|l| l.strip_prefix("startup_ms="))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or_else(|| panic!("the app printed no startup_ms: {text}"));
+            if k > 0 {
+                b.samples.push(ms);
+            }
+        }
+        benches.push(b);
+    }
 
     // Report.
     println!("\nStore of {n} items. The gate is the p99 of each benchmark.\n");

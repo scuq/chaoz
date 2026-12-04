@@ -66,6 +66,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
     }
 
     var isOpen: Bool { panel.isVisible }
+    var window: NSWindow { panel }
     var query: String { field.stringValue }
     var selectedRow: Int { table.selectedRow }
 
@@ -180,6 +181,8 @@ final class PaletteCell: NSTableCellView {
         let row = NSStackView(views: [symbol, text, key])
         row.orientation = .horizontal
         row.spacing = 10
+        // Fill, not the gravity areas: the text takes the free width, so the key is at the right edge.
+        row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(row)
@@ -192,6 +195,18 @@ final class PaletteCell: NSTableCellView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// On the selected row, the text takes the color for the accent background.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            let selected = backgroundStyle == .emphasized
+            title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
+            let second: NSColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
+            detail.textColor = second
+            key.textColor = second
+            symbol.contentTintColor = second
+        }
+    }
 
     func show(title t: String, detail d: String, key k: String, symbol s: String) {
         title.stringValue = t

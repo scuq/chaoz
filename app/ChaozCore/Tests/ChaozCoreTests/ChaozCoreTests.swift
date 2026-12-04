@@ -57,6 +57,8 @@ func tempStore() throws -> (ChaozStore, URL) {
     }
 }
 
-@Test func theStoreLocationIsTheAppGroup() {
-    #expect(StoreLocation.appGroup == "group.6X9SR4MVJ7.at.73c.chaoz")
+@Test func theStoreIsInApplicationSupportOfTheRealHome() {
+    let db = StoreLocation.defaultStore().path
+    #expect(db == StoreLocation.realHome().path + "/Library/Application Support/chaoz/chaoz.db")
+    #expect(!db.contains("/Library/Containers/"), "not in the container of the app")
 }

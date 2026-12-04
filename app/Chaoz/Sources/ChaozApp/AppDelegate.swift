@@ -18,10 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var seenVersion: UInt64 = 0
     private var appearance: NSKeyValueObservation?
     private var palette: Palette!
+    private var settings = AppSettings.load()
+    private var settingsWindow: SettingsWindow?
+    private var watcher: StoreWatcher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Measure.lap("launched")
+        // CHAOZ_STORE selects a different store, for example the one of the benchmarks.
+        let path = ProcessInfo.processInfo.environment["CHAOZ_STORE"] ?? StoreLocation.defaultStore().path
         do {
-            store = try ChaozStore.open(path: StoreLocation.defaultStore().path)
+            store = try ChaozStore.open(path: path)
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)
@@ -30,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         list.onSelect = { [weak self] id in self?.show(id) }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
         editor.delegate = self
-        editor.reading.hidesMarkdown = UserDefaults.standard.bool(forKey: "hidesMarkdown")
+        apply(settings)
 
         let split = NSSplitViewController()
         let side = NSSplitViewItem(sidebarWithViewController: list)
@@ -48,12 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                           backing: .buffered, defer: false)
         window.title = "chaoz"
         window.titlebarAppearsTransparent = true
-        // The content view controller sets the window to the size of its view, which has none
-        // yet. So the size comes after it, and a saved frame below the minimum does not count.
+        // The content view controller sets the window to the size of its view. So the view gets
+        // its size first, and the window lays out once. A saved frame below the minimum does not count.
+        split.view.setFrameSize(NSSize(width: 1100, height: 760))
         window.contentViewController = split
         let minimum = NSSize(width: 700, height: 450)
         window.contentMinSize = minimum
-        window.setContentSize(NSSize(width: 1100, height: 760))
         window.center()
         if window.setFrameUsingName("chaoz.main"),
            window.frame.width < minimum.width || window.frame.height < minimum.height {
@@ -73,9 +79,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             MainActor.assumeIsolated { self?.editor.theme = dark ? .dark : .light }
         }
         seenVersion = (try? store.dataVersion()) ?? 0
-        reloadList(query: "")
-        if let first = list.ids.first { show(first) } else { newNote(nil) }
+        // Only the newest note before the user can type; the list follows after the first display.
+        if let first = (try? store.recent(limit: 1))?.first { show(first) } else { newNote(nil) }
+        Measure.lap("note")
         NSApp.activate()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // The window is on the screen and the editor takes keys: the user can type.
+            self.window.displayIfNeeded()
+            if Measure.startup {
+                print(String(format: "startup_ms=%.1f", Measure.msSinceProcessStart()))
+                fflush(stdout)
+                exit(0)
+            }
+            // The list and the watcher after the first display, not before it.
+            DispatchQueue.main.async {
+                self.reloadList(query: "")
+                self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
+            }
+        }
+        if let dir = Measure.snapshotFolder {
+            DispatchQueue.main.async { self.snapshots(to: dir) }
+        }
+    }
+
+    private func apply(_ s: AppSettings) {
+        NSApp.appearance = s.appearance
+        editor.reading = s.reading
+    }
+
+    /// Pictures of the screens in both themes, for the review of principle 6.
+    private func snapshots(to dir: String) {
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.4)) }
+        reloadList(query: "")
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: look)
+            settle()
+            Measure.snapshot(window, to: "\(dir)/main-\(name).png")
+            palette.open(over: window)
+            palette.type("a")
+            settle()
+            Measure.snapshot(palette.window, to: "\(dir)/palette-\(name).png")
+            palette.close()
+            openSettings(nil)
+            settle()
+            if let w = settingsWindow?.window { Measure.snapshot(w, to: "\(dir)/settings-\(name).png") }
+            settingsWindow?.window.orderOut(nil)
+        }
+        exit(0)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -85,8 +136,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         queue.sync {}
     }
 
-    /// A change from the command-line tool shows when the app becomes active.
-    func applicationDidBecomeActive(_ notification: Notification) {
+    /// A change from the command-line tool shows when the app becomes active, and when the
+    /// store file changes.
+    func applicationDidBecomeActive(_ notification: Notification) { externalChange() }
+
+    private func externalChange() {
         guard let store, let v = try? store.dataVersion(), v != seenVersion else { return }
         seenVersion = v
         reloadList(query: list.query)
@@ -244,13 +298,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func task(_ sender: Any?) { editor.perform(.task) }
     @objc func toggleDone(_ sender: Any?) { editor.perform(.toggleDone) }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
-        editor.reading.hidesMarkdown.toggle()
-        sender.state = editor.reading.hidesMarkdown ? .on : .off
-        UserDefaults.standard.set(editor.reading.hidesMarkdown, forKey: "hidesMarkdown")
+        change { $0.hidesMarkdown.toggle() }
     }
 
-    @objc func bigger(_ sender: Any?) { editor.reading.fontSize = min(32, editor.reading.fontSize + 1) }
-    @objc func smaller(_ sender: Any?) { editor.reading.fontSize = max(11, editor.reading.fontSize - 1) }
+    @objc func openSettings(_ sender: Any?) {
+        if settingsWindow == nil {
+            let w = SettingsWindow(settings: settings)
+            w.onChange = { [weak self] s in
+                self?.settings = s
+                self?.apply(s)
+            }
+            settingsWindow = w
+        }
+        settingsWindow?.show()
+    }
+
+    /// Changes the settings from a menu command; the settings window shows the change.
+    private func change(_ f: (inout AppSettings) -> Void) {
+        var s = settings
+        f(&s)
+        settings = s
+        s.save()
+        apply(s)
+        settingsWindow?.settings = s
+    }
+
+    @objc func bigger(_ sender: Any?) { change { $0.fontSize = min(28, $0.fontSize + 1) } }
+    @objc func smaller(_ sender: Any?) { change { $0.fontSize = max(11, $0.fontSize - 1) } }
 }
 
 extension AppDelegate: NSMenuItemValidation {

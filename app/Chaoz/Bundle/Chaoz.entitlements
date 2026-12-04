@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- ADR-016: the app is in the sandbox from the first build. -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <!-- ADR-016: the store in ~/Library/Application Support/chaoz/, shared with the command-line tool. -->
+    <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+    <array>
+        <string>/Library/Application Support/chaoz/</string>
+    </array>
+</dict>
+</plist>

@@ -506,10 +506,11 @@ struct StyleSheet {
     }
 
     /// The family if it can load, with SF Pro for characters it does not have; else SF Pro or SF Mono.
+    /// A direct lookup: the list of all font families costs about 33 ms at the start of the app.
     static func font(_ family: String, size: CGFloat, mono: Bool) -> NSFont {
         let system = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: .regular) : NSFont.systemFont(ofSize: size)
-        guard NSFontManager.shared.availableFontFamilies.contains(family),
-              let f = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) else { return system }
+        guard let f = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size),
+              f.familyName == family else { return system }
         let d = f.fontDescriptor.addingAttributes([.cascadeList: [NSFont.systemFont(ofSize: size).fontDescriptor]])
         return NSFont(descriptor: d, size: size) ?? f
     }

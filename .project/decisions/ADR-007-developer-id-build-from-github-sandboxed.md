@@ -1,10 +1,10 @@
 ---
 id: ADR-007
 title: Developer ID build from GitHub, sandboxed from the start for a later App Store release
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [app, macos, distribution]
-superseded_by:
+superseded_by: ADR-016
 files: [docs/principles.md]
 ---
 

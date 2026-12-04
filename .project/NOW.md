@@ -1,9 +1,8 @@
 # Now
 
 Focus:
-- F009 macOS app shell: note list, editor, autosave, themes
+- F010 Global shortcut for quick capture
 
 Next:
-- F010 Global shortcut for quick capture
 
 Blockers:

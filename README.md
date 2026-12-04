@@ -31,12 +31,22 @@ tests, set `CHAOZ_BENCH_SCALE=0.01`.
 
 ## Run the app
 
-The first build of the app has no bundle and no signature yet (F009):
+For a quick run with no bundle and no signature:
 
 ```sh
 scripts/build-swift-core.sh
 swift run -c release --package-path app/Chaoz
 ```
+
+`scripts/build-app.sh` builds `target/app/chaoz.app` with the fonts and the command-line tool in
+`Contents/Helpers/chaoz`, signed with the Developer ID of the team and the hardened runtime.
+`SIGN_IDENTITY=- scripts/build-app.sh` signs with no identity, for a local test.
+`scripts/notarize.sh` sends the bundle to Apple for notarization (see the comments in the script).
+The workflow `.github/workflows/app.yml` runs the tests and the benchmarks, then builds, signs, and
+notarizes the app on GitHub. Its comments list the secrets it needs.
+
+The app is in the App Sandbox. The store is `~/Library/Application Support/chaoz/chaoz.db`; the
+app reaches that folder with a file exception in its entitlements (ADR-016).
 
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.
@@ -56,9 +66,7 @@ chaoz export --dir notes/       # one Markdown file for each top-level item
 ```
 
 Each command takes `--json` for output that programs read.
-The store is `~/Library/Group Containers/group.6X9SR4MVJ7.at.73c.chaoz/chaoz.db`.
-macOS lets only a signed build with the App Group use that folder, so a build with no
-signature uses `~/Library/Application Support/chaoz/chaoz.db`.
+The app and the tool use the same store, `~/Library/Application Support/chaoz/chaoz.db`.
 To use a different file, give `--store PATH` or set `CHAOZ_STORE`.
 
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.
@@ -67,6 +75,7 @@ The command fails if a benchmark is slower than its budget:
 
 ```sh
 cargo run --release -p chaoz-bench
+cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz   # also the cold start of the app
 ```
 
 ## Project records
