@@ -50,6 +50,10 @@ notarizes the app on GitHub. Its comments list the secrets it needs.
 The app is in the App Sandbox. The store is `~/Library/Application Support/chaoz/chaoz.db`; the
 app reaches that folder with a file exception in its entitlements (ADR-016).
 
+Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new note from any app,
+with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
+when its window closes, so the keys work; click the icon in the Dock to show the window.
+
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.
 

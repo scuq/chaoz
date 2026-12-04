@@ -17,6 +17,8 @@ enum MainMenu {
 
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Note", action: #selector(AppDelegate.newNote(_:)), keyEquivalent: "n")
+        // The global keys of quick capture are in the settings, not in the menu (F010).
+        file.addItem(withTitle: "Quick Capture", action: #selector(AppDelegate.capture(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Open Palette", action: #selector(AppDelegate.openPalette(_:)), keyEquivalent: "k")
         file.addItem(withTitle: "Search in Sidebar", action: #selector(AppDelegate.findNotes(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .shift]

@@ -15,6 +15,8 @@ struct AppSettings: Equatable {
     /// Characters; nil uses the full width.
     var lineWidth: Int? = 72
     var hidesMarkdown = false
+    /// The two global keys of quick capture (F010); nil is a removed key.
+    var captureKeys: [Shortcut?] = Shortcut.captureDefaults
 
     static func load(_ d: UserDefaults = .standard) -> AppSettings {
         var s = AppSettings()
@@ -23,6 +25,10 @@ struct AppSettings: Equatable {
         if d.object(forKey: "lineHeight") != nil { s.lineHeight = d.double(forKey: "lineHeight") }
         if d.object(forKey: "lineWidth") != nil { s.lineWidth = d.integer(forKey: "lineWidth") > 0 ? d.integer(forKey: "lineWidth") : nil }
         s.hidesMarkdown = d.bool(forKey: "hidesMarkdown")
+        if let data = d.data(forKey: "captureKeys"),
+           let keys = try? JSONDecoder().decode([Shortcut?].self, from: data), keys.count == 2 {
+            s.captureKeys = keys
+        }
         return s
     }
 
@@ -32,6 +38,7 @@ struct AppSettings: Equatable {
         d.set(lineHeight, forKey: "lineHeight")
         d.set(lineWidth ?? 0, forKey: "lineWidth")
         d.set(hidesMarkdown, forKey: "hidesMarkdown")
+        d.set(try? JSONEncoder().encode(captureKeys), forKey: "captureKeys")
     }
 
     var reading: ReadingSettings {
@@ -60,7 +67,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
     }
     var onChange: ((AppSettings) -> Void)?
+    /// A key field records a key: the global keys must not act meanwhile.
+    var onRecording: ((Bool) -> Void)?
     let window: NSWindow
+    private let captureFields = [ShortcutField(), ShortcutField()]
     private let theme = NSPopUpButton()
     private let size = NSSlider(value: 16, minValue: 11, maxValue: 28, target: nil, action: nil)
     private let sizeLabel = NSTextField(labelWithString: "")
@@ -96,6 +106,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             [label("Line width"), width, widthLabel],
             [NSGridCell.emptyContentView, fullWidth, NSGridCell.emptyContentView],
             [label("Markdown"), hide, NSGridCell.emptyContentView],
+            [label("Quick capture"), captureRow(), NSGridCell.emptyContentView],
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowSpacing = 12
@@ -118,6 +129,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private func label(_ s: String) -> NSTextField { NSTextField(labelWithString: s) }
 
+    /// The two global keys that open a new note from any app.
+    private func captureRow() -> NSView {
+        for (i, f) in captureFields.enumerated() {
+            f.onChange = { [weak self] key in
+                guard let self else { return }
+                var s = self.settings
+                s.captureKeys[i] = key
+                self.settings = s
+            }
+            f.onRecording = { [weak self] on in self?.onRecording?(on) }
+        }
+        let row = NSStackView(views: captureFields)
+        row.spacing = 12
+        return row
+    }
+
     func show() {
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
@@ -134,6 +161,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         widthLabel.stringValue = settings.lineWidth.map { "\($0) characters" } ?? "full"
         fullWidth.state = settings.lineWidth == nil ? .on : .off
         hide.state = settings.hidesMarkdown ? .on : .off
+        for (i, f) in captureFields.enumerated() {
+            f.shortcut = settings.captureKeys[i]
+            f.isRefused = GlobalKeys.shared.refused.contains(i)
+        }
     }
 
     @objc private func changed(_ sender: NSControl) {

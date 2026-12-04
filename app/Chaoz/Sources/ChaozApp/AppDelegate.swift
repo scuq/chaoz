@@ -53,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "chaoz"
+        // Closing the window hides it: the app keeps running for the global keys (F010).
+        window.isReleasedWhenClosed = false
         window.backgroundColor = Noir.background
         window.titlebarAppearsTransparent = true
         // The content view controller sets the window to the size of its view. So the view gets
@@ -95,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             }
             // The list and the watcher after the first display, not before it.
             DispatchQueue.main.async {
+                GlobalKeys.shared.onPress = { [weak self] _ in self?.capture(nil) }
+                GlobalKeys.shared.register(self.settings.captureKeys)
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
             }
@@ -130,7 +134,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         exit(0)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// The app stays when its window closes, so that the global keys work (F010).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// A click on the icon in the Dock shows the window again.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { window.makeKeyAndOrderFront(nil) }
+        return true
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         saveChanges()
@@ -273,6 +284,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         show(id)
     }
 
+    /// Quick capture (F010): the window in front with an empty note and the cursor in it, from
+    /// any app. An empty note that is open already is used again, so no empty notes collect.
+    @objc func capture(_ sender: Any?) {
+        NSApp.activate()
+        if palette.isOpen { palette.close() }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        if current != nil, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            editor.focus()
+        } else {
+            newNote(nil)
+        }
+    }
+
     @objc func findNotes(_ sender: Any?) { list.focusSearch() }
 
     @objc func openPalette(_ sender: Any?) {
@@ -306,9 +331,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if settingsWindow == nil {
             let w = SettingsWindow(settings: settings)
             w.onChange = { [weak self] s in
-                self?.settings = s
-                self?.apply(s)
+                guard let self else { return }
+                if s.captureKeys != self.settings.captureKeys { GlobalKeys.shared.register(s.captureKeys) }
+                self.settings = s
+                self.apply(s)
             }
+            w.onRecording = { on in if on { GlobalKeys.shared.suspend() } else { GlobalKeys.shared.resume() } }
             settingsWindow = w
         }
         settingsWindow?.show()
