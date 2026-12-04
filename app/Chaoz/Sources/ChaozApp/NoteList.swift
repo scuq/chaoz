@@ -34,7 +34,9 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         let column = NSTableColumn(identifier: .init("note"))
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .sourceList
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.intercellSpacing = .zero
         table.rowHeight = 52
         table.dataSource = self
         table.delegate = self
@@ -46,7 +48,8 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        let v = NSView()
+        // The sidebar color over the vibrancy of the sidebar (ADR-018).
+        let v = FillView(Noir.sidebar)
         v.addSubview(searchField)
         v.addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -85,6 +88,8 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
     // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { NoirRowView() }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let r = rows[row]
@@ -151,7 +156,8 @@ final class NoteCell: NSTableCellView {
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         detail.font = .systemFont(ofSize: 12)
-        detail.textColor = .secondaryLabelColor
+        title.textColor = Noir.text
+        detail.textColor = Noir.secondaryText
         detail.lineBreakMode = .byTruncatingTail
         let stack = NSStackView(views: [title, detail])
         stack.orientation = .vertical
@@ -160,7 +166,7 @@ final class NoteCell: NSTableCellView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -168,12 +174,4 @@ final class NoteCell: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// On a selected row of the key window, the text takes the color for the accent background.
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            let selected = backgroundStyle == .emphasized
-            title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
-            detail.textColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
-        }
-    }
 }

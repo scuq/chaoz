@@ -8,7 +8,8 @@ struct AppSettings: Equatable {
         var title: String { rawValue.capitalized }
     }
 
-    var theme: Theme = .system
+    /// Dark is the default: Midnight, of ADR-018.
+    var theme: Theme = .dark
     var fontSize: Double = 16
     var lineHeight: Double = 1.4
     /// Characters; nil uses the full width.
@@ -17,7 +18,7 @@ struct AppSettings: Equatable {
 
     static func load(_ d: UserDefaults = .standard) -> AppSettings {
         var s = AppSettings()
-        s.theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .system
+        s.theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .dark
         if d.object(forKey: "fontSize") != nil { s.fontSize = d.double(forKey: "fontSize") }
         if d.object(forKey: "lineHeight") != nil { s.lineHeight = d.double(forKey: "lineHeight") }
         if d.object(forKey: "lineWidth") != nil { s.lineWidth = d.integer(forKey: "lineWidth") > 0 ? d.integer(forKey: "lineWidth") : nil }

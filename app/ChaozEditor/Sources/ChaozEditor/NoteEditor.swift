@@ -71,7 +71,7 @@ public struct EditorColor: Equatable, Sendable {
     public init(gray: Double, alpha: Double = 1) { self.init(gray, gray, gray, alpha) }
 }
 
-/// The colors and fonts of the editor. Grayscale with one accent (principle 6).
+/// The colors and fonts of the editor: the noir themes of ADR-018, grayscale with one accent.
 public struct EditorTheme: Equatable, Sendable {
     /// The font family for text. If it cannot load, the editor uses SF Pro.
     public var textFamily: String
@@ -85,9 +85,12 @@ public struct EditorTheme: Equatable, Sendable {
     public var syntax: EditorColor
     /// Links, tags, task marks, and the cursor.
     public var accent: EditorColor
+    /// The background of selected text, and so of a match opened from a search.
+    public var selection: EditorColor
 
     public init(textFamily: String, monoFamily: String, background: EditorColor, text: EditorColor,
-                secondary: EditorColor, syntax: EditorColor, accent: EditorColor) {
+                secondary: EditorColor, syntax: EditorColor, accent: EditorColor,
+                selection: EditorColor = EditorColor(0.910, 0.773, 0.278, 0.45)) {
         self.textFamily = textFamily
         self.monoFamily = monoFamily
         self.background = background
@@ -95,17 +98,24 @@ public struct EditorTheme: Equatable, Sendable {
         self.secondary = secondary
         self.syntax = syntax
         self.accent = accent
+        self.selection = selection
     }
 
+    /// Daylight Noir (ADR-018): Paper #FAF9F6, Black Ink #141414 text, Ash #777672 secondary text,
+    /// #A9A8A3 marks, Blood Red #C91C2B, found text on Highlight #F1E5B4.
     public static let light = EditorTheme(
         textFamily: "IBM Plex Sans", monoFamily: "IBM Plex Mono",
-        background: EditorColor(0.98, 0.975, 0.965), text: EditorColor(gray: 0.17),
-        secondary: EditorColor(gray: 0.42), syntax: EditorColor(gray: 0.66), accent: EditorColor(0.15, 0.39, 0.78))
+        background: EditorColor(0.980, 0.976, 0.965), text: EditorColor(gray: 0.078),
+        secondary: EditorColor(0.467, 0.463, 0.447), syntax: EditorColor(0.663, 0.659, 0.639),
+        accent: EditorColor(0.788, 0.110, 0.169), selection: EditorColor(0.945, 0.898, 0.706))
 
+    /// Midnight (ADR-018): Pitch Black #080808, Paper #EEEEEE text, Ash #808080 secondary text,
+    /// #4A4A4A marks, Blood Red #E52232, found text on Noir Yellow #E8C547 at 35%.
     public static let dark = EditorTheme(
         textFamily: "IBM Plex Sans", monoFamily: "IBM Plex Mono",
-        background: EditorColor(gray: 0.11), text: EditorColor(gray: 0.88),
-        secondary: EditorColor(gray: 0.62), syntax: EditorColor(gray: 0.42), accent: EditorColor(0.45, 0.65, 1.0))
+        background: EditorColor(gray: 0.031), text: EditorColor(gray: 0.933),
+        secondary: EditorColor(gray: 0.502), syntax: EditorColor(gray: 0.29),
+        accent: EditorColor(0.898, 0.133, 0.196), selection: EditorColor(0.910, 0.773, 0.278, 0.35))
 }
 
 /// The reading settings of principle 6.

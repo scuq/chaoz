@@ -188,6 +188,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         textView.drawsBackground = true
         scrollView?.backgroundColor = sheet.background
         textView.insertionPointColor = sheet.accent
+        textView.selectedTextAttributes = [.backgroundColor: sheet.selection]
         updateInsets()
         restyle(from: 0)
     }
@@ -479,7 +480,7 @@ extension TextKit2Editor: NSTextViewDelegate {
 @MainActor
 struct StyleSheet {
     let base: [NSAttributedString.Key: Any]
-    let background, text, secondary, syntax, accent: NSColor
+    let background, text, secondary, syntax, accent, selection: NSColor
     let mono: NSFont
     let heads: [NSFont]
     let averageCharWidth: Double
@@ -498,6 +499,7 @@ struct StyleSheet {
         secondary = Self.color(theme.secondary)
         syntax = Self.color(theme.syntax)
         accent = Self.color(theme.accent)
+        selection = Self.color(theme.selection)
         let para = NSMutableParagraphStyle()
         para.lineHeightMultiple = CGFloat(reading.lineHeight)
         para.paragraphSpacing = size * 0.25

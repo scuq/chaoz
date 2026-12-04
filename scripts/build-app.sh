@@ -24,6 +24,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/He
 cp app/Chaoz/.build/release/Chaoz "$APP/Contents/MacOS/Chaoz"
 cp target/aarch64-apple-darwin/release/chaoz "$APP/Contents/Helpers/chaoz"
 cp app/Chaoz/Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
+cp app/Chaoz/Resources/Chaoz.icns "$APP/Contents/Resources/"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" app/Chaoz/Bundle/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" > /dev/null
 

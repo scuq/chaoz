@@ -8,6 +8,8 @@
     <string>chaoz</string>
     <key>CFBundleDisplayName</key>
     <string>chaoz</string>
+    <key>CFBundleIconFile</key>
+    <string>Chaoz.icns</string>
     <key>CFBundleExecutable</key>
     <string>Chaoz</string>
     <key>CFBundlePackageType</key>

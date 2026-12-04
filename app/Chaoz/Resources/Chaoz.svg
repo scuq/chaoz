@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">chaoz</title>
+  <!-- The logo of docs/brand/logo.svg on the macOS icon grid: a square of 824 with a radius of 185. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#080808"/>
+  <g transform="translate(100 100) scale(6.4375)">
+    <path d="M92 25 H36 L20 41 V87 L36 103 H92 V85 H43 L38 80 V48 L43 43 H92 Z" fill="#EEEEEE"/>
+    <path d="M70 55 H108 L96 73 H58 Z" fill="#E52232"/>
+    <rect x="98" y="85" width="10" height="18" fill="#E8C547"/>
+  </g>
+</svg>

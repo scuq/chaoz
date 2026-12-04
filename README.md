@@ -1,5 +1,7 @@
 # chaoz
 
+<img src="docs/brand/wordmark-outlined.svg" alt="chaoz: bring order to chaoz." width="480">
+
 chaoz is one fast store for the notes, outlines, tickets, and drawings of one person who is not organized.
 The first scope is a notepad and an outliner for macOS, on a core in Rust.
 Read [docs/principles.md](docs/principles.md) for the plan and the principles, and [docs/research.md](docs/research.md) for the model tools.

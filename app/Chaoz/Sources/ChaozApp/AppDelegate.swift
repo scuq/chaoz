@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "chaoz"
+        window.backgroundColor = Noir.background
         window.titlebarAppearsTransparent = true
         // The content view controller sets the window to the size of its view. So the view gets
         // its size first, and the window lays out once. A saved frame below the minimum does not count.

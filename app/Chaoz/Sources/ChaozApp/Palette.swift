@@ -48,9 +48,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        let effect = NSVisualEffectView()
-        effect.material = .popover
-        effect.state = .active
+        field.textColor = Noir.text
+        let effect = FillView(Noir.panel)
         effect.addSubview(field)
         effect.addSubview(scroll)
         NSLayoutConstraint.activate([
@@ -143,6 +142,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { NoirRowView() }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = (tableView.makeView(withIdentifier: .init("palette"), owner: nil) as? PaletteCell) ?? PaletteCell()
         cell.identifier = .init("palette")
@@ -167,13 +168,14 @@ final class PaletteCell: NSTableCellView {
         super.init(frame: .zero)
         title.font = .systemFont(ofSize: 13, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
+        title.textColor = Noir.text
         detail.font = .systemFont(ofSize: 11)
-        detail.textColor = .secondaryLabelColor
+        detail.textColor = Noir.secondaryText
         detail.lineBreakMode = .byTruncatingTail
         key.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        key.textColor = .secondaryLabelColor
+        key.textColor = Noir.secondaryText
         key.setContentCompressionResistancePriority(.required, for: .horizontal)
-        symbol.contentTintColor = .secondaryLabelColor
+        symbol.contentTintColor = Noir.secondaryText
         let text = NSStackView(views: [title, detail])
         text.orientation = .vertical
         text.alignment = .leading
@@ -187,7 +189,7 @@ final class PaletteCell: NSTableCellView {
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             symbol.widthAnchor.constraint(equalToConstant: 16),
@@ -195,18 +197,6 @@ final class PaletteCell: NSTableCellView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    /// On the selected row, the text takes the color for the accent background.
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            let selected = backgroundStyle == .emphasized
-            title.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
-            let second: NSColor = selected ? .alternateSelectedControlTextColor.withAlphaComponent(0.75) : .secondaryLabelColor
-            detail.textColor = second
-            key.textColor = second
-            symbol.contentTintColor = second
-        }
-    }
 
     func show(title t: String, detail d: String, key k: String, symbol s: String) {
         title.stringValue = t

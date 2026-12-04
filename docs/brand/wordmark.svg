@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 640 220">
+
+  <rect width="640" height="220"
+        rx="8" fill="#080808"/>
+
+  <text x="50" y="128"
+        font-family="IBM Plex Sans, Arial, sans-serif"
+        font-size="112"
+        font-weight="800"
+        letter-spacing="-5"
+        fill="#EEEEEE">chaoz</text>
+
+  <rect x="361" y="109"
+        width="19" height="19"
+        fill="#E52232"/>
+
+  <rect x="54" y="153"
+        width="30" height="3"
+        fill="#E8C547"/>
+
+  <text x="54" y="181"
+        font-family="IBM Plex Mono, monospace"
+        font-size="13"
+        letter-spacing="3"
+        fill="#999999">BRING ORDER TO CHAOZ.</text>
+
+</svg>
