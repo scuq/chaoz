@@ -1,0 +1,88 @@
+use chaoz_core::{ItemId, Order, Position::*, Search, SearchOptions, Store, TextChange};
+
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(dir.path().join("s.db")).unwrap();
+    (dir, s)
+}
+
+fn found(s: &Store, q: &str) -> Vec<ItemId> {
+    s.search(q, SearchOptions::default()).unwrap().into_iter().map(|h| h.item).collect()
+}
+
+#[test]
+fn a_new_or_changed_item_is_found_at_once() {
+    let (_d, mut s) = store();
+    let a = s.create(LastIn(ItemId::ROOT), "buy oat milk").unwrap();
+    assert_eq!(found(&s, "oat"), [a]);
+    s.save_text(a, TextChange::Replace("buy soy milk")).unwrap();
+    assert!(found(&s, "oat ").is_empty());
+    assert_eq!(found(&s, "soy"), [a]);
+}
+
+#[test]
+fn prefixes_phrases_and_diacritics() {
+    let (_d, mut s) = store();
+    let a = s.create(LastIn(ItemId::ROOT), "Café meeting with Zoë").unwrap();
+    let b = s.create(LastIn(ItemId::ROOT), "meeting notes").unwrap();
+    assert_eq!(found(&s, "ca"), [a]);
+    assert!(found(&s, "c").is_empty());
+    assert_eq!(found(&s, "cafe "), [a]);
+    assert_eq!(found(&s, "zoe"), [a]);
+    let mut both = found(&s, "me");
+    both.sort();
+    let mut expect = vec![a, b];
+    expect.sort();
+    assert_eq!(both, expect);
+    assert_eq!(found(&s, "\"meeting notes\""), [b]);
+    assert_eq!(found(&s, "meeting no"), [b]);
+    assert!(found(&s, "\"notes meeting\"").is_empty());
+}
+
+#[test]
+fn the_trash_is_not_in_the_default_results() {
+    let (_d, mut s) = store();
+    let a = s.create(LastIn(ItemId::ROOT), "parent zebra").unwrap();
+    let b = s.create(LastIn(a), "child zebra").unwrap();
+    s.delete(a).unwrap();
+    assert!(found(&s, "zebra").is_empty());
+    let all = s.search("zebra", SearchOptions { include_trash: true, ..Default::default() }).unwrap();
+    assert_eq!(all.len(), 2);
+    s.restore(a).unwrap();
+    let mut f = found(&s, "zebra");
+    f.sort();
+    let mut e = vec![a, b];
+    e.sort();
+    assert_eq!(f, e);
+}
+
+#[test]
+fn a_long_note_is_found_once_with_the_position_of_the_match() {
+    let (_d, mut s) = store();
+    let mut text: String = (0..5_000).map(|i| format!("line {i} 😀 alpha beta\n")).collect();
+    text.push_str("the last line has the word kiwi\n");
+    let id = s.create(LastIn(ItemId::ROOT), &text).unwrap();
+    let hits = s.search("alpha", SearchOptions::default()).unwrap();
+    assert_eq!(hits.len(), 1);
+    let h = &s.search("kiwi", SearchOptions::default()).unwrap()[0];
+    assert_eq!(h.item, id);
+    let u: Vec<u16> = s.get(id).unwrap().text.encode_utf16().collect();
+    assert_eq!(String::from_utf16(&u[h.position..h.position + h.length]).unwrap(), "kiwi");
+    assert_eq!(h.snippet, "the last line has the word kiwi");
+    let m: Vec<u16> = h.snippet.encode_utf16().collect();
+    assert_eq!(String::from_utf16(&m[h.snippet_match.0..h.snippet_match.0 + h.snippet_match.1]).unwrap(), "kiwi");
+}
+
+#[test]
+fn newest_order_and_recent_items() {
+    let (_d, mut s) = store();
+    let ids: Vec<ItemId> = (0..10).map(|i| s.create(LastIn(ItemId::ROOT), &format!("note {i} common")).unwrap()).collect();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    s.save_text(ids[3], TextChange::Replace("note 3 common changed")).unwrap();
+    let newest = s.search("common", SearchOptions { order: Order::Newest, limit: 3, ..Default::default() }).unwrap();
+    assert_eq!(newest.iter().map(|h| h.item).collect::<Vec<_>>(), [ids[3], ids[9], ids[8]]);
+    let recent = s.recent(2).unwrap();
+    assert_eq!(recent.len(), 2);
+    assert!(recent.contains(&ids[3]));
+    assert!(found(&s, "").is_empty());
+}

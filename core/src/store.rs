@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS items(
     created INTEGER NOT NULL,
     changed INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS items_parent ON items(parent, key, id);
+CREATE INDEX IF NOT EXISTS items_changed ON items(changed);
 CREATE TABLE IF NOT EXISTS moves(
     ts INTEGER NOT NULL, dev INTEGER NOT NULL, item BLOB NOT NULL,
     old_parent BLOB, old_key TEXT NOT NULL, new_parent BLOB NOT NULL, new_key TEXT NOT NULL,
@@ -149,7 +150,7 @@ struct Cached {
 
 /// One store of items in one SQLite file.
 pub struct Store {
-    db: Connection,
+    pub(crate) db: Connection,
     hlc: Hlc,
     docs: HashMap<i64, Cached>,
     tick: u64,
@@ -648,7 +649,7 @@ impl Store {
     }
 
     /// True if `anc` is `node` or an ancestor of `node`.
-    fn is_ancestor(&self, anc: ItemId, node: ItemId) -> Result<bool> {
+    pub(crate) fn is_ancestor(&self, anc: ItemId, node: ItemId) -> Result<bool> {
         let mut st = self.db.prepare_cached("SELECT parent FROM items WHERE id=?1")?;
         let mut cur = Some(node);
         while let Some(c) = cur {

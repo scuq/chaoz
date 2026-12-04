@@ -1,15 +1,45 @@
 //! Budgets of F001 on a store of 1,000,000 items. Slow: run it in release mode.
 //! cargo test --release -p chaoz-core --test perf -- --ignored --nocapture
-use chaoz_core::{Error, ItemId, Position, Store, TextChange};
+use chaoz_core::{Error, ItemId, Position, Search, SearchOptions, Store, TextChange};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::time::Instant;
 
-fn words(rng: &mut StdRng, n: usize) -> String {
-    (0..n)
-        .map(|_| (0..rng.random_range(2..9)).map(|_| (b'a' + rng.random_range(0..26u8)) as char).collect::<String>())
-        .collect::<Vec<_>>()
-        .join(" ")
+/// A vocabulary of 50,000 words with a Zipf distribution, as in natural text.
+struct Words {
+    v: Vec<String>,
+    cum: Vec<f64>,
+}
+
+impl Words {
+    fn new(rng: &mut StdRng) -> Words {
+        let mut seen = std::collections::HashSet::new();
+        let mut v = Vec::new();
+        while v.len() < 50_000 {
+            let w: String = (0..rng.random_range(3..9)).map(|_| (b'a' + rng.random_range(0..26u8)) as char).collect();
+            if seen.insert(w.clone()) {
+                v.push(w);
+            }
+        }
+        let mut cum = Vec::with_capacity(v.len());
+        let mut t = 0.0;
+        for r in 0..v.len() {
+            t += 1.0 / (r as f64 + 1.0);
+            cum.push(t);
+        }
+        Words { v, cum }
+    }
+
+    fn text(&self, rng: &mut StdRng, n: usize) -> String {
+        let total = *self.cum.last().unwrap();
+        (0..n)
+            .map(|_| {
+                let x = rng.random::<f64>() * total;
+                self.v[self.cum.partition_point(|&c| c < x).min(self.v.len() - 1)].as_str()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 fn pct(v: &mut [f64], p: f64) -> f64 {
@@ -25,6 +55,7 @@ fn one_million_items() {
     let path = dir.path().join("perf.db");
     let mut s = Store::open(&path).unwrap();
     let mut rng = StdRng::seed_from_u64(9);
+    let w = Words::new(&mut rng);
     let mut ids: Vec<ItemId> = Vec::with_capacity(n);
     let t = Instant::now();
     while ids.len() < n {
@@ -32,7 +63,7 @@ fn one_million_items() {
             for _ in 0..10_000.min(n - ids.len()) {
                 let parent = if ids.is_empty() || rng.random_bool(0.01) { ItemId::ROOT } else { ids[rng.random_range(0..ids.len())] };
                 let len = if rng.random_bool(0.9) { rng.random_range(3..20) } else { rng.random_range(80..400) };
-                ids.push(s.create(Position::LastIn(parent), &words(&mut rng, len))?);
+                ids.push(s.create(Position::LastIn(parent), &w.text(&mut rng, len))?);
             }
             Ok(())
         })
@@ -41,7 +72,7 @@ fn one_million_items() {
     let big = s.create(Position::LastIn(ItemId::ROOT), &{
         let mut t = String::new();
         for _ in 0..1_700 {
-            t.push_str(&words(&mut rng, 60));
+            t.push_str(&w.text(&mut rng, 60));
             t.push('\n');
         }
         t
@@ -70,6 +101,10 @@ fn one_million_items() {
     let mut big_saves = vec![];
     let len = s.get(big).unwrap().text.encode_utf16().count();
     for k in 0..200 {
+        // The app calls maintain when the user pauses (ADR-013); here after each 20 saves.
+        if k % 20 == 19 {
+            s.maintain().unwrap();
+        }
         let t = Instant::now();
         s.save_text(big, TextChange::Splice { at: len / 2 + k, delete: 0, insert: "x" }).unwrap();
         big_saves.push(t.elapsed().as_secs_f64() * 1000.0);
@@ -82,6 +117,28 @@ fn one_million_items() {
     println!("move: median {m50:.3} ms, p99 {m99:.3} ms, max {mmax:.3} ms (budget 16 ms)");
     println!("save of a random item: median {s50:.3} ms, p99 {s99:.3} ms, max {smax:.3} ms (budget 10 ms)");
     println!("save in the note of 102,000 words: median {b50:.3} ms, p99 {b99:.3} ms, max {bmax:.3} ms (budget 10 ms)");
+    // Search: each key press of a query, and queries with very many matches.
+    let common = w.v[0].clone();
+    let mid = w.v[300].clone();
+    let rare = w.v[40_000].clone();
+    let mut queries: Vec<String> = (1..=common.len()).map(|n| common[..n].to_string()).collect();
+    queries.push(format!("{common} "));
+    queries.extend((1..=mid.len()).map(|n| mid[..n].to_string()));
+    queries.push(format!("{mid} "));
+    queries.push(format!("{rare} "));
+    queries.push(format!("{common} {mid} "));
+    queries.push(format!("{common} {}", &w.v[1][..2]));
+    queries.push(format!("\"{} {}\"", w.v[0], w.v[1]));
+    let mut worst = 0.0f64;
+    for q in &queries {
+        let t = Instant::now();
+        let hits = s.search(q, SearchOptions::default()).unwrap();
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        worst = worst.max(ms);
+        println!("search {q:>24}: {ms:7.2} ms, {} items", hits.len());
+    }
+    println!("search: slowest {worst:.2} ms (budget 50 ms)");
+    assert!(worst < 50.0);
     assert!(mmax < 16.0);
     assert!(smax < 10.0);
     assert!(bmax < 10.0);
