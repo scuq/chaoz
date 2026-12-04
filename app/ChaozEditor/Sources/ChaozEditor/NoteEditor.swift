@@ -116,11 +116,14 @@ public struct ReadingSettings: Equatable, Sendable {
     public var lineHeight: Double
     /// The maximum line width in characters; nil uses the full width.
     public var lineWidth: Int?
+    /// Hides the marks of bold, italic, code, links, and headings outside the line of the cursor.
+    public var hidesMarkdown: Bool
 
-    public init(fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72) {
+    public init(fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72, hidesMarkdown: Bool = false) {
         self.fontSize = fontSize
         self.lineHeight = lineHeight
         self.lineWidth = lineWidth
+        self.hidesMarkdown = hidesMarkdown
     }
 }
 

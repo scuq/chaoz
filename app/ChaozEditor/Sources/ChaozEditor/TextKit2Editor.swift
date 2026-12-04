@@ -239,12 +239,46 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     fileprivate func paragraph(_ s: NSString, _ range: NSRange) -> NSTextParagraph {
         let out = NSMutableAttributedString(string: s.substring(with: range), attributes: sheet.base)
         let line = lineBody(s, range)
+        let hide = reading.hidesMarkdown && !isCursorLine(line)
         out.beginEditing()
         style(s, line) { r, name in
-            sheet.apply(name, to: out, range: NSRange(location: r.lowerBound, length: r.count))
+            let nr = NSRange(location: r.lowerBound, length: r.count)
+            // The marks of a quote stay, as the list marks do: they show the structure.
+            if hide && name == .syntax && s.character(at: line.location + r.lowerBound) != 62 {
+                sheet.hide(out, range: nr)
+            } else {
+                sheet.apply(name, to: out, range: nr)
+            }
         }
         out.endEditing()
         return NSTextParagraph(attributedString: out)
+    }
+
+    // MARK: Hidden marks
+
+    /// The start of the line whose marks show, with hidesMarkdown.
+    private var shownLine: Int?
+
+    /// True if the selection touches the line (without its line end).
+    private func isCursorLine(_ line: NSRange) -> Bool {
+        let sel = textView.selectedRange()
+        return sel.location <= line.location + line.length && sel.location + sel.length >= line.location
+    }
+
+    /// The marks of the old line hide and the marks of the new line show.
+    fileprivate func selectionChanged() {
+        if !movingVertically { goalX = nil }
+        guard reading.hidesMarkdown, let storage = textView.textStorage, let tcs = textView.textContentStorage else { return }
+        let s = storage.string as NSString
+        let sel = textView.selectedRange()
+        let now = s.lineRange(for: NSRange(location: min(sel.location, s.length), length: 0)).location
+        guard now != shownLine || sel.length > 0 else { return }
+        var ranges = [s.lineRange(for: sel)]
+        if let old = shownLine, old <= s.length { ranges.append(s.lineRange(for: NSRange(location: old, length: 0))) }
+        shownLine = now
+        tcs.performEditingTransaction {
+            for r in ranges { storage.edited(.editedAttributes, range: r, changeInLength: 0) }
+        }
     }
 
     // MARK: Changes and keys
@@ -291,6 +325,14 @@ public final class TextKit2Editor: NSObject, NoteEditor {
             apply(e)
             return true
         }
+        let up = sel == #selector(NSResponder.moveUp(_:)), down = sel == #selector(NSResponder.moveDown(_:))
+        if up || down {
+            if let d = delegate, let c = caret() {
+                if up, let line = firstLine(), c.midY < line.maxY, d.editor(self, leaveAt: .top, x: c.minX) { return true }
+                if down, let line = lastLine(), c.midY > line.minY, d.editor(self, leaveAt: .bottom, x: c.minX) { return true }
+            }
+            return reading.hidesMarkdown && moveVertically(up: up)
+        }
         guard let d = delegate else { return false }
         switch sel {
         case #selector(NSResponder.insertTab(_:)):
@@ -302,16 +344,37 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         case #selector(NSResponder.deleteBackward(_:)):
             let r = textView.selectedRange()
             return r.location == 0 && r.length == 0 && d.editor(self, didPress: .backspaceAtStart)
-        case #selector(NSResponder.moveUp(_:)):
-            guard let c = caret(), let line = firstLine(), c.midY < line.maxY else { return false }
-            return d.editor(self, leaveAt: .top, x: c.minX)
-        case #selector(NSResponder.moveDown(_:)):
-            guard let c = caret(), let line = lastLine(), c.midY > line.minY else { return false }
-            return d.editor(self, leaveAt: .bottom, x: c.minX)
         default:
             return false
         }
     }
+
+    /// The x of the cursor where a run of Up and Down started.
+    private var goalX: Double?
+    private var movingVertically = false
+
+    /// Up or Down with hidden marks. TextKit picks the character by the x in the line with
+    /// hidden marks; then the marks show and the text moves. So the cursor goes again to the x
+    /// where the run of Up and Down started, in the line as it shows now.
+    private func moveVertically(up: Bool) -> Bool {
+        guard let x = goalX ?? caret().map({ Double($0.minX) }) else { return false }
+        movingVertically = true
+        defer { movingVertically = false }
+        if up { textView.moveUp(nil) } else { textView.moveDown(nil) }
+        if let tlm = textView.textLayoutManager, let loc = textLocation(textView.selectedRange().location) {
+            tlm.enumerateTextLayoutFragments(from: loc, options: [.ensuresLayout]) { _ in false }
+        }
+        if let c = caret() {
+            let origin = textView.textContainerOrigin
+            let i = textView.characterIndexForInsertion(at: NSPoint(x: x + origin.x, y: c.midY + origin.y))
+            textView.setSelectedRange(NSRange(location: i, length: 0))
+        }
+        goalX = x
+        return true
+    }
+
+    /// For tests: the x of the cursor in the text container.
+    public var caretX: Double? { caret().map { Double($0.minX) } }
 
     // MARK: Layout
 
@@ -401,6 +464,10 @@ extension TextKit2Editor: NSTextViewDelegate {
         MainActor.assumeIsolated { textChanged() }
     }
 
+    nonisolated public func textViewDidChangeSelection(_ notification: Notification) {
+        MainActor.assumeIsolated { selectionChanged() }
+    }
+
     nonisolated public func undoManager(for view: NSTextView) -> UndoManager? {
         MainActor.assumeIsolated { undo }
     }
@@ -416,6 +483,7 @@ struct StyleSheet {
     let mono: NSFont
     let heads: [NSFont]
     let averageCharWidth: Double
+    let hidden = NSFont.systemFont(ofSize: 0.01)
     private let fonts = FontCache()
 
     init(theme: EditorTheme, reading: ReadingSettings) {
@@ -469,6 +537,11 @@ struct StyleSheet {
         case .tag: s.addAttribute(.foregroundColor, value: accent, range: r)
         case .syntax: s.addAttribute(.foregroundColor, value: syntax, range: r)
         }
+    }
+
+    /// A hidden mark stays in the text, with almost no width and no color.
+    func hide(_ s: NSMutableAttributedString, range r: NSRange) {
+        s.addAttributes([.font: hidden, .foregroundColor: NSColor.clear], range: r)
     }
 
     /// NSFontManager.convert is slow, and a long paragraph has hundreds of bold and italic runs.

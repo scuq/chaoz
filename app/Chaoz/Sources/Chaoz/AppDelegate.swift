@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// Saves and index work run here, in order, never on the main thread.
     private let queue = DispatchQueue(label: "chaoz.store")
     private var window: NSWindow!
-    private let editor = TextKit2Editor()
+    fileprivate let editor = TextKit2Editor()
     private let list = NoteList()
     private var current: String?
     private var idle: Timer?
@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         list.onSelect = { [weak self] id in self?.show(id) }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
         editor.delegate = self
+        editor.reading.hidesMarkdown = UserDefaults.standard.bool(forKey: "hidesMarkdown")
 
         let split = NSSplitViewController()
         let side = NSSplitViewItem(sidebarWithViewController: list)
@@ -212,6 +213,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func heading(_ sender: NSMenuItem) { editor.perform(.heading(sender.tag)) }
     @objc func task(_ sender: Any?) { editor.perform(.task) }
     @objc func toggleDone(_ sender: Any?) { editor.perform(.toggleDone) }
+    @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
+        editor.reading.hidesMarkdown.toggle()
+        sender.state = editor.reading.hidesMarkdown ? .on : .off
+        UserDefaults.standard.set(editor.reading.hidesMarkdown, forKey: "hidesMarkdown")
+    }
+
     @objc func bigger(_ sender: Any?) { editor.reading.fontSize = min(32, editor.reading.fontSize + 1) }
     @objc func smaller(_ sender: Any?) { editor.reading.fontSize = max(11, editor.reading.fontSize - 1) }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    /// The check mark of the switches in the menus.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleHideMarkdown(_:)) {
+            item.state = editor.reading.hidesMarkdown ? .on : .off
+        }
+        return true
+    }
 }
