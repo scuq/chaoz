@@ -7,16 +7,22 @@ Read [docs/principles.md](docs/principles.md) for the plan and the principles, a
 ## Status
 
 Phase 1 (notepad) is in progress.
-The core store is in [core/](core/).
-The app, the command-line tool, and the search are not built yet.
+The core is in [core/](core/): the store, the merge of changes from many devices, and the search.
+The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
+The macOS app and the command-line tool are not built yet.
 
 ## Build and test
 
-You need Rust 1.90 or later.
+You need Rust 1.90 or later. For the Swift package, you need Xcode 27 on a Mac with Apple silicon.
 
 ```sh
 cargo test --workspace
+scripts/build-swift-core.sh
+swift test --package-path app/ChaozCore
 ```
+
+`scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
+Run it again after each change in `core/` or `ffi/`.
 
 The test of the budgets on a store of 1,000,000 items is slow.
 Run it in release mode:

@@ -1,0 +1,350 @@
+//! The interface of the chaoz core for the native apps (ADR-003).
+//!
+//! UniFFI generates the Swift code from the marks in this file. An item id crosses the
+//! interface as a string (a UUID). Text positions are in UTF-16 units, as in the editor.
+//! No call is made for each key press: the editor saves in the background.
+
+use chaoz_core as core;
+use chaoz_core::Search;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+uniffi::setup_scaffolding!();
+
+/// An error of the core.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ChaozError {
+    #[error("the item {id} does not exist")]
+    NotFound { id: String },
+    #[error("the move puts the item {id} inside itself")]
+    Cycle { id: String },
+    #[error("the root and the trash cannot change")]
+    Fixed { id: String },
+    #[error("incorrect position: {message}")]
+    Position { message: String },
+    #[error("incorrect item id: {id}")]
+    BadId { id: String },
+    #[error("{message}")]
+    Storage { message: String },
+}
+
+impl From<core::Error> for ChaozError {
+    fn from(e: core::Error) -> Self {
+        match e {
+            core::Error::NotFound(id) => ChaozError::NotFound { id: id.to_string() },
+            core::Error::Cycle(id) => ChaozError::Cycle { id: id.to_string() },
+            core::Error::Fixed(id) => ChaozError::Fixed { id: id.to_string() },
+            core::Error::Position(m) => ChaozError::Position { message: m.to_string() },
+            other => ChaozError::Storage { message: other.to_string() },
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, ChaozError>;
+
+fn id(s: &str) -> Result<core::ItemId> {
+    core::ItemId::from_str(s).map_err(|_| ChaozError::BadId { id: s.to_string() })
+}
+
+/// The id of the root. Each visible item is below it.
+#[uniffi::export]
+pub fn root_id() -> String {
+    core::ItemId::ROOT.to_string()
+}
+
+/// The id of the trash. A deleted item is below it.
+#[uniffi::export]
+pub fn trash_id() -> String {
+    core::ItemId::TRASH.to_string()
+}
+
+/// The task state of an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskState {
+    None,
+    Open,
+    Done,
+}
+
+impl From<core::State> for TaskState {
+    fn from(s: core::State) -> Self {
+        match s {
+            core::State::None => TaskState::None,
+            core::State::Open => TaskState::Open,
+            core::State::Done => TaskState::Done,
+        }
+    }
+}
+
+impl From<TaskState> for core::State {
+    fn from(s: TaskState) -> Self {
+        match s {
+            TaskState::None => core::State::None,
+            TaskState::Open => core::State::Open,
+            TaskState::Done => core::State::Done,
+        }
+    }
+}
+
+/// Where a create or a move puts an item.
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum Position {
+    FirstIn { parent: String },
+    LastIn { parent: String },
+    After { sibling: String },
+    Before { sibling: String },
+}
+
+impl TryFrom<Position> for core::Position {
+    type Error = ChaozError;
+    fn try_from(p: Position) -> Result<Self> {
+        Ok(match p {
+            Position::FirstIn { parent } => core::Position::FirstIn(id(&parent)?),
+            Position::LastIn { parent } => core::Position::LastIn(id(&parent)?),
+            Position::After { sibling } => core::Position::After(id(&sibling)?),
+            Position::Before { sibling } => core::Position::Before(id(&sibling)?),
+        })
+    }
+}
+
+/// A change of the text of an item. Offsets and lengths are in UTF-16 units.
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum TextChange {
+    /// The new full text. The core finds the change.
+    Replace { text: String },
+    /// Replace `delete` units at `at` with `insert`.
+    Splice { at: u32, delete: u32, insert: String },
+}
+
+/// An item as the store holds it now.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Item {
+    pub id: String,
+    pub parent: Option<String>,
+    pub text: String,
+    pub state: TaskState,
+    pub created_ms: u64,
+    pub changed_ms: u64,
+}
+
+/// One item that matches a search. Positions are in UTF-16 units.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SearchHit {
+    pub item: String,
+    /// The first match in the text of the item.
+    pub position: u32,
+    pub length: u32,
+    /// Text around the first match, on one line.
+    pub snippet: String,
+    /// The first match in the snippet.
+    pub snippet_start: u32,
+    pub snippet_length: u32,
+}
+
+/// The app implements this to know when items change, also by a change from another device later.
+#[uniffi::export(with_foreign)]
+pub trait StoreObserver: Send + Sync {
+    /// The items with a changed text, state, or position.
+    fn items_changed(&self, ids: Vec<String>);
+}
+
+/// One open store. All methods are safe from any thread; calls run one after the other.
+#[derive(uniffi::Object)]
+pub struct ChaozStore {
+    store: Mutex<core::Store>,
+    observer: Mutex<Option<Arc<dyn StoreObserver>>>,
+}
+
+impl ChaozStore {
+    fn lock(&self) -> MutexGuard<'_, core::Store> {
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tells the observer after the lock of the store is released.
+    fn notify(&self, ids: Vec<String>) {
+        let o = self.observer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(o) = o {
+            o.items_changed(ids);
+        }
+    }
+
+    fn parent_of(&self, s: &core::Store, item: core::ItemId) -> Option<String> {
+        s.get(item).ok().and_then(|i| i.parent).map(|p| p.to_string())
+    }
+}
+
+#[uniffi::export]
+impl ChaozStore {
+    /// Opens or creates the store at the path.
+    #[uniffi::constructor]
+    pub fn open(path: String) -> Result<Arc<Self>> {
+        let store = core::Store::open(path)?;
+        Ok(Arc::new(ChaozStore { store: Mutex::new(store), observer: Mutex::new(None) }))
+    }
+
+    /// Sets or removes the observer of changes.
+    pub fn set_observer(&self, observer: Option<Arc<dyn StoreObserver>>) {
+        *self.observer.lock().unwrap_or_else(|e| e.into_inner()) = observer;
+    }
+
+    pub fn device(&self) -> u64 {
+        self.lock().device()
+    }
+
+    pub fn get(&self, id: String) -> Result<Item> {
+        let it = self.lock().get(self::id(&id)?)?;
+        Ok(Item {
+            id: it.id.to_string(),
+            parent: it.parent.map(|p| p.to_string()),
+            text: it.text,
+            state: it.state.into(),
+            created_ms: it.created_ms,
+            changed_ms: it.changed_ms,
+        })
+    }
+
+    /// The children of an item, in order.
+    pub fn children(&self, parent: String) -> Result<Vec<String>> {
+        Ok(self.lock().children(id(&parent)?)?.into_iter().map(|i| i.to_string()).collect())
+    }
+
+    pub fn in_trash(&self, id: String) -> Result<bool> {
+        Ok(self.lock().in_trash(self::id(&id)?)?)
+    }
+
+    /// Creates an item and gives its id.
+    pub fn create(&self, position: Position, text: String) -> Result<String> {
+        let (new, parent) = {
+            let mut s = self.lock();
+            let new = s.create(position.try_into()?, &text)?;
+            (new, self.parent_of(&s, new))
+        };
+        self.notify([Some(new.to_string()), parent].into_iter().flatten().collect());
+        Ok(new.to_string())
+    }
+
+    /// Moves an item, with its children.
+    pub fn move_item(&self, id: String, position: Position) -> Result<()> {
+        let ids = {
+            let mut s = self.lock();
+            let item = self::id(&id)?;
+            let old = self.parent_of(&s, item);
+            s.move_to(item, position.try_into()?)?;
+            [Some(id), old, self.parent_of(&s, item)].into_iter().flatten().collect()
+        };
+        self.notify(ids);
+        Ok(())
+    }
+
+    /// Moves an item, with its children, to the trash.
+    pub fn delete(&self, id: String) -> Result<()> {
+        let ids = {
+            let mut s = self.lock();
+            let item = self::id(&id)?;
+            let old = self.parent_of(&s, item);
+            s.delete(item)?;
+            [Some(id), old].into_iter().flatten().collect()
+        };
+        self.notify(ids);
+        Ok(())
+    }
+
+    /// Moves an item from the trash back to its old position.
+    pub fn restore(&self, id: String) -> Result<()> {
+        let ids = {
+            let mut s = self.lock();
+            let item = self::id(&id)?;
+            s.restore(item)?;
+            [Some(id), self.parent_of(&s, item)].into_iter().flatten().collect()
+        };
+        self.notify(ids);
+        Ok(())
+    }
+
+    /// Saves a change of the text of an item.
+    pub fn save_text(&self, id: String, change: TextChange) -> Result<()> {
+        {
+            let mut s = self.lock();
+            let item = self::id(&id)?;
+            match &change {
+                TextChange::Replace { text } => s.save_text(item, core::TextChange::Replace(text))?,
+                TextChange::Splice { at, delete, insert } => s.save_text(
+                    item,
+                    core::TextChange::Splice { at: *at as usize, delete: *delete as usize, insert },
+                )?,
+            }
+        }
+        self.notify(vec![id]);
+        Ok(())
+    }
+
+    pub fn set_state(&self, id: String, state: TaskState) -> Result<()> {
+        self.lock().set_state(self::id(&id)?, state.into())?;
+        self.notify(vec![id]);
+        Ok(())
+    }
+
+    /// The items that contain each word of the query, see Search::search of the core.
+    pub fn search(&self, query: String, limit: u32, include_trash: bool) -> Result<Vec<SearchHit>> {
+        let opts = core::SearchOptions { limit: limit as usize, include_trash, ..Default::default() };
+        let hits = self.lock().search(&query, opts)?;
+        Ok(hits
+            .into_iter()
+            .map(|h| SearchHit {
+                item: h.item.to_string(),
+                position: h.position as u32,
+                length: h.length as u32,
+                snippet: h.snippet,
+                snippet_start: h.snippet_match.0 as u32,
+                snippet_length: h.snippet_match.1 as u32,
+            })
+            .collect())
+    }
+
+    /// The items with the most recent changes.
+    pub fn recent(&self, limit: u32) -> Result<Vec<String>> {
+        Ok(self.lock().recent(limit as usize)?.into_iter().map(|i| i.to_string()).collect())
+    }
+
+    /// Call when the user is idle, for example after 2 seconds with no typing (ADR-013).
+    pub fn maintain(&self) -> Result<()> {
+        Ok(self.lock().maintain()?)
+    }
+
+    /// Call at the end of a bulk import (ADR-013). This can take seconds.
+    pub fn optimize(&self) -> Result<()> {
+        Ok(self.lock().optimize()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as M;
+
+    struct Seen(M<Vec<String>>);
+    impl StoreObserver for Seen {
+        fn items_changed(&self, ids: Vec<String>) {
+            self.0.lock().unwrap().extend(ids);
+        }
+    }
+
+    #[test]
+    fn the_interface_changes_and_finds_items_and_tells_the_observer() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = ChaozStore::open(dir.path().join("s.db").to_string_lossy().into()).unwrap();
+        let seen = Arc::new(Seen(M::new(vec![])));
+        s.set_observer(Some(seen.clone()));
+        let a = s.create(Position::LastIn { parent: root_id() }, "buy milk".into()).unwrap();
+        assert!(seen.0.lock().unwrap().contains(&a));
+        s.save_text(a.clone(), TextChange::Splice { at: 4, delete: 4, insert: "oat milk".into() }).unwrap();
+        assert_eq!(s.get(a.clone()).unwrap().text, "buy oat milk");
+        let hits = s.search("oat".into(), 10, false).unwrap();
+        assert_eq!(hits[0].item, a);
+        assert_eq!(hits[0].position, 4);
+        assert!(matches!(s.get("nonsense".into()), Err(ChaozError::BadId { .. })));
+        s.delete(a.clone()).unwrap();
+        assert!(s.in_trash(a.clone()).unwrap());
+        assert!(matches!(s.move_item(root_id(), Position::LastIn { parent: a }), Err(ChaozError::Fixed { .. })));
+    }
+}
