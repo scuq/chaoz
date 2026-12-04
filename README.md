@@ -29,6 +29,15 @@ Run it again after each change in `core/` or `ffi/`.
 principle 1, so run them in release on the reference Mac. To see that a broken budget fails the
 tests, set `CHAOZ_BENCH_SCALE=0.01`.
 
+## Run the app
+
+The first build of the app has no bundle and no signature yet (F009):
+
+```sh
+scripts/build-swift-core.sh
+swift run -c release --package-path app/Chaoz
+```
+
 ## Command-line tool
 
 `chaoz` reads and changes the same store as the app.
@@ -45,6 +54,8 @@ chaoz export --dir notes/       # one Markdown file for each top-level item
 
 Each command takes `--json` for output that programs read.
 The store is `~/Library/Group Containers/group.6X9SR4MVJ7.at.73c.chaoz/chaoz.db`.
+macOS lets only a signed build with the App Group use that folder, so a build with no
+signature uses `~/Library/Application Support/chaoz/chaoz.db`.
 To use a different file, give `--store PATH` or set `CHAOZ_STORE`.
 
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.

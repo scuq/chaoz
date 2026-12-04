@@ -7,10 +7,18 @@ public enum StoreLocation {
     /// The bundle identifier of the app.
     public static let bundleIdentifier = "at.73c.chaoz"
 
-    /// The store file in the App Group container, or nil if the process has no access to the group.
-    public static func defaultStore() -> URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
-            .appendingPathComponent("chaoz.db")
+    /// The store file. A build signed with the App Group uses the group container. macOS
+    /// gives the path of the container also to a build with no signature, but refuses to make
+    /// files in it, so such a build uses Application Support/chaoz, as the command-line tool does.
+    public static func defaultStore() -> URL {
+        let fm = FileManager.default
+        if let group = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
+            try? fm.createDirectory(at: group, withIntermediateDirectories: true)
+            let db = group.appendingPathComponent("chaoz.db")
+            if fm.isWritableFile(atPath: db.path) || fm.createFile(atPath: db.path, contents: nil) { return db }
+        }
+        let dir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/chaoz")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("chaoz.db")
     }
 }

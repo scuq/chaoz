@@ -93,6 +93,26 @@ import Testing
         #expect(owner.changed > 0)
     }
 
+    @Test func returnContinuesAListAndAnEmptyItemEndsIt() {
+        let h = Host()
+        defer { h.close() }
+        let e = h.editor
+        e.open("", at: 0)
+        e.simulate(.type("* one"))
+        e.simulate(.returnKey)
+        e.simulate(.type("two"))
+        e.simulate(.returnKey)
+        e.simulate(.returnKey)
+        e.simulate(.type("after"))
+        #expect(e.text == "* one\n* two\nafter")
+        #expect(apply(e.takeChanges(), to: "") == e.text)
+        let owner = Owner()
+        owner.take = [.returnKey]
+        e.delegate = owner
+        e.simulate(.returnKey)
+        #expect(e.text == "* one\n* two\nafter", "the owner can take Return first")
+    }
+
     @Test func theCursorLeavesAtTheEdgesWithItsPosition() {
         let h = Host()
         defer { h.close() }

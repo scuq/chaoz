@@ -1,0 +1,217 @@
+import AppKit
+import ChaozCore
+import ChaozEditor
+
+/// The window: the list of notes on the left, the editor on the right. Each change is saved in
+/// the background; there is no save command (principle 2).
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
+    private var store: ChaozStore!
+    /// Saves and index work run here, in order, never on the main thread.
+    private let queue = DispatchQueue(label: "chaoz.store")
+    private var window: NSWindow!
+    private let editor = TextKit2Editor()
+    private let list = NoteList()
+    private var current: String?
+    private var idle: Timer?
+    private var listRefresh: Timer?
+    private var seenVersion: UInt64 = 0
+    private var appearance: NSKeyValueObservation?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            store = try ChaozStore.open(path: StoreLocation.defaultStore().path)
+        } catch {
+            NSAlert(error: error).runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        list.onSelect = { [weak self] id in self?.show(id) }
+        list.onSearch = { [weak self] query in self?.reloadList(query: query) }
+        editor.delegate = self
+
+        let split = NSSplitViewController()
+        let side = NSSplitViewItem(sidebarWithViewController: list)
+        side.minimumThickness = 220
+        side.maximumThickness = 420
+        let main = NSViewController()
+        main.view = editor.view
+        let content = NSSplitViewItem(viewController: main)
+        content.minimumThickness = 360
+        split.addSplitViewItem(side)
+        split.addSplitViewItem(content)
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "chaoz"
+        window.titlebarAppearsTransparent = true
+        // The content view controller sets the window to the size of its view, which has none
+        // yet. So the size comes after it, and a saved frame below the minimum does not count.
+        window.contentViewController = split
+        let minimum = NSSize(width: 700, height: 450)
+        window.contentMinSize = minimum
+        window.setContentSize(NSSize(width: 1100, height: 760))
+        window.center()
+        if window.setFrameUsingName("chaoz.main"),
+           window.frame.width < minimum.width || window.frame.height < minimum.height {
+            window.setContentSize(NSSize(width: 1100, height: 760))
+            window.center()
+        }
+        window.setFrameAutosaveName("chaoz.main")
+        window.makeKeyAndOrderFront(nil)
+
+        appearance = NSApp.observe(\.effectiveAppearance, options: [.initial]) { [weak self] app, _ in
+            let dark = app.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            MainActor.assumeIsolated { self?.editor.theme = dark ? .dark : .light }
+        }
+        seenVersion = (try? store.dataVersion()) ?? 0
+        reloadList(query: "")
+        if let first = list.ids.first { show(first) } else { newNote(nil) }
+        NSApp.activate()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        saveChanges()
+        queue.sync {}
+    }
+
+    /// A change from the command-line tool shows when the app becomes active.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard let store, let v = try? store.dataVersion(), v != seenVersion else { return }
+        seenVersion = v
+        reloadList(query: list.query)
+        if let id = current, let item = try? store.get(id: id), item.text != editor.text {
+            let sel = editor.selection
+            editor.open(item.text, at: min(sel.location, (item.text as NSString).length))
+        }
+    }
+
+    // MARK: Notes
+
+    private func show(_ id: String) {
+        guard id != current else { return }
+        saveChanges()
+        // Wait for the saves in the queue, then read the note.
+        guard let item = queue.sync(execute: { try? store.get(id: id) }) else { return }
+        current = id
+        editor.open(item.text, at: 0)
+        list.select(id)
+        editor.focus()
+    }
+
+    private func reloadList(query: String) {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let ids: [String]
+        var snippets: [String: String] = [:]
+        if q.isEmpty {
+            ids = (try? store.recent(limit: 500)) ?? []
+        } else {
+            let hits = (try? store.search(query: query, limit: 100, includeTrash: false)) ?? []
+            ids = hits.map(\.item)
+            for h in hits { snippets[h.item] = h.snippet }
+        }
+        let rows: [NoteList.Row] = ids.compactMap { id in
+            guard let item = try? store.get(id: id) else { return nil }
+            return NoteList.Row(id: id, title: Self.title(item.text), detail: snippets[id] ?? Self.second(item.text),
+                                changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
+        }
+        list.show(rows, selected: current)
+    }
+
+    private static func lines(_ text: String) -> [Substring] {
+        text.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .map { Substring($0) }
+    }
+
+    static func title(_ text: String) -> String {
+        guard let l = lines(text).first else { return "New note" }
+        let t = l.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "New note" : String(t.prefix(80))
+    }
+
+    static func second(_ text: String) -> String {
+        lines(text).dropFirst().first.map { String($0.prefix(120)) } ?? ""
+    }
+
+    /// Gives the changes of the editor to the queue, which saves them in order.
+    private func saveChanges() {
+        guard let id = current else { return }
+        let changes = editor.takeChanges()
+        if changes.isEmpty { return }
+        let store = store!
+        queue.async {
+            for c in changes {
+                try? store.saveText(id: id, change: .splice(at: UInt32(c.at), delete: UInt32(c.delete), insert: c.insert))
+            }
+        }
+    }
+
+    // MARK: NoteEditorDelegate
+
+    func editorTextDidChange(_ editor: any NoteEditor) {
+        saveChanges()
+        listRefresh?.invalidate()
+        listRefresh = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.queue.sync {}
+                self.reloadList(query: self.list.query)
+                self.seenVersion = (try? self.store.dataVersion()) ?? self.seenVersion
+            }
+        }
+        // Index work when the user is idle (ADR-013).
+        idle?.invalidate()
+        idle = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let store = self?.store else { return }
+                self?.queue.async { try? store.maintain() }
+            }
+        }
+    }
+
+    func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool {
+        if key == .escape {
+            list.focus()
+            return true
+        }
+        return false
+    }
+
+    // MARK: Menu actions
+
+    @objc func newNote(_ sender: Any?) {
+        saveChanges()
+        guard let id = queue.sync(execute: { try? store.create(position: .firstIn(parent: rootId()), text: "") }) else { return }
+        list.clearSearch()
+        reloadList(query: "")
+        show(id)
+    }
+
+    @objc func findNotes(_ sender: Any?) { list.focusSearch() }
+
+    @objc func focusEditor() { editor.focus() }
+
+    @objc func deleteNote(_ sender: Any?) {
+        guard let id = current else { return }
+        saveChanges()
+        queue.sync { _ = try? store.delete(id: id) }
+        current = nil
+        reloadList(query: list.query)
+        if let next = list.ids.first { show(next) } else { newNote(nil) }
+    }
+
+    @objc func bold(_ sender: Any?) { editor.perform(.bold) }
+    @objc func italic(_ sender: Any?) { editor.perform(.italic) }
+    @objc func code(_ sender: Any?) { editor.perform(.code) }
+    @objc func link(_ sender: Any?) { editor.perform(.link) }
+    @objc func heading(_ sender: NSMenuItem) { editor.perform(.heading(sender.tag)) }
+    @objc func task(_ sender: Any?) { editor.perform(.task) }
+    @objc func toggleDone(_ sender: Any?) { editor.perform(.toggleDone) }
+    @objc func bigger(_ sender: Any?) { editor.reading.fontSize = min(32, editor.reading.fontSize + 1) }
+    @objc func smaller(_ sender: Any?) { editor.reading.fontSize = max(11, editor.reading.fontSize - 1) }
+}

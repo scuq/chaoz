@@ -90,20 +90,50 @@ public enum MarkdownCommands {
         return String(repeating: "#", count: n) + " " + rest
     }
 
-    private static let taskMarks = ["- [ ] ", "- [x] ", "- [X] "]
+    /// The list mark at the start of a line after its indentation: "- ", "* ", "+ ", "1. ", or
+    /// "1) ", and the task box after it.
+    struct ListMark {
+        /// The mark with its space, such as "* " or "12. ".
+        var mark: String
+        var number: Int?
+        /// " " for an open task, "x" for a done task, nil for no task.
+        var task: Character?
+        /// The characters of the mark and the task box with its space.
+        var length: Int
+    }
 
+    static func listMark(_ rest: Substring) -> ListMark? {
+        var m: ListMark
+        if let c = rest.first, "-*+".contains(c), rest.dropFirst().first == " " {
+            m = ListMark(mark: "\(c) ", number: nil, task: nil, length: 2)
+        } else {
+            let digits = rest.prefix { $0.isASCII && $0.isNumber }
+            let after = rest.dropFirst(digits.count)
+            guard (1...9).contains(digits.count), let d = after.first, d == "." || d == ")",
+                  after.dropFirst().first == " " else { return nil }
+            m = ListMark(mark: "\(digits)\(d) ", number: Int(digits), task: nil, length: digits.count + 2)
+        }
+        let box = rest.dropFirst(m.length)
+        if box.count >= 4, box.first == "[", Array(box.prefix(4))[2] == "]", Array(box.prefix(4))[3] == " ",
+           let t = box.dropFirst().first, t == " " || t == "x" || t == "X" {
+            m.task = t == " " ? " " : "x"
+            m.length += 4
+        }
+        return m
+    }
+
+    /// Makes the line a task with its own list mark, or a task a normal line again.
     static func task(_ line: String) -> String {
         let (indent, rest) = split(line)
-        if let m = taskMarks.first(where: { rest.hasPrefix($0) }) { return String(indent + rest.dropFirst(m.count)) }
-        for b in ["- ", "* ", "+ "] where rest.hasPrefix(b) { return String(indent) + "- [ ] " + rest.dropFirst(2) }
-        return String(indent) + "- [ ] " + rest
+        guard let m = listMark(rest) else { return String(indent) + "- [ ] " + rest }
+        if m.task != nil { return String(indent + rest.dropFirst(m.length)) }
+        return String(indent) + m.mark + "[ ] " + rest.dropFirst(m.length)
     }
 
     static func toggleDone(_ line: String) -> String {
         let (indent, rest) = split(line)
-        if rest.hasPrefix("- [ ] ") { return String(indent) + "- [x] " + rest.dropFirst(6) }
-        if rest.hasPrefix("- [x] ") || rest.hasPrefix("- [X] ") { return String(indent) + "- [ ] " + rest.dropFirst(6) }
-        return line
+        guard let m = listMark(rest), let t = m.task else { return line }
+        return String(indent) + m.mark + (t == " " ? "[x] " : "[ ] ") + rest.dropFirst(m.length)
     }
 
     static func quote(_ line: String) -> String {
@@ -114,8 +144,40 @@ public enum MarkdownCommands {
 
     static func bullet(_ line: String) -> String {
         let (indent, rest) = split(line)
-        if let m = taskMarks.first(where: { rest.hasPrefix($0) }) { return String(indent + rest.dropFirst(m.count)) }
-        for b in ["- ", "* ", "+ "] where rest.hasPrefix(b) { return String(indent + rest.dropFirst(2)) }
+        if let m = listMark(rest) { return String(indent + rest.dropFirst(m.length)) }
         return String(indent) + "- " + rest
+    }
+
+    /// Return in a list item or a quote: a new item with the same mark, the next number, and an
+    /// open task box. Return in an empty item ends the list. Nil for a normal new line.
+    public static func newline(in s: NSString, selection sel: EditorSelection) -> CommandEdit? {
+        guard sel.length == 0 else { return nil }
+        let lineRange = s.lineRange(for: NSRange(location: sel.location, length: 0))
+        let before = s.substring(with: NSRange(location: lineRange.location, length: sel.location - lineRange.location))
+        var quote = ""
+        var body = Substring(before)
+        while body.hasPrefix(">") {
+            let q = body.hasPrefix("> ") ? 2 : 1
+            quote += String(body.prefix(q))
+            body = body.dropFirst(q)
+        }
+        let (indent, rest) = split(String(body))
+        let m = listMark(rest)
+        if m == nil && quote.isEmpty { return nil }
+        let text = rest.dropFirst(m?.length ?? 0)
+        let after = s.substring(with: NSRange(location: sel.location, length: lineRange.location + lineRange.length - sel.location))
+        if text.trimmingCharacters(in: .whitespaces).isEmpty && after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // An empty item: remove its mark, and the list ends.
+            let range = NSRange(location: lineRange.location, length: sel.location - lineRange.location)
+            return CommandEdit(range: range, replacement: "", selection: EditorSelection(location: lineRange.location))
+        }
+        var next = ""
+        if let m {
+            next = m.number.map { "\($0 + 1)\(m.mark.dropFirst(String($0).count))" } ?? m.mark
+            if m.task != nil { next += "[ ] " }
+        }
+        let insert = "\n" + quote + indent + next
+        return CommandEdit(range: NSRange(location: sel.location, length: 0), replacement: insert,
+                           selection: EditorSelection(location: sel.location + (insert as NSString).length))
     }
 }

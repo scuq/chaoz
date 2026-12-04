@@ -107,13 +107,18 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         case .undo: undo.undo()
         case .redo: undo.redo()
         default:
-            guard let e = MarkdownCommands.edit(command, in: textView.string as NSString, selection: selection),
-                  textView.shouldChangeText(in: e.range, replacementString: e.replacement) else { return }
+            guard let e = MarkdownCommands.edit(command, in: textView.string as NSString, selection: selection) else { return }
             textView.breakUndoCoalescing()
-            textView.textStorage?.replaceCharacters(in: e.range, with: e.replacement)
-            textView.didChangeText()
-            selection = e.selection
+            apply(e)
         }
+    }
+
+    /// One edit of a command, as one step of undo.
+    private func apply(_ e: CommandEdit) {
+        guard textView.shouldChangeText(in: e.range, replacementString: e.replacement) else { return }
+        textView.textStorage?.replaceCharacters(in: e.range, with: e.replacement)
+        textView.didChangeText()
+        selection = e.selection
     }
 
     public func focus() {
@@ -280,10 +285,14 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     }
 
     fileprivate func command(_ sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            if delegate?.editor(self, didPress: .returnKey) == true { return true }
+            guard let e = MarkdownCommands.newline(in: textView.string as NSString, selection: selection) else { return false }
+            apply(e)
+            return true
+        }
         guard let d = delegate else { return false }
         switch sel {
-        case #selector(NSResponder.insertNewline(_:)):
-            return d.editor(self, didPress: .returnKey)
         case #selector(NSResponder.insertTab(_:)):
             return d.editor(self, didPress: .tab)
         case #selector(NSResponder.insertBacktab(_:)):

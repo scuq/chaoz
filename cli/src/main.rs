@@ -90,8 +90,17 @@ fn store_path(given: &Option<PathBuf>) -> Res<PathBuf> {
     if let Some(p) = given {
         return Ok(p.clone());
     }
-    let home = std::env::var_os("HOME").ok_or("HOME is not set; give --store")?;
-    let dir = PathBuf::from(home).join("Library/Group Containers").join(APP_GROUP);
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set; give --store")?);
+    let dir = home.join("Library/Group Containers").join(APP_GROUP);
+    let db = dir.join("chaoz.db");
+    // macOS lets only a program with the App Group in its signature use the group container, and
+    // a create of the folder can report success and make nothing. So only a store file that
+    // opens for writing counts. A build with no signature uses the same fallback as the app.
+    let _ = std::fs::create_dir_all(&dir);
+    if std::fs::OpenOptions::new().create(true).append(true).open(&db).is_ok() {
+        return Ok(db);
+    }
+    let dir = home.join("Library/Application Support/chaoz");
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("chaoz.db"))
 }

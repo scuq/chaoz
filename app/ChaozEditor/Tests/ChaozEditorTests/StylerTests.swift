@@ -62,5 +62,31 @@ import Testing
         #expect(run(.task, "- [x] item", 0) == "item")
         #expect(run(.bulletList, "a\nb\n", 0, 3) == "- a\n- b\n")
         #expect(run(.toggleDone, "plain", 0) == "plain")
+        #expect(run(.task, "* item", 0) == "* [ ] item")
+        #expect(run(.task, "3. item", 0) == "3. [ ] item")
+        #expect(run(.toggleDone, "+ [ ] t", 0) == "+ [x] t")
+        #expect(run(.toggleDone, "* [X] t", 0) == "* [ ] t")
+        #expect(run(.bulletList, "* [ ] t", 0) == "t")
+    }
+
+    @Test func returnContinuesListsAndQuotes() {
+        func enter(_ t: String) -> String {
+            let at = (t as NSString).length
+            guard let e = MarkdownCommands.newline(in: t as NSString, selection: EditorSelection(location: at)) else {
+                return t + "\n"
+            }
+            return (t as NSString).replacingCharacters(in: e.range, with: e.replacement)
+        }
+        #expect(enter("* item") == "* item\n* ")
+        #expect(enter("- item") == "- item\n- ")
+        #expect(enter("  + item") == "  + item\n  + ")
+        #expect(enter("9. item") == "9. item\n10. ")
+        #expect(enter("1) item") == "1) item\n2) ")
+        #expect(enter("* [x] done") == "* [x] done\n* [ ] ")
+        #expect(enter("> quote") == "> quote\n> ")
+        #expect(enter("> * item") == "> * item\n> * ")
+        #expect(enter("a\n* ") == "a\n", "an empty item ends the list")
+        #expect(enter("plain") == "plain\n")
+        #expect(enter("*bold*") == "*bold*\n")
     }
 }
