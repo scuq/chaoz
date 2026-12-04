@@ -21,6 +21,7 @@ The macOS app with a note list and the editor, which saves each change with no c
 - Fonts: IBM Plex Sans for text and IBM Plex Mono for code, in the app bundle with the SIL Open Font License.
 - Fallback: if a Plex font cannot load, the app uses SF Pro and SF Mono. For characters that Plex does not have, the font cascade uses SF Pro first, then the system fallback.
 - GitHub Actions builds, signs with the Developer ID of the owner, and notarizes the app (ADR-007).
+- Benchmark: cold start of the app until the user can type, with the store of 1,000,000 items of F005 (budget 300 ms). A broken budget fails the build.
 
 ## Acceptance
 - With the network off, create, edit, and find a note; restart the app and the note is there.

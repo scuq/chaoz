@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS items(
     changed INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS items_parent ON items(parent, key, id);
 CREATE INDEX IF NOT EXISTS items_changed ON items(changed);
+-- Only items with a task state. Open reads the clock from it, not from a scan of each item.
+CREATE INDEX IF NOT EXISTS items_state_ts ON items(state_ts) WHERE state_ts > 0;
 CREATE TABLE IF NOT EXISTS moves(
     ts INTEGER NOT NULL, dev INTEGER NOT NULL, item BLOB NOT NULL,
     old_parent BLOB, old_key TEXT NOT NULL, new_parent BLOB NOT NULL, new_key TEXT NOT NULL,
@@ -192,9 +194,12 @@ impl Store {
     pub fn open_with(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref();
         let db = Connection::open(path)?;
+        // No memory map: with a cold cache, each page of a map is one page fault with no
+        // read-ahead. The first search after a cold start of the 1,000,000-item benchmark took
+        // 71 ms with the map and 41 ms without it.
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536;
-             PRAGMA mmap_size=2147418112; PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=67108864;",
+             PRAGMA mmap_size=0; PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=67108864;",
         )?;
         db.execute_batch(SCHEMA)?;
         // `maintain` merges the segments of the full-text index, not a save (principle 1). Only when
@@ -221,7 +226,7 @@ impl Store {
             db.execute("INSERT OR IGNORE INTO items(id, created, changed) VALUES(?1, 0, 0)", [fixed])?;
         }
         let last: i64 = db.query_row(
-            "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items), 0))",
+            "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items WHERE state_ts > 0), 0))",
             [],
             |r| r.get(0),
         )?;

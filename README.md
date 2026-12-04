@@ -24,11 +24,12 @@ swift test --package-path app/ChaozCore
 `scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
 Run it again after each change in `core/` or `ffi/`.
 
-The test of the budgets on a store of 1,000,000 items is slow.
-Run it in release mode:
+The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.
+The first run generates the store in `target/bench/`, which takes some minutes and about 2 GB.
+The command fails if a benchmark is slower than its budget:
 
 ```sh
-cargo test --release -p chaoz-core --test perf -- --ignored --nocapture
+cargo run --release -p chaoz-bench
 ```
 
 ## Project records

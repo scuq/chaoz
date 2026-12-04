@@ -18,6 +18,7 @@ The notepad editor styles Markdown while the user types, inside the budgets, beh
 - Open at a location: layout of the target fragment with ensuresLayout, then a scroll to its frame.
 - No code outside the editor uses NSTextView, TextKit, or NSAttributedString of the editor.
 - For the outliner of phase 2 (ADR-008): many small editor instances can be open at the same time, and an instance reports to its owner when the cursor leaves at the top or the bottom edge (with its horizontal position), and when the user presses Return, Backspace at the start, Tab, Shift-Tab, or Escape. The owner decides what these keys do.
+- Benchmarks of the editor against the protocol (ADR-006), on the reference Mac of F005: open a note of 100,000 words at its start and at a location in the middle, and type in the middle of a paragraph of 2,000 words. A broken budget fails the build.
 
 ## Acceptance
 - The test suite of the protocol passes against the TextKit 2 adapter.

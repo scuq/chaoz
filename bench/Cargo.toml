@@ -1,0 +1,11 @@
+[package]
+name = "chaoz-bench"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The benchmarks of the budgets of principle 1 on a store of 1,000,000 items (F005)."
+publish = false
+
+[dependencies]
+chaoz-core = { path = "../core" }
+rand = "0.9"
