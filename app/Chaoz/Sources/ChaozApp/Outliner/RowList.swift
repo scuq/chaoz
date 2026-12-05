@@ -22,7 +22,14 @@ final class RowList: NSView {
         if inlineNote { return 32 }
         return rows.count > 1 ? 24 : 0
     }
-    private var columnWidth: Double { max(0, bounds.width - edgeInset * 2) }
+    /// The left and right space of the rows. With a line width, the note text and the items are
+    /// one centered column, in the note view and in the outline view alike, as the text of a note
+    /// without items is.
+    private var sideInset: Double {
+        guard let chars = proseLineWidth else { return edgeInset }
+        return max(edgeInset, (bounds.width - Double(chars) * charWidth - RowCell.textX) / 2)
+    }
+    private var columnWidth: Double { max(0, bounds.width - sideInset * 2) }
     /// A new view for a row, with its editor.
     var makeCell: () -> RowCell = { fatalError("set makeCell") }
     /// A cell shows an item for the first time: measure it.
@@ -131,7 +138,8 @@ final class RowList: NSView {
         outlineLabel.isHidden = labelHeight == 0
         resize()
         if labelHeight > 0 {
-            let x = edgeInset + (inlineNote ? 4 : indent)
+            // Under the text of the title, in both views.
+            let x = sideInset + RowCell.textX
             let h = outlineLabel.fittingSize.height
             outlineLabel.frame = NSRect(x: x, y: tops[1] - (labelHeight + h) / 2,
                                         width: max(0, bounds.width - x), height: h)
@@ -161,7 +169,7 @@ final class RowList: NSView {
 
     func rect(of row: Int) -> NSRect {
         let width = rowWidth(depths[row])
-        let x = edgeInset + columnWidth - width
+        let x = sideInset + columnWidth - width
         let height = tops[row + 1] - tops[row] - (row == 0 ? outlineLabelHeight : 0)
         return NSRect(x: x, y: tops[row], width: width, height: height)
     }
@@ -231,7 +239,8 @@ final class RowList: NSView {
                 let cell = shown.removeValue(forKey: key) ?? reuse()
                 cell.editsProse = inlineNote && i == 0
                 var settings = reading
-                if cell.editsProse { settings.lineWidth = proseLineWidth }
+                // The list centers the column; the note text has no width of its own.
+                settings.lineWidth = nil
                 cell.setReading(settings, isTitle: n.parent === root)
                 cell.bind(n)
                 cell.frame = rect(of: i)
@@ -477,7 +486,8 @@ final class RowCell: NSView {
     }
 
     private func updateEditorFrame(hasTask: Bool) {
-        let x = editsProse ? 4 : Self.textX + (hasTask ? Self.checkWidth : 0)
+        // The note text starts where the text of a title starts in the outline view.
+        let x = editsProse ? Self.textX : Self.textX + (hasTask ? Self.checkWidth : 0)
         let frame = NSRect(x: x, y: Self.rowPadding / 2, width: max(1, bounds.width - x - 4),
                            height: max(1, bounds.height - Self.rowPadding))
         if editor.view.frame != frame {
