@@ -1,7 +1,7 @@
 ---
 id: F019
 title: Checkvist keys in the outline mode
-status: planned
+status: done
 phase: P02
 tags: [app, outliner]
 decisions: [ADR-020]
@@ -19,3 +19,4 @@ The outline works like Checkvist, which the owner uses: a command mode first, Re
 - The README describes the keys; the tests of F012 and F018 follow the new keys.
 
 ## Acceptance
+The owner checked in the app on 2026-12-05: the outline starts in command mode, Return adds the next item, F2, e e, and a double-click edit an item, Delete moves it to the trash. The test suite passes.
