@@ -68,6 +68,9 @@ enum MainMenu {
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(.separator())
+        // F011: the spike of the outliner, on its own store of 10,000 items.
+        window.addItem(withTitle: "Outliner Spike", action: #selector(AppDelegate.openOutlinerSpike(_:)), keyEquivalent: "")
         add(window, to: main)
         NSApplication.shared.windowsMenu = window
         return main

@@ -79,7 +79,10 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         undo.removeAllActions()
         let loc = max(0, min(location, (text as NSString).length))
         textView.setSelectedRange(NSRange(location: loc, length: 0))
-        if loc == 0 {
+        // A row of the outliner has no scroll view of its own: a scroll here would move the list.
+        if scrollView == nil {
+            return
+        } else if loc == 0 {
             textView.scroll(.zero)
         } else {
             scrollToShow(loc)
@@ -195,8 +198,9 @@ public final class TextKit2Editor: NSObject, NoteEditor {
 
     /// Centers a column of `lineWidth` characters.
     private func updateInsets() {
+        // A row of the outliner has its own indent: a small pad only.
         let pad = 24.0
-        var side = pad
+        var side = scrollView == nil ? 2.0 : pad
         if let chars = reading.lineWidth {
             let column = Double(chars) * sheet.averageCharWidth
             side = max(pad, (view.bounds.width - column) / 2)

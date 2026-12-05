@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var settings = AppSettings.load()
     private var settingsWindow: SettingsWindow?
     private var watcher: StoreWatcher?
+    private var outliner: OutlineController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Measure.lap("launched")
@@ -299,6 +300,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
 
     @objc func findNotes(_ sender: Any?) { list.focusSearch() }
+
+    /// F011: the outliner spike on its own store, outline-spike.db next to the store, or
+    /// CHAOZ_OUTLINE_STORE. The first open makes 10,000 items, which takes some seconds.
+    @objc func openOutlinerSpike(_ sender: Any?) {
+        if let o = outliner { o.window.makeKeyAndOrderFront(nil); return }
+        let path = ProcessInfo.processInfo.environment["CHAOZ_OUTLINE_STORE"]
+            ?? StoreLocation.defaultStore().deletingLastPathComponent().appendingPathComponent("outline-spike.db").path
+        do {
+            let s = try ChaozStore.open(path: path)
+            if try s.children(parent: rootId()).isEmpty { try OutlineModel.generate(in: s) }
+            let o = OutlineController(model: try OutlineModel(store: s), settings: settings)
+            outliner = o
+            o.show()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
 
     @objc func openPalette(_ sender: Any?) {
         saveChanges()

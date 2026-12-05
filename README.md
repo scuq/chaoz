@@ -54,6 +54,11 @@ Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new not
 with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
 when its window closes, so the keys work; click the icon in the Dock to show the window.
 
+Window › Outliner Spike opens the outliner spike of F011 on its own store of 10,000 items
+(`outline-spike.db` next to the store; the first open makes the items). Escape selects the item
+and starts the navigation mode; Return types again. The window subtitle shows the time of the last
+command.
+
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.
 
