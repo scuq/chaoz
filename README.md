@@ -54,6 +54,11 @@ Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new not
 with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
 when its window closes, so the keys work; click the icon in the Dock to show the window.
 
+The editor shows a note as a centered column of 80 characters (change the width in Settings).
+Headings are larger and in the accent color, and #tags show as pills. A Markdown table (a header
+line, then a line such as `|---|---|`) shows as a grid with aligned columns. The row with the
+cursor shows its Markdown.
+
 Notes with outline items show the prose and outline in one scroll view.
 Click a checkbox to change the task state.
 Right-click an item for its commands.

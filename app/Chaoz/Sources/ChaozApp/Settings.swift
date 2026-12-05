@@ -12,8 +12,8 @@ struct AppSettings: Equatable {
     var theme: Theme = .dark
     var fontSize: Double = 14
     var lineHeight: Double = 1.2
-    /// Characters; nil uses the full width.
-    var lineWidth: Int? = nil
+    /// Characters; nil uses the full width. A centered column of 80 is the default (F022).
+    var lineWidth: Int? = 80
     var hidesMarkdown = false
     /// The two global keys of quick capture (F010); nil is a removed key.
     var captureKeys: [Shortcut?] = Shortcut.captureDefaults

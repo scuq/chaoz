@@ -9,6 +9,8 @@ import QuartzCore
 //   a fence, the paragraphs after it are styled again, also lazily.
 // - Open at a location lays out the fragment at the target and scrolls to it.
 // - Changes for the save come from the text storage as splices in UTF-16 units.
+// - Tables and tags: the paragraph gets attributes that a layout fragment of our own draws as
+//   a grid and as pills (DecoratedFragment). Kerning aligns the columns; the text stays as it is.
 
 @MainActor
 public final class TextKit2Editor: NSObject, NoteEditor {
@@ -26,6 +28,10 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     private var loading = false
     private var restyleFrom: Int?
     private var buffer: [UInt16] = []
+    /// The column widths of each table, by the start of its first line, with the text of the table.
+    private var tableWidths: [Int: (text: String, widths: [CGFloat])] = [:]
+    /// The location of an edit in a table line: the whole table gets new styles after the edit.
+    private var tableEdit: Int?
 
     /// - Parameter scrolls: false for a small editor that grows with its text, such as a row of
     ///   the outliner; its owner scrolls.
@@ -59,6 +65,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.textContentStorage?.delegate = self
+        textView.textLayoutManager?.delegate = self
         textView.textStorage?.delegate = self
         textView.delegate = self
         view.postsFrameChangedNotifications = true
@@ -186,6 +193,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
 
     private func applyLook() {
         sheet = StyleSheet(theme: theme, reading: reading)
+        tableWidths = [:]
         textView.typingAttributes = sheet.base
         textView.backgroundColor = sheet.background
         textView.drawsBackground = true
@@ -199,13 +207,13 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     /// Centers a column of `lineWidth` characters.
     private func updateInsets() {
         // A row of the outliner has its own indent: a small pad only.
-        let pad = 8.0
+        let pad = 48.0
         var side = scrollView == nil ? 2.0 : pad
         if let chars = reading.lineWidth {
             let column = Double(chars) * sheet.averageCharWidth
             side = max(pad, (view.bounds.width - column) / 2)
         }
-        let inset = NSSize(width: side, height: scrollView == nil ? 2 : 4)
+        let inset = NSSize(width: side, height: scrollView == nil ? 2 : 28)
         if textView.textContainerInset != inset { textView.textContainerInset = inset }
     }
 
@@ -242,21 +250,147 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     }
 
     fileprivate func paragraph(_ s: NSString, _ range: NSRange) -> NSTextParagraph {
-        let out = NSMutableAttributedString(string: s.substring(with: range), attributes: sheet.base)
         let line = lineBody(s, range)
-        let hide = reading.hidesMarkdown && !isCursorLine(line)
+        let cursor = isCursorLine(line)
+        let (out, pipes) = styled(s, range, line, hide: reading.hidesMarkdown && !cursor)
+        if !pipes.isEmpty || isTableLine(s, line.location) { decorateTable(out, s, line, pipes: pipes, cursor: cursor) }
+        return NSTextParagraph(attributedString: out)
+    }
+
+    /// The styled text of one line, and the positions of the pipes of a table row in it.
+    private func styled(_ s: NSString, _ range: NSRange, _ line: NSRange, hide: Bool) -> (NSMutableAttributedString, [Int]) {
+        let out = NSMutableAttributedString(string: s.substring(with: range), attributes: sheet.base)
+        var pipes: [Int] = []
         out.beginEditing()
         style(s, line) { r, name in
             let nr = NSRange(location: r.lowerBound, length: r.count)
+            let ch = s.character(at: line.location + r.lowerBound)
+            if name == .syntax && r.count == 1 && ch == 124 { pipes.append(r.lowerBound) }
             // The marks of a quote stay, as the list marks do: they show the structure.
-            if hide && name == .syntax && s.character(at: line.location + r.lowerBound) != 62 {
+            if hide && name == .syntax && ch != 62 {
                 sheet.hide(out, range: nr)
             } else {
                 sheet.apply(name, to: out, range: nr)
             }
         }
         out.endEditing()
-        return NSTextParagraph(attributedString: out)
+        return (out, pipes)
+    }
+
+    // MARK: Tables
+
+    /// True if the line at `start` starts with "|" and is not in a code block.
+    private func isTableLine(_ s: NSString, _ start: Int) -> Bool {
+        var i = start
+        while i < s.length && i - start < 3 && s.character(at: i) == 32 { i += 1 }
+        return i < s.length && s.character(at: i) == 124 && !fences.inFence(start)
+    }
+
+    /// The lines of the table block around `line` (without line ends) and the index of `line`.
+    /// A table has a header line and a delimiter line under it, as in GitHub Markdown.
+    private func tableBlock(_ s: NSString, _ line: NSRange) -> (rows: [NSRange], index: Int)? {
+        var above: [NSRange] = [], below: [NSRange] = []
+        var r = s.lineRange(for: NSRange(location: line.location, length: 0))
+        while r.location > 0 && above.count < 2000 {
+            let prev = s.lineRange(for: NSRange(location: r.location - 1, length: 0))
+            guard isTableLine(s, prev.location) else { break }
+            above.append(lineBody(s, prev))
+            r = prev
+        }
+        r = s.lineRange(for: NSRange(location: line.location, length: 0))
+        while NSMaxRange(r) < s.length && below.count < 2000 {
+            let next = s.lineRange(for: NSRange(location: NSMaxRange(r), length: 0))
+            guard isTableLine(s, next.location) else { break }
+            below.append(lineBody(s, next))
+            r = next
+        }
+        let rows = above.reversed() + [line] + below
+        guard rows.count >= 2, isRule(s, rows[1]) else { return nil }
+        return (rows, above.count)
+    }
+
+    private func isRule(_ s: NSString, _ line: NSRange) -> Bool {
+        var out = false
+        style(s, line) { _, name in if name == .tableRule { out = true } }
+        return out
+    }
+
+    /// The text ranges of the cells between the pipes.
+    private func cells(_ pipes: [Int]) -> [NSRange] {
+        guard pipes.count > 1 else { return [] }
+        return (0..<(pipes.count - 1)).map { NSRange(location: pipes[$0] + 1, length: pipes[$0 + 1] - pipes[$0] - 1) }
+    }
+
+    /// The widest cell of each column, as the rows show outside the line of the cursor.
+    private func columnWidths(_ s: NSString, _ rows: [NSRange]) -> [CGFloat] {
+        let key = rows[0].location
+        let text = s.substring(with: NSRange(location: key, length: NSMaxRange(rows[rows.count - 1]) - key))
+        if let c = tableWidths[key], c.text == text { return c.widths }
+        var widths: [CGFloat] = []
+        for (k, row) in rows.enumerated() where k != 1 {
+            let (a, pipes) = styled(s, row, row, hide: reading.hidesMarkdown)
+            if k == 0 { for c in cells(pipes) { sheet.bold(a, c) } }
+            for (j, cell) in cells(pipes).enumerated() {
+                let w = cell.length > 0 ? a.attributedSubstring(from: cell).size().width : 0
+                if j < widths.count { widths[j] = max(widths[j], w) } else { widths.append(w) }
+            }
+        }
+        if tableWidths.count > 64 { tableWidths = [:] }
+        tableWidths[key] = (text, widths)
+        return widths
+    }
+
+    /// Lays out a table row: the header in bold, the columns aligned with kerning, and the pipes
+    /// clear, because the fragment draws the grid. The line of the cursor keeps its Markdown
+    /// (ADR-014); the delimiter line folds to a rule outside it.
+    private func decorateTable(_ out: NSMutableAttributedString, _ s: NSString, _ line: NSRange, pipes: [Int], cursor: Bool) {
+        guard let (rows, k) = tableBlock(s, line) else { return }
+        let all = NSRange(location: 0, length: out.length)
+        let mark = TableRowMark(first: k == 0, last: k == rows.count - 1, header: k == 0, rule: k == 1 && !cursor,
+                                cursor: cursor, pipes: pipes, border: sheet.syntax, fill: sheet.tableFill)
+        if mark.rule {
+            sheet.hide(out, range: all)
+            out.addAttributes([.paragraphStyle: sheet.tableRule, TableRowMark.key: mark], range: all)
+            return
+        }
+        out.addAttributes([.paragraphStyle: sheet.tableRow, TableRowMark.key: mark], range: all)
+        // The header in bold, without its pipes: a bold pipe is wider, and the columns move.
+        if k == 0 { for c in cells(pipes) { sheet.bold(out, c) } }
+        guard !cursor, k != 1 else { return }
+        let widths = columnWidths(s, rows)
+        let pad: CGFloat = 10
+        var kern: [Int: CGFloat] = [:]
+        let chars = out.string as NSString
+        for (j, cell) in cells(pipes).enumerated() where j < widths.count {
+            let w = cell.length > 0 ? out.attributedSubstring(from: cell).size().width : 0
+            kern[pipes[j], default: 0] += pad
+            // CoreText splits the kern of a space with the next character: the fill goes on the
+            // last character that is not a space, or on the pipe of an empty cell.
+            var last = NSMaxRange(cell) - 1
+            while last >= cell.location && chars.character(at: last) == 32 { last -= 1 }
+            kern[last >= cell.location ? last : pipes[j], default: 0] += widths[j] - w + pad
+        }
+        for (i, v) in kern { out.addAttribute(.kern, value: v, range: NSRange(location: i, length: 1)) }
+        for p in pipes { out.addAttribute(.foregroundColor, value: NSColor.clear, range: NSRange(location: p, length: 1)) }
+    }
+
+    /// Styles the table around `location` again, after an edit changed the width of a column.
+    private func restyleTable(at location: Int) {
+        guard let storage = textView.textStorage, let tcs = textView.textContentStorage else { return }
+        let s = storage.string as NSString
+        guard location <= s.length else { return }
+        var r = s.lineRange(for: NSRange(location: location, length: 0))
+        while r.location > 0 {
+            let prev = s.lineRange(for: NSRange(location: r.location - 1, length: 0))
+            guard isTableLine(s, prev.location) else { break }
+            r = NSUnionRange(prev, r)
+        }
+        while NSMaxRange(r) < s.length {
+            let next = s.lineRange(for: NSRange(location: NSMaxRange(r), length: 0))
+            guard isTableLine(s, next.location) else { break }
+            r = NSUnionRange(r, next)
+        }
+        tcs.performEditingTransaction { storage.edited(.editedAttributes, range: r, changeInLength: 0) }
     }
 
     // MARK: Hidden marks
@@ -273,11 +407,14 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     /// The marks of the old line hide and the marks of the new line show.
     fileprivate func selectionChanged() {
         if !movingVertically { goalX = nil }
-        guard reading.hidesMarkdown, let storage = textView.textStorage, let tcs = textView.textContentStorage else { return }
+        guard let storage = textView.textStorage, let tcs = textView.textContentStorage else { return }
         let s = storage.string as NSString
         let sel = textView.selectedRange()
         let now = s.lineRange(for: NSRange(location: min(sel.location, s.length), length: 0)).location
         guard now != shownLine || sel.length > 0 else { return }
+        // A table row shows its Markdown on the line of the cursor, also without hidesMarkdown.
+        let table = isTableLine(s, now) || shownLine.map { $0 <= s.length && isTableLine(s, $0) } == true
+        guard reading.hidesMarkdown || table else { shownLine = now; return }
         var ranges = [s.lineRange(for: sel)]
         if let old = shownLine, old <= s.length { ranges.append(s.lineRange(for: NSRange(location: old, length: 0))) }
         shownLine = now
@@ -295,6 +432,8 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         if fences.edit(s, editedRange: range, delta: delta) {
             restyleFrom = min(restyleFrom ?? range.location, range.location)
         }
+        let start = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
+        if isTableLine(s, start) { tableEdit = start }
         record(TextSplice(at: range.location, delete: range.length - delta, insert: s.substring(with: range)))
     }
 
@@ -319,6 +458,10 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         if let f = restyleFrom {
             restyleFrom = nil
             restyle(from: f)
+        }
+        if let t = tableEdit {
+            tableEdit = nil
+            restyleTable(at: t)
         }
         delegate?.editorTextDidChange(self)
     }
@@ -380,6 +523,29 @@ public final class TextKit2Editor: NSObject, NoteEditor {
 
     /// For tests: the x of the cursor in the text container.
     public var caretX: Double? { caret().map { Double($0.minX) } }
+
+    /// For tests: the frame of the character at `location`, in the coordinates of the text container.
+    public func characterFrame(at location: Int) -> CGRect? {
+        guard let tlm = textView.textLayoutManager, let tcs = textView.textContentStorage,
+              let a = textLocation(location), let b = textLocation(location + 1),
+              let r = NSTextRange(location: a, end: b) else { return nil }
+        tlm.ensureLayout(for: tcs.documentRange)
+        var frame: CGRect?
+        tlm.enumerateTextSegments(in: r, type: .standard, options: [.rangeNotRequired]) { _, f, _, _ in
+            frame = f
+            return false
+        }
+        return frame
+    }
+
+    /// For tests: the image of the editor as it shows now.
+    public func snapshot() -> NSBitmapImageRep? {
+        flush()
+        let v = scrollView ?? textView
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return rep
+    }
 
     // MARK: Layout
 
@@ -453,6 +619,17 @@ extension TextKit2Editor: NSTextContentStorageDelegate {
     }
 }
 
+extension TextKit2Editor: NSTextLayoutManagerDelegate {
+    nonisolated public func textLayoutManager(_ m: NSTextLayoutManager, textLayoutFragmentFor location: NSTextLocation,
+                                              in textElement: NSTextElement) -> NSTextLayoutFragment {
+        let range = textElement.elementRange
+        guard let p = textElement as? NSTextParagraph, DecoratedFragment.needs(p.attributedString) else {
+            return NSTextLayoutFragment(textElement: textElement, range: range)
+        }
+        return DecoratedFragment(textElement: p, range: range)
+    }
+}
+
 extension TextKit2Editor: NSTextStorageDelegate {
     nonisolated public func textStorage(_ ts: NSTextStorage, didProcessEditing actions: NSTextStorageEditActions,
                                         range: NSRange, changeInLength delta: Int) {
@@ -485,8 +662,14 @@ extension TextKit2Editor: NSTextViewDelegate {
 struct StyleSheet {
     let base: [NSAttributedString.Key: Any]
     let background, text, secondary, syntax, accent, selection: NSColor
+    /// The fill of a tag pill and of the header row of a table.
+    let pillFill, tableFill: NSColor
     let mono: NSFont
     let heads: [NSFont]
+    /// The spacing of a heading line, by level.
+    let headParas: [NSParagraphStyle]
+    /// Table rows touch each other; the delimiter line folds to almost no height.
+    let tableRow, tableRule: NSParagraphStyle
     let averageCharWidth: Double
     let hidden = NSFont.systemFont(ofSize: 0.01)
     private let fonts = FontCache()
@@ -495,7 +678,7 @@ struct StyleSheet {
         let size = CGFloat(reading.fontSize)
         let body = Self.font(theme.textFamily, size: size, mono: false)
         mono = Self.font(theme.monoFamily, size: size * 0.92, mono: true)
-        heads = [1.6, 1.35, 1.2, 1.1, 1.0, 1.0].map {
+        heads = [1.9, 1.5, 1.25, 1.1, 1.0, 1.0].map {
             NSFontManager.shared.convert(body.withSize(size * $0), toHaveTrait: .boldFontMask)
         }
         background = Self.color(theme.background)
@@ -504,10 +687,29 @@ struct StyleSheet {
         syntax = Self.color(theme.syntax)
         accent = Self.color(theme.accent)
         selection = Self.color(theme.selection)
+        pillFill = secondary.withAlphaComponent(0.22)
+        tableFill = secondary.withAlphaComponent(0.12)
         let para = NSMutableParagraphStyle()
         para.lineHeightMultiple = CGFloat(reading.lineHeight)
         para.paragraphSpacing = size * 0.25
         base = [.font: body, .foregroundColor: text, .paragraphStyle: para]
+        // Space above a heading: more for the higher levels, so the sections of a note stand apart.
+        headParas = [1.2, 1.0, 0.8, 0.6, 0.5, 0.5].map { above in
+            let h = para.mutableCopy() as! NSMutableParagraphStyle
+            h.lineHeightMultiple = 1.1
+            h.paragraphSpacingBefore = size * above
+            h.paragraphSpacing = size * 0.45
+            return h
+        }
+        let row = para.mutableCopy() as! NSMutableParagraphStyle
+        row.lineHeightMultiple = 1.0
+        row.paragraphSpacing = size * 0.45
+        row.paragraphSpacingBefore = size * 0.45
+        tableRow = row
+        let rule = NSMutableParagraphStyle()
+        rule.minimumLineHeight = 1
+        rule.maximumLineHeight = 1
+        tableRule = rule
         averageCharWidth = Double(("abcdefghijklmnopqrstuvwxyz " as NSString).size(withAttributes: [.font: body]).width) / 27
     }
 
@@ -527,7 +729,9 @@ struct StyleSheet {
 
     func apply(_ name: StyleName, to s: NSMutableAttributedString, range r: NSRange) {
         switch name {
-        case .heading(let n): s.addAttribute(.font, value: heads[max(1, min(n, 6)) - 1], range: r)
+        case .heading(let n):
+            let k = max(1, min(n, 6)) - 1
+            s.addAttributes([.font: heads[k], .foregroundColor: accent, .paragraphStyle: headParas[k]], range: r)
         case .strong: trait(.boldFontMask, s, r)
         case .emphasis: trait(.italicFontMask, s, r)
         case .strikethrough:
@@ -541,10 +745,14 @@ struct StyleSheet {
         case .doneText:
             s.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: secondary], range: r)
         case .link: s.addAttribute(.foregroundColor, value: accent, range: r)
-        case .tag: s.addAttribute(.foregroundColor, value: accent, range: r)
+        case .tag: s.addAttributes([.foregroundColor: accent, DecoratedFragment.pill: pillFill], range: r)
         case .syntax: s.addAttribute(.foregroundColor, value: syntax, range: r)
+        case .tableRow: break
+        case .tableRule: s.addAttribute(.foregroundColor, value: syntax, range: r)
         }
     }
+
+    func bold(_ s: NSMutableAttributedString, _ r: NSRange) { trait(.boldFontMask, s, r) }
 
     /// A hidden mark stays in the text, with almost no width and no color.
     func hide(_ s: NSMutableAttributedString, range r: NSRange) {
@@ -574,4 +782,116 @@ private struct FontKey: Hashable {
 /// The bold and italic forms of the fonts of one style sheet.
 private final class FontCache {
     var converted: [FontKey: NSFont] = [:]
+}
+
+// MARK: Tables and tags
+
+/// The facts about one table row that its layout fragment needs to draw the grid.
+final class TableRowMark: NSObject {
+    static let key = NSAttributedString.Key("chaoz.tableRow")
+    let first, last, header, rule, cursor: Bool
+    /// The positions of the pipes in the paragraph.
+    let pipes: [Int]
+    let border, fill: NSColor
+
+    init(first: Bool, last: Bool, header: Bool, rule: Bool, cursor: Bool, pipes: [Int], border: NSColor, fill: NSColor) {
+        self.first = first
+        self.last = last
+        self.header = header
+        self.rule = rule
+        self.cursor = cursor
+        self.pipes = pipes
+        self.border = border
+        self.fill = fill
+    }
+}
+
+/// The layout fragment of a paragraph with a tag or of a table row. It draws the pills behind
+/// the tags, and the grid of the table: lines at the pipes and between the rows.
+final class DecoratedFragment: NSTextLayoutFragment {
+    /// The fill color of a tag pill, on the range of the tag.
+    static let pill = NSAttributedString.Key("chaoz.pill")
+
+    static func needs(_ a: NSAttributedString) -> Bool {
+        guard a.length > 0 else { return false }
+        if a.attribute(TableRowMark.key, at: 0, effectiveRange: nil) != nil { return true }
+        var found = false
+        a.enumerateAttribute(pill, in: NSRange(location: 0, length: a.length)) { v, _, stop in
+            if v != nil { found = true; stop.pointee = true }
+        }
+        return found
+    }
+
+    private var text: NSAttributedString? { (textElement as? NSTextParagraph)?.attributedString }
+
+    override var renderingSurfaceBounds: CGRect {
+        super.renderingSurfaceBounds.union(CGRect(origin: .zero, size: layoutFragmentFrame.size)).insetBy(dx: -6, dy: 0)
+    }
+
+    override func draw(at point: CGPoint, in ctx: CGContext) {
+        guard let a = text else { return super.draw(at: point, in: ctx) }
+        let row = a.length > 0 ? a.attribute(TableRowMark.key, at: 0, effectiveRange: nil) as? TableRowMark : nil
+        if let row, row.header, let (l, r) = edges(row, point) {
+            ctx.setFillColor(row.fill.cgColor)
+            ctx.fill(CGRect(x: l, y: point.y, width: r - l, height: layoutFragmentFrame.height))
+        }
+        drawPills(a, point, ctx)
+        super.draw(at: point, in: ctx)
+        if let row { drawGrid(row, point, ctx) }
+    }
+
+    /// The x of the middle of the pipe at `i` in the paragraph, in the drawing.
+    private func pipeX(_ i: Int, _ point: CGPoint) -> CGFloat? {
+        guard let lf = textLineFragments.first(where: { NSLocationInRange(i, $0.characterRange) }) else { return nil }
+        let a = lf.locationForCharacter(at: i).x, b = lf.locationForCharacter(at: i + 1).x
+        return point.x + lf.typographicBounds.minX + (a + b) / 2
+    }
+
+    private func edges(_ row: TableRowMark, _ point: CGPoint) -> (CGFloat, CGFloat)? {
+        guard let f = row.pipes.first, let l = row.pipes.last, let x0 = pipeX(f, point), let x1 = pipeX(l, point), x1 > x0
+        else { return nil }
+        return (x0, x1)
+    }
+
+    private func drawGrid(_ row: TableRowMark, _ point: CGPoint, _ ctx: CGContext) {
+        guard !row.rule, let (l, r) = edges(row, point) else { return }
+        let top = point.y, bottom = point.y + layoutFragmentFrame.height
+        ctx.setStrokeColor(row.border.cgColor)
+        ctx.setLineWidth(1)
+        // Each row draws the line above it; the next fragment can paint over the bottom edge.
+        var lines: [(CGPoint, CGPoint)] = [(CGPoint(x: l, y: top + 0.5), CGPoint(x: r, y: top + 0.5))]
+        if row.last { lines.append((CGPoint(x: l, y: bottom - 0.5), CGPoint(x: r, y: bottom - 0.5))) }
+        // The line of the cursor shows its Markdown: its pipes are not at the columns.
+        if !row.cursor {
+            for p in row.pipes {
+                guard let x = pipeX(p, point) else { continue }
+                let px = x.rounded() + 0.5
+                lines.append((CGPoint(x: px, y: top), CGPoint(x: px, y: bottom)))
+            }
+        }
+        for (a, b) in lines {
+            ctx.move(to: a)
+            ctx.addLine(to: b)
+        }
+        ctx.strokePath()
+    }
+
+    private func drawPills(_ a: NSAttributedString, _ point: CGPoint, _ ctx: CGContext) {
+        a.enumerateAttribute(Self.pill, in: NSRange(location: 0, length: a.length)) { v, range, _ in
+            guard let color = v as? NSColor, let font = a.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+            else { return }
+            ctx.setFillColor(color.cgColor)
+            for lf in textLineFragments {
+                let part = NSIntersectionRange(range, lf.characterRange)
+                guard part.length > 0 else { continue }
+                let x0 = lf.locationForCharacter(at: part.location).x
+                let x1 = lf.locationForCharacter(at: NSMaxRange(part)).x
+                let base = point.y + lf.typographicBounds.minY + lf.glyphOrigin.y
+                let rect = CGRect(x: point.x + lf.typographicBounds.minX + x0 - 4, y: base - font.ascender - 2,
+                                  width: x1 - x0 + 8, height: font.ascender - font.descender + 4)
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
+                ctx.fillPath()
+            }
+        }
+    }
 }

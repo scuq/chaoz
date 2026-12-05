@@ -105,7 +105,7 @@ import Testing
             case .task(let done): f.lines.insert("task \(done) \(l)")
             case .quote: f.lines.insert("quote \(l)")
             case .codeBlock, .fence: f.lines.insert("code \(l)")
-            case .doneText, .tag, .syntax: break
+            case .doneText, .tag, .syntax, .tableRow, .tableRule: break
             }
         }
         return f

@@ -25,8 +25,13 @@ public enum StyleName: Hashable, Sendable {
     case doneText
     /// A link, "[text](url)" or "[[name]]".
     case link
-    /// A tag, such as #idea.
+    /// A tag, such as #idea or #area/project.
     case tag
+    /// A line of a table: it starts with "|". The pipes are `.syntax`; the cells get inline styles.
+    /// The editor decides from the lines around it whether the line is in a table.
+    case tableRow
+    /// The delimiter line of a table, such as "|---|:--:|".
+    case tableRule
     /// A Markdown character, such as * or #. The editor shows it quieter.
     case syntax
 }
@@ -49,6 +54,27 @@ public enum MarkdownStyler {
     private static let dash: UInt16 = 45, dot: UInt16 = 46, gt: UInt16 = 62, lb: UInt16 = 91
     private static let bs: UInt16 = 92, rb: UInt16 = 93, under: UInt16 = 95, bt: UInt16 = 96
     private static let lp: UInt16 = 40, rp: UInt16 = 41, tilde: UInt16 = 126, x: UInt16 = 120, X: UInt16 = 88
+    private static let pipe: UInt16 = 124, colon: UInt16 = 58
+
+    /// The position of the "|" that starts a table line (after up to three spaces), or nil.
+    public static func tableStart(_ c: UnsafeBufferPointer<UInt16>) -> Int? {
+        var i = 0
+        while i < 3 && i < c.count && c[i] == sp { i += 1 }
+        return i < c.count && c[i] == pipe ? i : nil
+    }
+
+    /// True if the line from `i` has only "|", "-", ":", and spaces, with at least one "-".
+    private static func isTableRule(_ c: UnsafeBufferPointer<UInt16>, _ i: Int) -> Bool {
+        var dash = false
+        for k in i..<c.count {
+            switch c[k] {
+            case Self.dash: dash = true
+            case pipe, colon, sp, 9: break
+            default: return false
+            }
+        }
+        return dash
+    }
 
     /// True if the line opens or closes a code block: up to three spaces, then ```.
     public static func isFence(_ c: UnsafeBufferPointer<UInt16>) -> Bool {
@@ -64,6 +90,27 @@ public enum MarkdownStyler {
         if n == 0 { return }
         if isFence(c) { emit(0..<n, .fence); return }
         if inFence { emit(0..<n, .codeBlock); return }
+        if let t = tableStart(c) {
+            if isTableRule(c, t) {
+                emit(0..<n, .tableRule)
+                emit(t..<n, .syntax)
+                return
+            }
+            emit(0..<n, .tableRow)
+            var k = t, cell = t + 1
+            while k < n {
+                if c[k] == bs && k + 1 < n { k += 2; continue }
+                if c[k] == bt { k = skipCode(c, k, n); continue }
+                if c[k] == pipe {
+                    if k > cell { inline(c, cell, k, emit) }
+                    emit(k..<(k + 1), .syntax)
+                    cell = k + 1
+                }
+                k += 1
+            }
+            if cell < n { inline(c, cell, n, emit) }
+            return
+        }
         var p = 0
         var quoted = false
         while true {
