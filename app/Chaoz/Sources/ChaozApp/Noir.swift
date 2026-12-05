@@ -50,7 +50,18 @@ final class FillView: NSView {
 /// A row of a list: when selected, a lighter gray with a bar of Blood Red at the leading edge.
 /// The text keeps the colors of the theme.
 final class NoirRowView: NSTableRowView {
+    /// Draws a thin line under the row, as in the note list (F023).
+    var separator = false
+
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard separator, !isSelected else { return }
+        // The gray of a selected row: no new color (ADR-018).
+        Noir.selectedRow.setFill()
+        NSRect(x: 18, y: bounds.maxY - 1, width: bounds.width - 30, height: 1).fill()
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 6, dy: 2)

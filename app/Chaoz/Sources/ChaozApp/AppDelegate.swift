@@ -53,8 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
         let split = NSSplitViewController()
         let side = NSSplitViewItem(sidebarWithViewController: list)
-        side.minimumThickness = 150
-        side.maximumThickness = 420
+        side.minimumThickness = 180
+        side.maximumThickness = 480
         let main = NSViewController()
         let text = editor.view
         text.translatesAutoresizingMaskIntoConstraints = false
@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         split.addSplitViewItem(side)
         split.addSplitViewItem(content)
 
-        let initialSize = NSSize(width: 820, height: 560)
+        let initialSize = NSSize(width: 1000, height: 640)
         window = NSWindow(contentRect: NSRect(origin: .zero, size: initialSize),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -94,6 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             window.center()
         }
         window.setFrameAutosaveName("chaoz.main")
+        // The list column keeps the width the user gives it; the first start gives it 280 points.
+        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames chaoz.split") == nil {
+            split.splitView.setPosition(280, ofDividerAt: 0)
+        }
+        split.splitView.autosaveName = "chaoz.split"
         window.makeKeyAndOrderFront(nil)
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             keyObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
@@ -371,28 +376,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         }
         let rows: [NoteList.Row] = ids.compactMap { id in
             guard let item = try? store.get(id: id) else { return nil }
-            return NoteList.Row(id: id, title: Self.title(item.text), detail: snippets[id] ?? Self.second(item.text),
+            return NoteList.Row(id: id, title: Self.title(item.text), detail: snippets[id] ?? NotePreview.preview(item.text),
                                 changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
         }
         list.show(rows, selected: current)
     }
 
-    private static func lines(_ text: String) -> [Substring] {
-        text.split(separator: "\n", omittingEmptySubsequences: true)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .map { Substring($0) }
-    }
+    static func title(_ text: String) -> String { NotePreview.title(text) }
 
-    static func title(_ text: String) -> String {
-        guard let l = lines(text).first else { return "New note" }
-        let t = l.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? "New note" : String(t.prefix(80))
-    }
-
-    static func second(_ text: String) -> String {
-        lines(text).dropFirst().first.map { String($0.prefix(120)) } ?? ""
-    }
+    static func second(_ text: String) -> String { NotePreview.preview(text, limit: 120) }
 
     /// Gives the changes of the editor to the queue, which saves them in order.
     private func saveChanges() {

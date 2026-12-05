@@ -22,8 +22,8 @@ final class RowList: NSView {
     private var outlineHeaderWidth = 0.0
     let addGroupButton = NSButton(title: "Add Group", target: nil, action: nil)
     private var outlineLabelHeight: Double {
-        if inlineNote || focusOutlineButton.target != nil { return 24 }
-        return rows.count > 1 ? 18 : 0
+        if inlineNote || focusOutlineButton.target != nil { return 32 }
+        return rows.count > 1 ? 24 : 0
     }
     private var columnWidth: Double { max(0, bounds.width - edgeInset * 2) }
     /// A new view for a row, with its editor.
@@ -387,7 +387,7 @@ final class RowList: NSView {
 final class RowCell: NSView {
     static let textX = 20.0
     static let titleScale = 1.15
-    static let rowPadding = 2.0
+    static let rowPadding = 4.0
     let editor: TextKit2Editor
     private(set) var node: OutlineNode?
     var onToggle: ((OutlineNode) -> Void)?

@@ -6,6 +6,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
     struct Row {
         let id: String
         let title: String
+        /// The text after the title without Markdown marks, or the snippet of a search match.
         let detail: String
         let changed: Date
     }
@@ -17,11 +18,23 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
     private let table = NSTableView()
     private let searchField = NSSearchField()
     private var updating = false
-    private let dates: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .short
+    private let time = NoteList.formatter("jmm")
+    private let day = NoteList.formatter("dMMM")
+    private let dayAndYear = NoteList.formatter("dMMMyyyy")
+
+    private static func formatter(_ template: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate(template)
         return f
-    }()
+    }
+
+    /// The time for a change of today, the day for this year, else the day and the year.
+    func dateText(_ d: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        if cal.isDate(d, inSameDayAs: now) { return time.string(from: d) }
+        if cal.isDate(d, equalTo: now, toGranularity: .year) { return day.string(from: d) }
+        return dayAndYear.string(from: d)
+    }
 
     var query: String { searchField.stringValue }
 
@@ -37,7 +50,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         table.style = .plain
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
-        table.rowHeight = 36
+        table.rowHeight = NoteCell.height
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -58,7 +71,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
             searchField.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor, constant: 4),
             searchField.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 6),
             searchField.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -6),
-            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
+            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: v.bottomAnchor),
@@ -91,14 +104,20 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { NoirRowView() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let v = NoirRowView()
+        v.separator = true
+        return v
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let r = rows[row]
         let cell = (tableView.makeView(withIdentifier: .init("cell"), owner: nil) as? NoteCell) ?? NoteCell()
         cell.identifier = .init("cell")
         cell.title.stringValue = r.title
-        cell.detail.stringValue = r.detail.isEmpty ? dates.localizedString(for: r.changed, relativeTo: Date()) : r.detail
+        cell.detail.stringValue = r.detail
+        cell.detail.isHidden = r.detail.isEmpty
+        cell.date.stringValue = dateText(r.changed)
         return cell
     }
 
@@ -148,32 +167,48 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
     }
 }
 
-/// A row of the list: the title and one line below it.
+/// A row of the list: the title in bold, two lines of the text, and the date of the change.
 final class NoteCell: NSTableCellView {
+    static let height: CGFloat = 92
     let title = NSTextField(labelWithString: "")
-    let detail = NSTextField(labelWithString: "")
+    let detail = NSTextField(wrappingLabelWithString: "")
+    let date = NSTextField(labelWithString: "")
 
     init() {
         super.init(frame: .zero)
         title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = Noir.text
         title.lineBreakMode = .byTruncatingTail
         detail.font = .systemFont(ofSize: 12)
-        title.textColor = Noir.text
         detail.textColor = Noir.secondaryText
-        detail.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [title, detail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        detail.maximumNumberOfLines = 2
+        // Word wrap, not tail truncation: truncation makes the label one line.
+        detail.lineBreakMode = .byWordWrapping
+        detail.cell?.truncatesLastVisibleLine = true
+        detail.isSelectable = false
+        date.font = .systemFont(ofSize: 11)
+        date.textColor = Noir.secondaryText
+        for v in [title, detail, date] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addSubview(v)
+        }
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            date.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+        ] + [title, detail, date].flatMap { v in [
+            v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+        ] })
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// A wrapping label needs its width to give two lines.
+    override func layout() {
+        let w = max(0, bounds.width - 30)
+        if detail.preferredMaxLayoutWidth != w { detail.preferredMaxLayoutWidth = w }
+        super.layout()
+    }
 }
