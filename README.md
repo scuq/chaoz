@@ -77,18 +77,16 @@ Headings are larger and in the accent color, and #tags show as pills. A Markdown
 line, then a line such as `|---|---|`) shows as a grid with aligned columns. The row with the
 cursor shows its Markdown.
 
-Notes with outline items show the prose and outline in one scroll view.
+A note is a text note or an outline, never both (ADR-023). A note with items opens as an outline;
+a note without items opens as text. The outline shows the first line of the note as its title; the
+text after the title stays in the note but does not show.
+View › **Convert to Outline** (⇧⌘O) makes an item of each line after the title (the indentation
+gives the hierarchy), or adds an empty first item. In an outline, View › **Convert to Text** (⇧⌘O)
+writes the items as a Markdown list after the text and moves them to the trash.
 Click a checkbox to change the task state.
 Right-click an item for its commands.
 Outline › **Add Group** adds a top-level item that can hold child items.
-Format › **Insert Outline** (⌥⌘O) puts a named outline after the line of the cursor, so text can
-come before, between and after outlines. Type its name, then press Return to add its first item.
-In a note with items and no outline marker yet, the items move into the new outline.
-The note text keeps the place as a line `<!-- outline:ID -->`, which other Markdown apps do not
-show (ADR-022). Edits of the text around an outline cannot remove it.
-View › **Focus Outline** (⇧⌘O) opens the keyboard view in command mode.
-In command mode, a click selects a row and keys run commands (ADR-020).
-Press ⇧⌘O again to return to the note.
+The outline opens in command mode: a click selects a row and keys run commands (ADR-020).
 
 | Command mode | Key |
 |---|---|
@@ -140,7 +138,7 @@ hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
 A paste in the command mode makes an item of each line: the indentation gives the hierarchy, list
 marks go, and `[ ]` and `[x]` make open and done tasks. File › Export as Markdown and Export as
-OPML write the note with its outline: in Markdown each outline stands at its place as a list.
+OPML write the note with its outline: in Markdown the items follow the text as a list.
 Outline › Focus on the Branch (⇧→) shows only the selected item and its items, with the path to it
 over them; Focus on the Parent (⇧←) goes back one level. The depth keys 1–9 count from the branch.
 

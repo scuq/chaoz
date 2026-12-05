@@ -27,16 +27,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
     private(set) var model: OutlineModel
     let view: OutlineView
     let list: RowList
-    var inlineNote: Bool {
-        get { list.inlineNote }
-        set {
-            guard newValue != list.inlineNote else { return }
-            if newValue { note.expanded = true }
-            list.inlineNote = newValue
-            list.widthChanged()
-            list.rebuild()
-        }
-    }
     /// The text of an item changed, or the tree changed: the note list can show it.
     var onChange: (() -> Void)?
     /// Open as Note: the item opens in the note editor.
@@ -57,16 +47,13 @@ final class Outliner: NSObject, NoteEditorDelegate {
     private var monitor: Any?
     /// The item that Return added and that is in the edit: Return adds the next one.
     private(set) var adding: OutlineNode?
-    /// The outline that Insert Outline made, while its name is in the edit: Return adds its first item.
-    private(set) var naming: OutlineNode?
-    /// The time of the first e of e e.
     /// The letters of a command of two letters so far (F013), for the status line.
     var pendingKeys = "" { didSet { if pendingKeys != oldValue { onPending?() } } }
     var pendingSince: Date?
     var onPending: (() -> Void)?
     /// The undo of the commands (F015): a name for the menu, and the steps back in the store.
     /// A step gives the ids of the items to select after it; none keeps the selection.
-    private var undoStack: [(name: String, before: String, run: () -> [String])] = []
+    private var undoStack: [(name: String, run: () -> [String])] = []
     private var dragRow = -1
     private var draggingItems = false
 
@@ -88,7 +75,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
         measureLines()
         list.makeCell = { [unowned self] in self.newCell() }
-        list.parts = { [unowned self] in self.model.parts() }
         list.onShow = { cell in cell.node?.height = cell.textHeight() }
         list.onKey = { [unowned self] e in self.navigationKey(e) }
         list.onCopy = { [unowned self] in self.copyItems() }
@@ -153,7 +139,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
         undoStack = []
         list.hoist = nil
         list.reset(root: m.container)
-        view.scroll.contentView.scroll(to: .zero)
+        // The top of the rows, under the toolbar: the clip view starts above zero by the inset.
+        view.scroll.contentView.scroll(to: NSPoint(x: 0, y: -view.scroll.contentInsets.top))
         view.scroll.reflectScrolledClipView(view.scroll.contentView)
     }
 
@@ -163,9 +150,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
         guard let fresh = try? OutlineModel(store: model.store, note: model.note.id) else { return }
         let collapsed = Set(model.byId.values.filter { !$0.expanded }.map(\.id))
         let focus = currentNode?.id
-        let caret = noteCaret ?? self.caret
+        let caret = self.caret
         for n in fresh.byId.values where collapsed.contains(n.id) { n.expanded = false }
-        if inlineNote { fresh.note.expanded = true }
         let hoist = list.hoist?.id
         model = fresh
         list.hoist = hoist.flatMap { fresh.byId[$0] }
@@ -176,7 +162,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     private func contextMenu(for row: Int) -> NSMenu? {
-        guard let node = list.node(at: row), !isProse(node) else { return nil }
+        guard let node = list.node(at: row) else { return nil }
         navigate(node)
         let menu = NSMenu()
         func add(_ title: String, _ action: Selector) {
@@ -213,51 +199,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
     private func node(of editor: any NoteEditor) -> OutlineNode? { (editor.view.superview as? RowCell)?.node }
 
-    /// A row of the note text in the note view, not an item.
-    func isProse(_ n: OutlineNode) -> Bool { inlineNote && (n.proseStart != nil || n === note) }
-
-    /// The cursor as a place in the note text: in a part of the prose, or in the row of the note.
-    var noteCaret: Int? {
-        guard let n = currentNode, let c = caret else { return nil }
-        if let s = n.proseStart { return s + c }
-        return n === note ? c : nil
-    }
-
-    /// The part of the prose and the place in it for a place in the note text, when the note
-    /// view shows the text in parts (F021); else the node and the place as they are.
-    private func resolve(_ n: OutlineNode, _ location: Int?) -> (OutlineNode, Int?) {
-        guard inlineNote, n === note, let first = model.proseNodes.first else { return (n, location) }
-        guard let location else { return (first, nil) }
-        let part = model.proseNodes.last { ($0.proseStart ?? 0) <= location } ?? first
-        return (part, max(0, min(location - (part.proseStart ?? 0), (part.text as NSString).length)))
-    }
-
-    /// Insert Outline (F021): a named outline after the line of the cursor, or at the end of the
-    /// note text; its name is in the edit, and Return adds its first item.
-    func insertOutline() {
-        timed("insert outline") {
-            let cur = currentNode
-            let part: OutlineNode?, local: Int
-            if let n = cur, n.proseStart != nil, let c = caret {
-                part = n; local = c
-            } else if let n = cur, n === note, let c = caret {
-                part = nil; local = c
-            } else {
-                part = model.proseNodes.last; local = Int(Int32.max)
-            }
-            guard let g = try? model.insertOutline(in: part, at: local) else { return }
-            list.rebuild()
-            onChange?()
-            beginNaming(g)
-        }
-    }
-
-    /// The name of a new outline is in the edit, all selected.
-    func beginNaming(_ g: OutlineNode) {
-        select(g, at: 0, length: (g.text as NSString).length)
-        naming = g
-    }
-
     /// The command mode, with the first item selected, or the note row if it has no items.
     func focus() {
         guard let n = note.children.first ?? Optional(note) else { return }
@@ -285,8 +226,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     var focusedEditor: TextKit2Editor? { (window?.firstResponder as? NSView)?.superview.flatMap { ($0 as? RowCell)?.editor } }
 
     /// The cursor goes into the row of the item, which shows: at a location, or at an edge at x.
-    func edit(_ node: OutlineNode, at place: Int? = nil, edge: EditorEdge? = nil, x: Double = 0) {
-        let (n, location) = resolve(node, place)
+    func edit(_ n: OutlineNode, at location: Int? = nil, edge: EditorEdge? = nil, x: Double = 0) {
         var p = n.parent, changed = false
         while let q = p, q !== model.container {
             if !q.expanded { q.expanded = true; changed = true }
@@ -299,12 +239,11 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
     /// The cursor goes into the row of the item, with the text from `location` selected: a match
     /// of the search.
-    func select(_ node: OutlineNode, at place: Int, length: Int) {
-        let (n, location) = resolve(node, place)
+    func select(_ n: OutlineNode, at location: Int, length: Int) {
         edit(n, at: location)
         guard let cell = list.cell(of: n) else { return }
         let len = (cell.editor.text as NSString).length
-        let start = min(location ?? 0, len)
+        let start = min(location, len)
         cell.editor.selection = EditorSelection(location: start, length: min(length, len - start))
     }
 
@@ -324,9 +263,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
             cell.editor.focus()
             let len = (cell.editor.text as NSString).length
             cell.editor.selection = EditorSelection(location: min(location ?? len, len))
-            if list.isProse(row), let textView = cell.editor.view as? NSTextView {
-                textView.scrollRangeToVisible(textView.selectedRange())
-            }
         }
     }
 
@@ -344,11 +280,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
     func editorTextDidChange(_ editor: any NoteEditor) {
         guard let cell = editor.view.superview as? RowCell, let n = cell.node else { return }
-        if n.proseStart != nil {
-            try? model.saveProse(n, editor.takeChanges(), text: editor.text)
-        } else {
-            try? model.save(n, editor.takeChanges(), text: editor.text)
-        }
+        try? model.save(n, editor.takeChanges(), text: editor.text)
         let h = cell.textHeight()
         if abs((n.height ?? 0) - h) > 0.5 {
             n.height = h
@@ -358,7 +290,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func editor(_ editor: any NoteEditor, leaveAt edge: EditorEdge, x: Double) -> Bool {
-        guard let n = node(of: editor), !isProse(n), let r = list.row(of: n) else { return false }
+        guard let n = node(of: editor), let r = list.row(of: n) else { return false }
         let row = r + (edge == .top ? -1 : 1)
         guard row >= 0, row < list.count else { return false }
         timed("arrow to the next item") { edit(row: row, edge: edge == .top ? .bottom : .top, x: x) }
@@ -366,7 +298,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool {
-        guard let n = node(of: editor), !isProse(n) else { return false }
+        guard let n = node(of: editor) else { return false }
         let caret = editor.selection.location
         let mods = NSApp.currentEvent?.modifierFlags ?? []
         // The row of the note is the title: Tab is a tab, and Backspace at the start does nothing.
@@ -376,9 +308,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
             if mods.contains(.shift) { return false }
             if mods.contains(.option), n !== note {
                 timed("split") { split(n, at: caret) }
-            } else if n === naming {
-                naming = nil
-                timed("add the first item") { startAdding(.child, to: n) }
             } else if n === adding {
                 if n.text.isEmpty {
                     timed("stop adding") { removeAdded(n) }
@@ -391,7 +320,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
         case .escape:
             if n === adding, n.text.isEmpty { removeAdded(n) } else { navigate(n) }
         case .backspaceAtStart:
-            guard let r = list.row(of: n), r > 0, let above = list.node(at: r - 1), !isProse(above) else { return false }
+            guard let r = list.row(of: n), r > 0, let above = list.node(at: r - 1) else { return false }
             timed("merge") { merge(n, into: above) }
         case .tab:
             timed("indent") { indent([n], caret: caret) }
@@ -414,10 +343,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
     // MARK: Undo (F015)
 
     /// Keeps a step back; at most 100.
-    /// A step of undo. It keeps the note text from before the command, for the markers of the
-    /// outlines that the command removed (ADR-022).
     func pushUndo(_ name: String, _ run: @escaping () -> [String]) {
-        undoStack.append((name, model.note.text, run))
+        undoStack.append((name, run))
         if undoStack.count > 100 { undoStack.removeFirst() }
     }
 
@@ -426,30 +353,11 @@ final class Outliner: NSObject, NoteEditorDelegate {
         guard let step = undoStack.popLast() else { return }
         timed("undo") {
             let touched = step.run()
-            restoreMarkers(step.before)
             let keep = touched.isEmpty ? list.selectedNodes.map(\.id) : touched
             reload()
             let rows = keep.compactMap { model.byId[$0] }.compactMap { list.row(of: $0) }
             if !rows.isEmpty { list.select(IndexSet(rows)) }
             onChange?()
-        }
-    }
-
-    /// The marker lines of the outlines that are children of the note again go back to their
-    /// places in the text from before the command, if the rest of the text did not change since.
-    private func restoreMarkers(_ before: String) {
-        let store = model.store, id = note.id
-        guard let now = try? store.get(id: id).text, now != before,
-              let kids = try? store.children(parent: id) else { return }
-        let lost = Set(NoteParts.ids(before)).subtracting(NoteParts.ids(now)).intersection(kids)
-        let ranges = NoteParts.markerRanges(before, ids: lost)
-        guard !ranges.isEmpty else { return }
-        let stripped = NSMutableString(string: before)
-        for r in ranges.reversed() { stripped.deleteCharacters(in: r) }
-        guard stripped as String == now else { return }
-        let s = before as NSString
-        for r in ranges {
-            try? store.saveText(id: id, change: .splice(at: UInt32(r.location), delete: 0, insert: s.substring(with: r)))
         }
     }
 
@@ -650,11 +558,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
         refocus([n], caret: caret)
     }
 
-    /// A command changed the tree: the markers of lost outlines go (ADR-022), then the note list.
-    private func changed() {
-        if (try? model.pruneMarkers()) == true { list.rebuild() }
-        onChange?()
-    }
+    /// A command changed the tree: the note list can show it.
+    private func changed() { onChange?() }
 
     /// After a command the cursor stays in place, or the items stay selected.
     private func refocus(_ nodes: [OutlineNode], caret: Int?) {
@@ -699,7 +604,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
     /// Only the selected item and its items show, with the path to it over the items.
     func focusBranch() {
-        guard !inlineNote, let n = currentNode, n !== note, n !== list.hoist else { return }
+        guard let n = currentNode, n !== note, n !== list.hoist else { return }
         n.expanded = true
         list.hoist = n
         list.rebuild()
@@ -749,7 +654,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
     func navigate(_ n: OutlineNode) {
         adding = nil
         pendingKeys = ""
-        naming = nil
         // The text selection of the edit does not stay on the screen.
         if let e = list.cell(of: n)?.editor, e.selection.length > 0 { e.selection = EditorSelection(location: e.selection.location) }
         window?.makeFirstResponder(list)
@@ -818,7 +722,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
             switch e.type {
             case .leftMouseDown:
                 self.dragRow = self.list.visibleRect.contains(p) ? self.list.row(atY: p.y) : -1
-                if self.list.isProse(self.dragRow) { self.dragRow = -1 }
                 self.draggingItems = false
             case .leftMouseDragged:
                 guard self.dragRow >= 0 else { return e }

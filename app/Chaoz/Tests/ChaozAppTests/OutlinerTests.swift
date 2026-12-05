@@ -7,12 +7,11 @@ import Testing
 
 /// The outliner in a window of its own, for the tests.
 @MainActor
-func hostOutliner(_ model: OutlineModel, inlineNote: Bool = false) -> (Outliner, NSWindow) {
+func hostOutliner(_ model: OutlineModel) -> (Outliner, NSWindow) {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let o = Outliner(model: model, theme: .dark, reading: AppSettings().reading)
-    o.inlineNote = inlineNote
     o.view.frame = window.contentView!.bounds
     o.view.autoresizingMask = [.width, .height]
     window.contentView!.addSubview(o.view)
@@ -152,21 +151,9 @@ func hostOutliner(_ model: OutlineModel, inlineNote: Bool = false) -> (Outliner,
             best = min(best, Date().timeIntervalSince(t) * 1000)
         }
         #expect(c.list.count == 1_001)
-        #expect(c.list.node(at: 0)?.text == "A note\nwith two lines")
+        #expect(c.list.node(at: 0)?.text == "A note", "the title only (ADR-023)")
         print(String(format: "outliner switch to 1,000 items %6.2f ms", best))
         #expect(best < 50 * Self.budget / 16, "\(best) ms")
-    }
-
-    /// F018: the mode of a note stays, also after the defaults are read again.
-    @Test func theModeOfANoteIsKept() throws {
-        let defaults = try #require(UserDefaults(suiteName: "chaoz.test.\(UUID().uuidString)"))
-        var modes = NoteModes(defaults: defaults)
-        modes.set("a", outline: true)
-        modes.set("b", outline: true)
-        modes.set("b", outline: false)
-        let again = NoteModes(defaults: defaults)
-        #expect(again.isOutline("a"))
-        #expect(!again.isOutline("b"))
     }
 
     /// A match of the search in an item of an outline: the nearest outline above it opens, with the
@@ -181,14 +168,10 @@ func hostOutliner(_ model: OutlineModel, inlineNote: Bool = false) -> (Outliner,
         let a = try store.create(position: .lastIn(parent: note), text: "a")
         let deep = try store.create(position: .lastIn(parent: a), text: "buy oat milk")
 
-        let defaults = try #require(UserDefaults(suiteName: "chaoz.test.\(UUID().uuidString)"))
-        var modes = NoteModes(defaults: defaults)
         let parent: (String) -> String? = { (try? store.get(id: $0))?.parent }
-        #expect(modes.outlineAncestor(of: deep, parent: parent) == nil, "no outline: the item opens as a note")
-        modes.set(note, outline: true)
-        #expect(modes.outlineAncestor(of: deep, parent: parent) == note)
-        modes.set(a, outline: true)
-        #expect(modes.outlineAncestor(of: deep, parent: parent) == a, "the nearest outline")
+        #expect(NoteMode.outlineAncestor(of: deep, parent: parent) == note, "the top-level note (ADR-023)")
+        #expect(NoteMode.outlineAncestor(of: a, parent: parent) == note)
+        #expect(NoteMode.outlineAncestor(of: note, parent: parent) == nil, "a note is no item of an outline")
 
         let model = try OutlineModel(store: store, note: note)
         let (c, window) = hostOutliner(model)
@@ -209,43 +192,6 @@ func hostOutliner(_ model: OutlineModel, inlineNote: Bool = false) -> (Outliner,
         #expect(OutlineModel.markdown([top, a, b]) == "- top\n  - one\n    - two")
     }
 
-    @Test func noteViewEditsProseAndKeepsOutlineInTheSameScroll() throws {
-        _ = NSApplication.shared
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try ChaozStore.open(path: url.appendingPathComponent("preview.db").path)
-        let note = try store.create(position: .lastIn(parent: rootId()), text: "Note text")
-        let child = try store.create(position: .lastIn(parent: note), text: "Child")
-        let grandchild = try store.create(position: .lastIn(parent: child), text: "Grandchild")
-        let (outline, window) = hostOutliner(try OutlineModel(store: store, note: note), inlineNote: true)
-        defer { outline.close(); window.close() }
-
-        #expect(outline.list.rows.map(\.id) == [note, child, grandchild])
-        #expect(outline.view.scroll.documentView === outline.list)
-        let prose = try #require(outline.list.cell(at: 0)?.editor)
-        #expect(outline.list.cell(at: 0)?.editsProse == true)
-        outline.edit(outline.note)
-        prose.simulate(.returnKey)
-        prose.simulate(.type("More prose"))
-        #expect(try store.get(id: note).text == "Note text\nMore prose")
-        #expect(try store.get(id: child).parent == note)
-
-        outline.view.addGroup(nil)
-        let group = try #require(outline.currentNode)
-        let groupEditor = try #require(outline.focusedEditor)
-        groupEditor.simulate(.type("Bugs"))
-        #expect(try store.get(id: group.id).text == "Bugs")
-        #expect(try store.children(parent: note) == [child, group.id])
-
-        let branch = try #require(outline.model.byId[child])
-        outline.list.toggle(branch)
-        outline.inlineNote = false
-        outline.inlineNote = true
-        #expect(outline.list.rows.map(\.id) == [note, child, group.id])
-        #expect(try store.get(id: grandchild).parent == child)
-    }
-
     @Test func contextMenuChangesTaskStateOnTheClickedRow() throws {
         _ = NSApplication.shared
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -255,7 +201,7 @@ func hostOutliner(_ model: OutlineModel, inlineNote: Bool = false) -> (Outliner,
         let note = try store.create(position: .lastIn(parent: rootId()), text: "Note")
         let first = try store.create(position: .lastIn(parent: note), text: "First")
         let second = try store.create(position: .lastIn(parent: note), text: "Second")
-        let (outline, window) = hostOutliner(try OutlineModel(store: store, note: note), inlineNote: true)
+        let (outline, window) = hostOutliner(try OutlineModel(store: store, note: note))
         defer { outline.close(); window.close() }
 
         func choose(_ title: String) throws {

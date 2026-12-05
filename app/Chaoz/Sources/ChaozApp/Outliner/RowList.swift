@@ -12,25 +12,16 @@ import ChaozEditor
 final class RowList: NSView {
     private(set) var root: OutlineNode
     let indent = 16.0
-    var inlineNote = false
-    /// The rows of the note view in the order of the note text (F021); nil gives the note, then
-    /// its children.
-    var parts: (() -> [OutlineNode]?)?
-    private var hasParts = false
-    /// The branch in focus (F014): only it and its items show, in the outline view.
+    /// The branch in focus (F014): only it and its items show.
     var hoist: OutlineNode?
     var proseLineWidth: Int?
     var itemMenu: ((Int) -> NSMenu?)?
     private let edgeInset = 4.0
     private let outlineLabel = NSTextField(labelWithString: "Outline")
     /// The label over the items. Its commands are in the Outline and View menus (F025).
-    private var outlineLabelHeight: Double {
-        if inlineNote { return hasParts ? 0 : 32 }
-        return rows.count > 1 || hoist != nil ? 24 : 0
-    }
-    /// The left and right space of the rows. With a line width, the note text and the items are
-    /// one centered column, in the note view and in the outline view alike, as the text of a note
-    /// without items is.
+    private var outlineLabelHeight: Double { rows.count > 1 || hoist != nil ? 24 : 0 }
+    /// The left and right space of the rows. With a line width, the rows are one centered
+    /// column, as the text of a note without items is.
     private var sideInset: Double {
         guard let chars = proseLineWidth else { return edgeInset }
         return max(edgeInset, (bounds.width - Double(chars) * charWidth - RowCell.textX) / 2)
@@ -106,22 +97,12 @@ final class RowList: NSView {
                 if c.expanded { walk(c, depth + 1) }
             }
         }
-        hasParts = false
-        if let h = hoist, inlineNote || !isInTree(h) { hoist = nil }
+        if let h = hoist, !isInTree(h) { hoist = nil }
         outlineLabel.stringValue = hoist.map(breadcrumb) ?? "Outline"
         if let h = hoist {
             rows.append(h)
             depths.append(0)
             if h.expanded { walk(h, 1) }
-        } else if inlineNote, let parts = parts?() {
-            hasParts = true
-            for p in parts {
-                if p.proseStart != nil { rows.append(p); depths.append(0); continue }
-                if hidesDone, p.state == .done { continue }
-                rows.append(p)
-                depths.append(1)
-                if p.expanded { walk(p, 2) }
-            }
         } else {
             walk(root, 0)
         }
@@ -139,7 +120,7 @@ final class RowList: NSView {
         if let e = n.estimate { return e }
         let isTitle = n.parent === root || n === hoist
         let scale = isTitle ? RowCell.titleScale : 1
-        let checkWidth = n.state != .none && !(inlineNote && i == 0) ? RowCell.checkWidth : 0
+        let checkWidth = n.state != .none ? RowCell.checkWidth : 0
         let width = max(60, rowWidth(depths[i]) - RowCell.textX - checkWidth - 8)
         let lines = max(1, (Double((n.text as NSString).length) * charWidth * scale / width).rounded(.up))
         let e = (lineHeight + (lines - 1) * lineStep) * scale + RowCell.rowPadding
@@ -168,8 +149,6 @@ final class RowList: NSView {
             outlineLabel.frame = NSRect(x: x, y: tops[1] - (labelHeight + h) / 2,
                                         width: max(0, bounds.width - x), height: h)
         }
-        // The lines of the levels show only in the note view: a switch of the view clears them.
-        needsDisplay = true
     }
 
     private func resize() {
@@ -214,12 +193,6 @@ final class RowList: NSView {
         return names.joined(separator: " › ")
     }
 
-    /// A row of the note text in the note view: no selection and no item commands.
-    func isProse(_ i: Int) -> Bool {
-        guard inlineNote, rows.indices.contains(i) else { return false }
-        return rows[i].proseStart != nil || rows[i] === root.children.first
-    }
-
     func rect(of row: Int) -> NSRect {
         let width = rowWidth(depths[row])
         let x = sideInset + columnWidth - width
@@ -261,17 +234,6 @@ final class RowList: NSView {
         placeCells()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard inlineNote, rows.count > 1 else { return }
-        Noir.secondaryText.withAlphaComponent(0.35).setFill()
-        let first = row(atY: dirtyRect.minY)
-        let last = row(atY: dirtyRect.maxY)
-        for row in first...last where depths[row] > 1 {
-            let frame = rect(of: row)
-            NSRect(x: frame.minX - indent + 10, y: frame.minY, width: 1, height: frame.height).fill()
-        }
-    }
-
     private func placeCells() {
         guard !rows.isEmpty else {
             for c in shown.values { recycle(c) }
@@ -290,7 +252,6 @@ final class RowList: NSView {
             for i in first...last {
                 let n = rows[i], key = ObjectIdentifier(n)
                 let cell = shown.removeValue(forKey: key) ?? reuse()
-                cell.editsProse = isProse(i)
                 var settings = reading
                 // The list centers the column; the note text has no width of its own.
                 settings.lineWidth = nil
@@ -351,7 +312,7 @@ final class RowList: NSView {
     // MARK: Navigation mode
 
     func select(_ rows: IndexSet, anchor a: Int? = nil) {
-        let picked = rows.filteredIndexSet { !isProse($0) }
+        let picked = rows.filteredIndexSet { $0 < self.rows.count }
         selection = picked
         if let a { anchor = a } else if let f = picked.first { anchor = f }
         if let f = picked.first { scrollTo(row: f) }
@@ -370,13 +331,11 @@ final class RowList: NSView {
         }
     }
 
-    /// Down or Up (j, k): the next item, past the note text; with `extend`, more items.
+    /// Down or Up (j, k): the next item; with `extend`, more items.
     func moveSelection(by step: Int, extend: Bool) {
         let current = selection.last ?? 0
         var next = current + step
-        while isProse(next) { next += step }
         if !rows.indices.contains(next) { next = current }
-        if isProse(next) { return }
         if extend {
             select(IndexSet(integersIn: min(anchor, next)...max(anchor, next)), anchor: anchor)
         } else {
@@ -387,12 +346,12 @@ final class RowList: NSView {
     /// Left (h): collapse the item, or select its parent.
     func collapseOrParent() {
         let current = selection.last ?? 0
-        guard !isProse(current), let n = node(at: current) else { return }
+        guard let n = node(at: current) else { return }
         if n.expanded, !n.children.isEmpty {
             n.expanded = false
             rebuild()
             select([current])
-        } else if let p = n.parent, let r = row(of: p), !isProse(r) {
+        } else if let p = n.parent, let r = row(of: p) {
             select([r])
         }
     }
@@ -408,8 +367,7 @@ final class RowList: NSView {
 
     /// g g and G: the first or the last item.
     func selectEdge(last: Bool) {
-        let all = Array(rows.indices).filter { !isProse($0) }
-        if let r = last ? all.last : all.first { select([r]) }
+        if !rows.isEmpty { select([last ? rows.count - 1 : 0]) }
     }
 
     @objc func copy(_ sender: Any?) { onCopy?() }
@@ -488,7 +446,6 @@ final class RowCell: NSView {
     ]
     private var selected = false
     private var isTitle = false
-    var editsProse = false
     private var markerKind = -1
     /// A bullet, an open branch, a closed branch: made once, because a symbol image is slow to make.
     private static let markers: [NSImage?] = [
@@ -528,7 +485,7 @@ final class RowCell: NSView {
     /// row in the edit takes clicks in its text (ADR-020).
     override func hitTest(_ p: NSPoint) -> NSView? {
         guard let v = super.hitTest(p) else { return nil }
-        if editsProse || v === marker || v === check { return v }
+        if v === marker || v === check { return v }
         if let fr = window?.firstResponder as? NSView, fr.isDescendant(of: editor.view) || fr === editor.view { return v }
         return self
     }
@@ -568,22 +525,21 @@ final class RowCell: NSView {
             marker.isEnabled = children
         }
         let state = node?.state ?? .none
-        marker.isHidden = editsProse || !children && (isTitle || state != .none)
+        marker.isHidden = !children && (isTitle || state != .none)
         check.frame.origin.x = Self.textX
         updateEditorFrame(hasTask: state != .none)
-        check.isHidden = editsProse || state == .none
+        check.isHidden = state == .none
         if state != shownState {
             shownState = state
             check.image = Self.boxes[state == .done ? 1 : 0]
             check.contentTintColor = state == .done ? Noir.bloodRed : Noir.secondaryText
         }
-        let alpha = !editsProse && state == .done ? 0.45 : 1.0
+        let alpha = state == .done ? 0.45 : 1.0
         if editor.view.alphaValue != alpha { editor.view.alphaValue = alpha }
     }
 
     private func updateEditorFrame(hasTask: Bool) {
-        // The note text starts where the text of a title starts in the outline view.
-        let x = editsProse ? Self.textX : Self.textX + (hasTask ? Self.checkWidth : 0)
+        let x = Self.textX + (hasTask ? Self.checkWidth : 0)
         let frame = NSRect(x: x, y: Self.rowPadding / 2, width: max(1, bounds.width - x - 4),
                            height: max(1, bounds.height - Self.rowPadding))
         if editor.view.frame != frame {
@@ -623,7 +579,7 @@ final class RowCell: NSView {
     @objc private func checked() { if let n = node { onCheck?(n) } }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard selected, !editsProse else { return }
+        guard selected else { return }
         let r = bounds.insetBy(dx: 0, dy: 1)
         Noir.selectedRow.withAlphaComponent(0.30).setFill()
         NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7).fill()

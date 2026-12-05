@@ -1,29 +1,22 @@
 import ChaozCore
 import Foundation
 
-/// Export of a note with its outline (F017): Markdown, and OPML for other outliners. An outline
-/// with a marker stands at its marker (ADR-022); the items with no marker follow the text.
+/// Export of a note with its outline (F017): Markdown, and OPML for other outliners. The items
+/// follow the text of the note (ADR-023).
 enum OutlineExport {
-    /// The text of the note; each marker line becomes its outline as a list, and the items with
-    /// no marker follow as a list. A task is a task list item; more lines of an item are indented.
-    static func markdown(_ note: OutlineNode) -> String {
-        let byId = Dictionary(note.children.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var used = Set<String>()
+    /// The text of the note, then the items as a list. A task is a task list item; more lines of
+    /// an item are indented.
+    static func markdown(text: String, items: [OutlineNode]) -> String {
+        let text = NoteParts.strip(text)
+        guard !items.isEmpty else { return text }
+        let body = text.trimmingCharacters(in: .newlines)
+        return (body.isEmpty ? "" : body + "\n\n") + list(items)
+    }
+
+    /// The items with their branches as Markdown list lines.
+    static func list(_ items: [OutlineNode]) -> String {
         var out = ""
-        for line in note.text.isEmpty ? [] : note.text.split(separator: "\n", omittingEmptySubsequences: false) {
-            if let id = NoteParts.id(inLine: String(line)) {
-                if let g = byId[id], used.insert(id).inserted { listItem(g, 0, &out) }
-                continue
-            }
-            out += line + "\n"
-        }
-        // The text without a line break at its end gets one, as the command-line tool does.
-        if note.text.hasSuffix("\n") { out.removeLast() }
-        let rest = note.children.filter { !used.contains($0.id) }
-        if !rest.isEmpty {
-            if !out.isEmpty { out += "\n" }
-            for c in rest { listItem(c, 0, &out) }
-        }
+        for c in items { listItem(c, 0, &out) }
         return out
     }
 
@@ -36,15 +29,12 @@ enum OutlineExport {
         for c in n.children { listItem(c, depth + 1, &out) }
     }
 
-    /// OPML 2.0: the note is the top outline, with its text after the title as its note; the
-    /// outlines follow in the order of the text, then the items with no marker.
-    static func opml(_ note: OutlineNode) -> String {
-        let title = NotePreview.title(note.text)
-        let marked = NoteParts.ids(note.text)
-        let order = marked.compactMap { id in note.children.first { $0.id == id } }
-        let children = order + note.children.filter { c in !order.contains { $0 === c } }
-        let prose = note.text.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { NoteParts.id(inLine: String($0)) == nil }
+    /// OPML 2.0: the note is the top outline, with its text after the title as its note, and the
+    /// items below it.
+    static func opml(text: String, items children: [OutlineNode]) -> String {
+        let text = NoteParts.strip(text)
+        let title = NotePreview.title(text)
+        let prose = text.split(separator: "\n", omittingEmptySubsequences: false)
             .dropFirst()
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)

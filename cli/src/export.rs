@@ -1,44 +1,33 @@
 //! Export of an item and its children as Markdown.
 //!
-//! The text of the item comes first. A marker line `<!-- outline:ID -->` (ADR-022) becomes the
-//! outline of that child at its place; the other children follow as list items: the first line
-//! after the list mark, the other lines indented below it. A task is a task list item.
+//! The text of the item comes first, then the children as list items (ADR-023): the first line
+//! after the list mark, the other lines indented below it. A task is a task list item. A marker
+//! line `<!-- outline:ID -->` of the superseded ADR-022 does not show.
 
 use chaoz_core::{ItemId, State, Store};
-use std::collections::HashSet;
 
 pub fn markdown(s: &Store, id: ItemId) -> chaoz_core::Result<String> {
     let text = s.get(id)?.text;
     let children = s.children(id)?;
-    let mut used = HashSet::new();
     let mut out = String::new();
-    for line in text.lines() {
-        if let Some(m) = marker(line) {
-            if let Some(c) = m.parse::<ItemId>().ok().filter(|c| children.contains(c)) {
-                if used.insert(c) {
-                    list_item(s, c, 0, &mut out)?;
-                }
-            }
-            continue;
-        }
+    for line in text.lines().filter(|l| !is_marker(l)) {
         out.push_str(line);
         out.push('\n');
     }
-    let rest: Vec<ItemId> = children.into_iter().filter(|c| !used.contains(c)).collect();
-    if !rest.is_empty() {
+    if !children.is_empty() {
         if !out.is_empty() {
             out.push('\n');
         }
-        for c in rest {
+        for c in children {
             list_item(s, c, 0, &mut out)?;
         }
     }
     Ok(out)
 }
 
-/// The id in a marker line of an outline; None for any other line.
-fn marker(line: &str) -> Option<&str> {
-    line.trim().strip_prefix("<!-- outline:")?.strip_suffix(" -->")
+/// A marker line of an outline (ADR-022).
+fn is_marker(line: &str) -> bool {
+    line.trim().strip_prefix("<!-- outline:").and_then(|r| r.strip_suffix(" -->")).is_some()
 }
 
 fn list_item(s: &Store, id: ItemId, depth: usize, out: &mut String) -> chaoz_core::Result<()> {
@@ -96,11 +85,11 @@ mod tests {
             "# Trip\n\nPlan it.\n\n- Pack\n  the big bag\n  - passport\n- [x] Book hotel\n"
         );
         assert!(file_name("# Trip: Wien & Graz!", note).starts_with("trip-wien-graz-"));
-        // An outline with a marker stands at its marker (ADR-022).
+        // An old marker line (ADR-022) does not show; the items follow the text.
         s.save_text(note, chaoz_core::TextChange::Replace(&format!("# Trip\n<!-- outline:{b} -->\nAfter."))).unwrap();
         assert_eq!(
             markdown(&s, note).unwrap(),
-            "# Trip\n- [x] Book hotel\nAfter.\n\n- Pack\n  the big bag\n  - passport\n"
+            "# Trip\nAfter.\n\n- Pack\n  the big bag\n  - passport\n- [x] Book hotel\n"
         );
         assert!(file_name("", note).len() == 11);
     }

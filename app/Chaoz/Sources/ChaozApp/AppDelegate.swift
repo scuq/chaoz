@@ -34,11 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private let area = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 760))
     /// Made at the first switch to an outline, then used again for each note.
     private var outliner: Outliner?
-    private var readyForInlineOutline = false
-    private var modes = NoteModes()
+    /// The first display is over: a note with items opens as an outline. Before it, the text shows,
+    /// so the user can type at once (principle 1).
+    private var readyForOutline = false
     private var keyObservers: [Any] = []
     /// The outline of the current note shows, not its text.
-    var outlineShowing: Bool { visibleOutliner?.inlineNote == false }
+    var outlineShowing: Bool { visibleOutliner != nil }
     private var visibleOutliner: Outliner? {
         guard let outliner, !outliner.view.isHidden else { return nil }
         return outliner
@@ -184,11 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             DispatchQueue.main.async {
                 GlobalKeys.shared.onPress = { [weak self] _ in self?.capture(nil) }
                 GlobalKeys.shared.register(self.settings.captureKeys)
-                self.readyForInlineOutline = true
-                if let id = self.current, self.visibleOutliner == nil, self.hasOutline(id) {
-                    self.showOutline(inline: true, at: self.editor.selection.location,
-                                     length: self.editor.selection.length)
-                }
+                self.readyForOutline = true
+                if let id = self.current, self.visibleOutliner == nil, self.hasOutline(id) { self.showOutline() }
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
             }
@@ -253,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         } else if let id = current, let item = try? store.get(id: id) {
             let sel = editor.selection
             if hasOutline(id) {
-                showOutline(inline: true, at: sel.location, length: sel.length)
+                showOutline()
             } else if item.text != editor.text {
                 editor.open(item.text, at: min(sel.location, (item.text as NSString).length))
             }
@@ -268,8 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         defer { if let c = current { history.visit(c) } }
         saveChanges()
         // A match in an item of an outline opens the outline, with the match in the row of the item.
-        if length > 0, !modes.isOutline(id),
-           let outline = modes.outlineAncestor(of: id, parent: { [store] in (try? store?.get(id: $0))?.parent }) {
+        if length > 0, let outline = NoteMode.outlineAncestor(of: id, parent: { [store] in (try? store?.get(id: $0))?.parent }) {
             queue.sync {}
             current = outline
             list.select(outline)
@@ -277,15 +274,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             return
         }
         // Wait for the saves in the queue, then read the note.
-        guard let item = queue.sync(execute: { try? store.get(id: id) }) else { return }
+        guard var item = queue.sync(execute: { try? store.get(id: id) }) else { return }
         current = id
         list.select(id)
-        if modes.isOutline(id) {
-            showOutline(focus: id, at: position, length: length)
-            return
+        // The marker lines of ADR-022 go (ADR-023).
+        let stripped = NoteParts.strip(item.text)
+        if stripped != item.text {
+            queue.sync { _ = try? store.saveText(id: id, change: .replace(text: stripped)) }
+            item.text = stripped
         }
-        if readyForInlineOutline, hasOutline(id) {
-            showOutline(inline: true, at: position, length: length)
+        // A note with items is an outline (ADR-023).
+        if readyForOutline, hasOutline(id) {
+            showOutline(at: position, length: length)
             return
         }
         hideOutline()
@@ -302,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         (try? store.children(parent: id).isEmpty) == false
     }
 
-    private func showOutline(inline: Bool = false, focus: String? = nil, at position: Int = 0, length: Int = 0) {
+    private func showOutline(focus: String? = nil, at position: Int = 0, length: Int = 0) {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
@@ -325,15 +325,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 outliner = o
             }
         }
-        o.inlineNote = inline
         o.view.isHidden = false
         editor.view.isHidden = true
         o.list.clipChanged()
         if let f = focus, let n = o.model.byId[f] {
             if length > 0 { o.select(n, at: position, length: length) } else { o.navigate(n) }
-        } else if inline {
-            if length > 0 { o.select(o.note, at: position, length: length) }
-            else { o.edit(o.note, at: position) }
+        } else if length > 0, position < (o.note.text as NSString).length {
+            o.select(o.note, at: position, length: length)
         } else {
             o.focus()
         }
@@ -351,24 +349,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         updateStatus()
     }
 
+    /// Shift-Command-O converts the note (ADR-023): in a text note, the lines after the title
+    /// become items, or an empty first item comes; in an outline, the items become list lines
+    /// after the text and go to the trash.
     @objc func toggleOutline(_ sender: Any?) {
         guard let id = current else { return }
+        saveChanges()
+        queue.sync {}
+        guard let model = try? OutlineModel(store: store, note: id) else { return }
         if outlineShowing {
-            modes.set(id, outline: false)
-            if let outliner = visibleOutliner, !outliner.note.children.isEmpty {
-                showOutline(inline: true, at: outliner.noteCaret ?? 0)
-            } else {
-                hideOutline()
-                if let item = try? store.get(id: id) { editor.open(item.text, at: 0) }
-                editor.focus()
-            }
+            guard let text = try? model.itemsToText() else { return }
+            hideOutline()
+            editor.open(text, at: (text as NSString).length)
+            editor.focus()
         } else {
-            modes.set(id, outline: true)
-            let outline = visibleOutliner
-            let selected = outline?.currentNode
-            let prose = selected.map { $0 === outline?.note || outline?.isProse($0) == true } ?? true
-            showOutline(focus: prose ? nil : selected?.id)
+            let made = (try? model.linesToItems()) ?? []
+            if made.isEmpty, model.note.children.isEmpty { _ = try? model.add(.child, to: nil) }
+            showOutline()
+            if made.isEmpty, let o = visibleOutliner, let first = o.note.children.first { o.beginEdit(first) }
         }
+        scheduleListRefresh()
     }
 
     private func openAsNote(_ id: String) {
@@ -379,7 +379,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func backToOutline(_ sender: Any?) {
         guard let id = current, let parent = parentNote(of: id) else { return }
         saveChanges()
-        modes.set(parent, outline: true)
         current = parent
         list.select(parent)
         showOutline(focus: id)
@@ -524,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
     @objc func focusEditor() {
         guard let outline = visibleOutliner else { editor.focus(); return }
-        if outline.inlineNote { outline.edit(outline.note) } else { outline.focus() }
+        outline.focus()
     }
 
     @objc func deleteNote(_ sender: Any?) {
@@ -564,11 +563,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func bulletList(_ sender: Any?) { formatEditor?.perform(.bulletList) }
     @objc func table(_ sender: Any?) { formatEditor?.perform(.table) }
 
-    @objc func exportMarkdown(_ sender: Any?) { export(ext: "md") { OutlineExport.markdown($0) } }
-    @objc func exportOPML(_ sender: Any?) { export(ext: "opml") { OutlineExport.opml($0) } }
+    @objc func exportMarkdown(_ sender: Any?) { export(ext: "md") { OutlineExport.markdown(text: $0.noteText, items: $0.note.children) } }
+    @objc func exportOPML(_ sender: Any?) { export(ext: "opml") { OutlineExport.opml(text: $0.noteText, items: $0.note.children) } }
 
     /// Export (F017): the note with its outline to a file that the user picks.
-    private func export(ext: String, _ make: @escaping (OutlineNode) -> String) {
+    private func export(ext: String, _ make: @escaping (OutlineModel) -> String) {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
@@ -578,26 +577,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         panel.nameFieldStringValue = name + "." + ext
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            try? make(model.note).write(to: url, atomically: true, encoding: .utf8)
+            try? make(model).write(to: url, atomically: true, encoding: .utf8)
         }
-    }
-
-    /// Insert Outline (F021, ADR-022): a named outline after the line of the cursor. A note with
-    /// no items opens in the note view with the outline.
-    @objc func insertOutline(_ sender: Any?) {
-        guard let id = current else { return }
-        if let o = visibleOutliner {
-            if o.inlineNote { o.insertOutline() }
-            return
-        }
-        let caret = editor.selection.location
-        saveChanges()
-        queue.sync {}
-        guard let model = try? OutlineModel(store: store, note: id),
-              let g = try? model.insertOutline(in: nil, at: caret) else { return }
-        showOutline(inline: true)
-        if let o = visibleOutliner, let n = o.model.byId[g.id] { o.beginNaming(n) }
-        scheduleListRefresh()
     }
 
     @objc func goBack(_ sender: Any?) { if let id = history.back(valid: noteExists) { show(id) } }
@@ -613,9 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private func keyMode() -> (KeyMode, Bool) {
         guard let window, let fr = window.firstResponder as? NSView else { return (lastMode, false) }
         if let o = visibleOutliner, fr.isDescendant(of: o.view) {
-            if let cell = fr.superview as? RowCell {
-                return (cell.node.map(o.isProse) == true ? .note : .outlineEdit, true)
-            }
+            if fr.superview is RowCell { return (.outlineEdit, true) }
             return (.outlineCommand, true)
         }
         if visibleOutliner == nil, fr.isDescendant(of: editor.view) { return (.note, true) }
@@ -651,10 +630,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
     /// In the outline, Task and Done / Open change the task state of the items (F016).
     @objc func task(_ sender: Any?) {
-        if let o = visibleOutliner, o.currentNode.map(o.isProse) != true { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
+        if let o = visibleOutliner { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
     }
     @objc func toggleDone(_ sender: Any?) {
-        if let o = visibleOutliner, o.currentNode.map(o.isProse) != true { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
+        if let o = visibleOutliner { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
     }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
         change { $0.hidesMarkdown.toggle() }
@@ -696,7 +675,7 @@ extension AppDelegate: NSMenuItemValidation {
             item.state = editor.reading.hidesMarkdown ? .on : .off
         }
         if item.action == #selector(toggleOutline(_:)) {
-            item.state = outlineShowing ? .on : .off
+            item.title = outlineShowing ? "Convert to Text" : "Convert to Outline"
             return current != nil
         }
         if item.action == #selector(togglePinned(_:)) || item.action == #selector(toggleArchived(_:)) {
@@ -708,7 +687,6 @@ extension AppDelegate: NSMenuItemValidation {
             }
             return true
         }
-        if item.action == #selector(insertOutline(_:)) { return current != nil && !outlineShowing }
         if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) { return current != nil }
         if item.action == #selector(goBack(_:)) { return history.canGoBack }
         if item.action == #selector(goForward(_:)) { return history.canGoForward }
@@ -722,35 +700,20 @@ extension AppDelegate: NSMenuItemValidation {
     }
 }
 
-/// The mode of each note, text or outline (F018), kept in the user defaults.
-struct NoteModes {
-    let defaults: UserDefaults
-    private static let key = "outlineNotes"
-    private var outline: Set<String>
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        outline = Set(defaults.stringArray(forKey: Self.key) ?? [])
-    }
-
-    func isOutline(_ id: String) -> Bool { outline.contains(id) }
-
-    /// The nearest note above the item that shows as an outline; nil if there is none.
-    /// `parent` gives the parent of an item, nil for the root.
-    func outlineAncestor(of id: String, parent: (String) -> String?) -> String? {
+/// The mode of a note comes from its content (ADR-023): a note with items is an outline.
+enum NoteMode {
+    /// The top-level note above the item, whose outline shows the item; nil for a top-level
+    /// item. `parent` gives the parent of an item, nil for the root.
+    static func outlineAncestor(of id: String, parent: (String) -> String?) -> String? {
+        var found: String?
         var p = parent(id)
         // A limit, so that a broken tree cannot stop the app.
         for _ in 0..<1_000 {
-            guard let q = p, q != rootId() else { return nil }
-            if outline.contains(q) { return q }
+            guard let q = p, q != rootId() else { return found }
+            found = q
             p = parent(q)
         }
         return nil
-    }
-
-    mutating func set(_ id: String, outline on: Bool) {
-        if on { outline.insert(id) } else { outline.remove(id) }
-        defaults.set(Array(outline).sorted(), forKey: Self.key)
     }
 }
 

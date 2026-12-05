@@ -68,9 +68,6 @@ enum MainMenu {
         format.addItem(withTitle: "Bulleted List", action: #selector(AppDelegate.bulletList(_:)), keyEquivalent: "8")
             .keyEquivalentModifierMask = [.command, .shift]
         format.addItem(withTitle: "Table", action: #selector(AppDelegate.table(_:)), keyEquivalent: "")
-        // F021: a named outline between paragraphs.
-        format.addItem(withTitle: "Insert Outline", action: #selector(AppDelegate.insertOutline(_:)), keyEquivalent: "o")
-            .keyEquivalentModifierMask = [.command, .option]
         add(format, to: main)
 
         let view = NSMenu(title: "View")
@@ -78,8 +75,8 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Hide Markdown Characters", action: #selector(AppDelegate.toggleHideMarkdown(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .shift]
-        // F018: the outline of the note, and back from an item to the outline of its parent.
-        view.addItem(withTitle: "Focus Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
+        // ADR-023: the note converts between text and outline; back from an item to the outline of its parent.
+        view.addItem(withTitle: "Convert to Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
             .keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Back to the Outline", action: #selector(AppDelegate.backToOutline(_:)), keyEquivalent: "[")
         view.addItem(.separator())

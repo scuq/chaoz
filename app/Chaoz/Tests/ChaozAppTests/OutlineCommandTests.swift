@@ -347,16 +347,16 @@ import Testing
         c.undo()
         #expect(try tree(store) == "a(a1 a2) b(b1) c")
 
-        let note = OutlineNode(id: "n", text: "Trip & more\n<!-- outline:g -->\nAfter")
+        let text = "Trip & more\n<!-- outline:g -->\nAfter"
         let g = OutlineNode(id: "g", text: "Pack"), k = OutlineNode(id: "k", text: "bag\nbig", state: .done)
         let r = OutlineNode(id: "r", text: "Rest")
-        g.parent = note; r.parent = note; k.parent = g
-        note.children = [r, g]; g.children = [k]
-        #expect(OutlineExport.markdown(note) == "Trip & more\n- Pack\n  - [x] bag\n    big\nAfter\n\n- Rest\n")
-        let opml = OutlineExport.opml(note)
+        k.parent = g; g.children = [k]
+        #expect(OutlineExport.markdown(text: text, items: [r, g]) == "Trip & more\nAfter\n\n- Rest\n- Pack\n  - [x] bag\n    big\n",
+                "the text without old markers, then the items (ADR-023)")
+        let opml = OutlineExport.opml(text: text, items: [r, g])
         #expect(opml.contains("<title>Trip &amp; more</title>"))
         #expect(opml.contains("<outline text=\"Trip &amp; more\" _note=\"After\">"))
         #expect(opml.contains("<outline text=\"bag\" _note=\"big\" _status=\"checked\"/>"))
-        #expect(opml.range(of: "Pack")!.lowerBound < opml.range(of: "Rest")!.lowerBound, "the text order first")
+        #expect(opml.range(of: "Rest")!.lowerBound < opml.range(of: "Pack")!.lowerBound, "the order of the items")
     }
 }
