@@ -32,6 +32,9 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     private var tableWidths: [Int: (text: String, widths: [CGFloat])] = [:]
     /// The location of an edit in a table line: the whole table gets new styles after the edit.
     private var tableEdit: Int?
+    /// True once a line that starts with "|" was laid out: before that, edits and moves of the
+    /// cursor skip the table checks, which cost time in a long paragraph.
+    private var seenTable = false
 
     /// - Parameter scrolls: false for a small editor that grows with its text, such as a row of
     ///   the outliner; its owner scrolls.
@@ -78,6 +81,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
 
     public func open(_ text: String, at location: Int = 0) {
         loading = true
+        seenTable = false
         fences.rebuild(text as NSString)
         textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: sheet.base))
         loading = false
@@ -252,20 +256,30 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     fileprivate func paragraph(_ s: NSString, _ range: NSRange) -> NSTextParagraph {
         let line = lineBody(s, range)
         let cursor = isCursorLine(line)
-        let (out, pipes) = styled(s, range, line, hide: reading.hidesMarkdown && !cursor)
-        if !pipes.isEmpty || isTableLine(s, line.location) { decorateTable(out, s, line, pipes: pipes, cursor: cursor) }
+        let (out, pipes, tags) = styled(s, range, line, hide: reading.hidesMarkdown && !cursor)
+        if !pipes.isEmpty || isTableLine(s, line.location) {
+            seenTable = true
+            decorateTable(out, s, line, pipes: pipes, cursor: cursor)
+        }
+        // The mark tells the layout delegate to make a DecoratedFragment, without a scan of the text.
+        if (tags || out.attribute(TableRowMark.key, at: 0, effectiveRange: nil) != nil) && out.length > 0 {
+            out.addAttribute(DecoratedFragment.marker, value: true, range: NSRange(location: 0, length: 1))
+        }
         return NSTextParagraph(attributedString: out)
     }
 
-    /// The styled text of one line, and the positions of the pipes of a table row in it.
-    private func styled(_ s: NSString, _ range: NSRange, _ line: NSRange, hide: Bool) -> (NSMutableAttributedString, [Int]) {
+    /// The styled text of one line, the positions of the pipes of a table row in it, and whether
+    /// it has a tag.
+    private func styled(_ s: NSString, _ range: NSRange, _ line: NSRange, hide: Bool) -> (NSMutableAttributedString, [Int], Bool) {
         let out = NSMutableAttributedString(string: s.substring(with: range), attributes: sheet.base)
         var pipes: [Int] = []
+        var tags = false
         out.beginEditing()
         style(s, line) { r, name in
             let nr = NSRange(location: r.lowerBound, length: r.count)
             let ch = s.character(at: line.location + r.lowerBound)
             if name == .syntax && r.count == 1 && ch == 124 { pipes.append(r.lowerBound) }
+            if name == .tag { tags = true }
             // The marks of a quote stay, as the list marks do: they show the structure.
             if hide && name == .syntax && ch != 62 {
                 sheet.hide(out, range: nr)
@@ -274,7 +288,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
             }
         }
         out.endEditing()
-        return (out, pipes)
+        return (out, pipes, tags)
     }
 
     // MARK: Tables
@@ -328,7 +342,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         if let c = tableWidths[key], c.text == text { return c.widths }
         var widths: [CGFloat] = []
         for (k, row) in rows.enumerated() where k != 1 {
-            let (a, pipes) = styled(s, row, row, hide: reading.hidesMarkdown)
+            let (a, pipes, _) = styled(s, row, row, hide: reading.hidesMarkdown)
             if k == 0 { for c in cells(pipes) { sheet.bold(a, c) } }
             for (j, cell) in cells(pipes).enumerated() {
                 let w = cell.length > 0 ? a.attributedSubstring(from: cell).size().width : 0
@@ -413,7 +427,7 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         let now = s.lineRange(for: NSRange(location: min(sel.location, s.length), length: 0)).location
         guard now != shownLine || sel.length > 0 else { return }
         // A table row shows its Markdown on the line of the cursor, also without hidesMarkdown.
-        let table = isTableLine(s, now) || shownLine.map { $0 <= s.length && isTableLine(s, $0) } == true
+        let table = seenTable && isTableLine(s, now) || shownLine.map { $0 <= s.length && isTableLine(s, $0) } == true
         guard reading.hidesMarkdown || table else { shownLine = now; return }
         var ranges = [s.lineRange(for: sel)]
         if let old = shownLine, old <= s.length { ranges.append(s.lineRange(for: NSRange(location: old, length: 0))) }
@@ -432,8 +446,10 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         if fences.edit(s, editedRange: range, delta: delta) {
             restyleFrom = min(restyleFrom ?? range.location, range.location)
         }
-        let start = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
-        if isTableLine(s, start) { tableEdit = start }
+        if seenTable || s.character(at: min(range.location, max(0, s.length - 1))) == 124 {
+            let start = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
+            if isTableLine(s, start) { tableEdit = start }
+        }
         record(TextSplice(at: range.location, delete: range.length - delta, insert: s.substring(with: range)))
     }
 
@@ -812,14 +828,11 @@ final class DecoratedFragment: NSTextLayoutFragment {
     /// The fill color of a tag pill, on the range of the tag.
     static let pill = NSAttributedString.Key("chaoz.pill")
 
+    /// On the first character of a paragraph with a tag or of a table row.
+    static let marker = NSAttributedString.Key("chaoz.decorated")
+
     static func needs(_ a: NSAttributedString) -> Bool {
-        guard a.length > 0 else { return false }
-        if a.attribute(TableRowMark.key, at: 0, effectiveRange: nil) != nil { return true }
-        var found = false
-        a.enumerateAttribute(pill, in: NSRange(location: 0, length: a.length)) { v, _, stop in
-            if v != nil { found = true; stop.pointee = true }
-        }
-        return found
+        a.length > 0 && a.attribute(marker, at: 0, effectiveRange: nil) != nil
     }
 
     private var text: NSAttributedString? { (textElement as? NSTextParagraph)?.attributedString }
@@ -876,19 +889,33 @@ final class DecoratedFragment: NSTextLayoutFragment {
         ctx.strokePath()
     }
 
+    /// One pass over the lines and the tags, both in text order; lines outside the clip are skipped.
     private func drawPills(_ a: NSAttributedString, _ point: CGPoint, _ ctx: CGContext) {
+        var pills: [(NSRange, NSColor)] = []
         a.enumerateAttribute(Self.pill, in: NSRange(location: 0, length: a.length)) { v, range, _ in
-            guard let color = v as? NSColor, let font = a.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
-            else { return }
-            ctx.setFillColor(color.cgColor)
-            for lf in textLineFragments {
-                let part = NSIntersectionRange(range, lf.characterRange)
-                guard part.length > 0 else { continue }
+            if let c = v as? NSColor { pills.append((range, c)) }
+        }
+        guard !pills.isEmpty else { return }
+        let clip = ctx.boundingBoxOfClipPath
+        var k = 0
+        for lf in textLineFragments {
+            let lr = lf.characterRange
+            let top = point.y + lf.typographicBounds.minY, bottom = point.y + lf.typographicBounds.maxY
+            while k < pills.count && NSMaxRange(pills[k].0) <= lr.location { k += 1 }
+            guard bottom >= clip.minY && top <= clip.maxY else { continue }
+            var j = k
+            while j < pills.count && pills[j].0.location < NSMaxRange(lr) {
+                let (range, color) = pills[j]
+                j += 1
+                let part = NSIntersectionRange(range, lr)
+                guard part.length > 0,
+                      let font = a.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { continue }
                 let x0 = lf.locationForCharacter(at: part.location).x
                 let x1 = lf.locationForCharacter(at: NSMaxRange(part)).x
-                let base = point.y + lf.typographicBounds.minY + lf.glyphOrigin.y
+                let base = top + lf.glyphOrigin.y
                 let rect = CGRect(x: point.x + lf.typographicBounds.minX + x0 - 4, y: base - font.ascender - 2,
                                   width: x1 - x0 + 8, height: font.ascender - font.descender + 4)
+                ctx.setFillColor(color.cgColor)
                 ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
                 ctx.fillPath()
             }
