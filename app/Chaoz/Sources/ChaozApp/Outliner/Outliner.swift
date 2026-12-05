@@ -27,6 +27,16 @@ final class Outliner: NSObject, NoteEditorDelegate {
     private(set) var model: OutlineModel
     let view: OutlineView
     let list: RowList
+    var inlineNote: Bool {
+        get { list.inlineNote }
+        set {
+            guard newValue != list.inlineNote else { return }
+            if newValue { note.expanded = true }
+            list.inlineNote = newValue
+            list.widthChanged()
+            list.rebuild()
+        }
+    }
     /// The text of an item changed, or the tree changed: the note list can show it.
     var onChange: (() -> Void)?
     /// Open as Note: the item opens in the note editor.
@@ -37,8 +47,9 @@ final class Outliner: NSObject, NoteEditorDelegate {
     var reading: ReadingSettings {
         didSet {
             // A row has no line width: the width of the window is the width of the rows.
+            list.proseLineWidth = reading.lineWidth
             reading.lineWidth = nil
-            for c in list.allCells { c.editor.reading = reading }
+            list.reading = reading
             measureLines()
             list.widthChanged()
         }
@@ -64,6 +75,10 @@ final class Outliner: NSObject, NoteEditorDelegate {
         view = OutlineView()
         super.init()
         view.outliner = self
+        list.addGroupButton.target = view
+        list.addGroupButton.action = #selector(OutlineView.addGroup(_:))
+        list.proseLineWidth = reading.lineWidth
+        list.reading = r
 
         measureLines()
         list.makeCell = { [unowned self] in self.newCell() }
@@ -71,10 +86,13 @@ final class Outliner: NSObject, NoteEditorDelegate {
         list.onKey = { [unowned self] e in self.navigationKey(e) }
         list.onCopy = { [unowned self] in self.copyItems() }
         list.onDoubleClick = { [unowned self] row, e in self.editAtClick(row: row, e) }
+        list.itemMenu = { [weak self] row in self?.contextMenu(for: row) }
         list.hidesDone = UserDefaults.standard.bool(forKey: Self.hidesDoneKey)
         let scroll = view.scroll
         scroll.documentView = list
         scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.contentView.postsBoundsChangedNotifications = true
         scroll.contentView.postsFrameChangedNotifications = true
@@ -135,9 +153,46 @@ final class Outliner: NSObject, NoteEditorDelegate {
         let focus = currentNode?.id
         let caret = self.caret
         for n in fresh.byId.values where collapsed.contains(n.id) { n.expanded = false }
+        if inlineNote { fresh.note.expanded = true }
         model = fresh
         list.reset(root: fresh.container)
-        if let id = focus, let n = fresh.byId[id] { edit(n, at: caret) }
+        if let id = focus, let n = fresh.byId[id] {
+            if let caret { edit(n, at: caret) } else { navigate(n) }
+        }
+    }
+
+    private func contextMenu(for row: Int) -> NSMenu? {
+        guard let node = list.node(at: row), !inlineNote || node !== note else { return nil }
+        navigate(node)
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = view
+        }
+        add("Edit Item (F2)", #selector(OutlineView.editItem(_:)))
+        if node !== note {
+            add("Add Item Above (⌥↩)", #selector(OutlineView.addItemAbove(_:)))
+            add("Add Item Below (↩)", #selector(OutlineView.addItemBelow(_:)))
+        }
+        add("Add Child (⇧↩)", #selector(OutlineView.addChild(_:)))
+        if !node.children.isEmpty {
+            add(node.expanded ? "Collapse" : "Expand", #selector(OutlineView.toggleBranch(_:)))
+        }
+        guard node !== note else { return menu }
+
+        menu.addItem(.separator())
+        let nodes = commandNodes
+        add(nodes.contains { $0.state == .none } ? "Make Task (⌘⇧T)" : "Remove Task (⌘⇧T)",
+            #selector(OutlineView.toggleTask(_:)))
+        if nodes.contains(where: { $0.state != .none }) {
+            add(nodes.allSatisfy { $0.state == .done } ? "Reopen (Space)" : "Mark Done (Space)",
+                #selector(OutlineView.toggleDoneItems(_:)))
+        }
+        menu.addItem(.separator())
+        if node.previousSibling != nil { add("Indent (Tab)", #selector(OutlineView.indentItems(_:))) }
+        if node.parent !== note { add("Outdent (⇧Tab)", #selector(OutlineView.outdentItems(_:))) }
+        add("Open as Note (⌘O)", #selector(OutlineView.openAsNote(_:)))
+        add("Move to Trash (Delete)", #selector(OutlineView.deleteItems(_:)))
+        return menu
     }
 
     // MARK: Typing mode
@@ -208,6 +263,9 @@ final class Outliner: NSObject, NoteEditorDelegate {
             cell.editor.focus()
             let len = (cell.editor.text as NSString).length
             cell.editor.selection = EditorSelection(location: min(location ?? len, len))
+            if inlineNote, row == 0, let textView = cell.editor.view as? NSTextView {
+                textView.scrollRangeToVisible(textView.selectedRange())
+            }
         }
     }
 
@@ -235,7 +293,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func editor(_ editor: any NoteEditor, leaveAt edge: EditorEdge, x: Double) -> Bool {
-        guard let n = node(of: editor), let r = list.row(of: n) else { return false }
+        guard let n = node(of: editor), !inlineNote || n !== note, let r = list.row(of: n) else { return false }
         let row = r + (edge == .top ? -1 : 1)
         guard row >= 0, row < list.count else { return false }
         timed("arrow to the next item") { edit(row: row, edge: edge == .top ? .bottom : .top, x: x) }
@@ -243,7 +301,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool {
-        guard let n = node(of: editor) else { return false }
+        guard let n = node(of: editor), !inlineNote || n !== note else { return false }
         let caret = editor.selection.location
         let mods = NSApp.currentEvent?.modifierFlags ?? []
         // The row of the note is the title: Tab is a tab, and Backspace at the start does nothing.
@@ -265,7 +323,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
         case .escape:
             if n === adding, n.text.isEmpty { removeAdded(n) } else { navigate(n) }
         case .backspaceAtStart:
-            guard let r = list.row(of: n), r > 0, let above = list.node(at: r - 1) else { return false }
+            guard let r = list.row(of: n), r > 0, let above = list.node(at: r - 1), !inlineNote || above !== note else { return false }
             timed("merge") { merge(n, into: above) }
         case .tab:
             timed("indent") { indent([n], caret: caret) }
@@ -565,6 +623,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
             switch e.type {
             case .leftMouseDown:
                 self.dragRow = self.list.visibleRect.contains(p) ? self.list.row(atY: p.y) : -1
+                if self.inlineNote, self.dragRow == 0 { self.dragRow = -1 }
                 self.draggingItems = false
             case .leftMouseDragged:
                 guard self.dragRow >= 0 else { return e }
@@ -572,7 +631,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
                 if row != self.dragRow { self.draggingItems = true }
                 guard self.draggingItems else { return e }
                 if self.window?.firstResponder !== self.list { self.window?.makeFirstResponder(self.list) }
-                self.list.select(IndexSet(integersIn: min(row, self.dragRow)...max(row, self.dragRow)), anchor: self.dragRow)
+                let first = max(self.inlineNote ? 1 : 0, min(row, self.dragRow))
+                self.list.select(IndexSet(integersIn: first...max(row, self.dragRow)), anchor: self.dragRow)
                 return nil
             default:
                 self.dragRow = -1
@@ -609,9 +669,20 @@ final class OutlineView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    @objc func addGroup(_ sender: Any?) {
+        guard let outliner else { return }
+        outliner.timed("add group") { outliner.startAdding(.below, to: nil) }
+    }
+
     @objc func addItemBelow(_ sender: Any?) { outliner?.command("add below") { n, _ in outliner?.startAdding(.below, to: n) } }
     @objc func addItemAbove(_ sender: Any?) { outliner?.command("add above") { n, _ in outliner?.startAdding(.above, to: n) } }
     @objc func addChild(_ sender: Any?) { outliner?.command("add child") { n, _ in outliner?.startAdding(.child, to: n) } }
+    @objc func toggleTask(_ sender: Any?) { if let o = outliner { o.toggleTask(o.commandNodes) } }
+    @objc func toggleBranch(_ sender: Any?) {
+        guard let o = outliner, let n = o.currentNode, !n.children.isEmpty else { return }
+        o.list.toggle(n)
+    }
+
     @objc func toggleDoneItems(_ sender: Any?) { if let o = outliner { o.toggleDone(o.commandNodes) } }
     @objc func toggleHideDone(_ sender: Any?) { outliner?.hidesDone.toggle() }
     @objc func editItem(_ sender: Any?) { if let n = outliner?.currentNode { outliner?.beginEdit(n) } }

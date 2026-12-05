@@ -199,13 +199,13 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     /// Centers a column of `lineWidth` characters.
     private func updateInsets() {
         // A row of the outliner has its own indent: a small pad only.
-        let pad = 24.0
+        let pad = 8.0
         var side = scrollView == nil ? 2.0 : pad
         if let chars = reading.lineWidth {
             let column = Double(chars) * sheet.averageCharWidth
             side = max(pad, (view.bounds.width - column) / 2)
         }
-        let inset = NSSize(width: side, height: scrollView == nil ? 2 : pad)
+        let inset = NSSize(width: side, height: scrollView == nil ? 2 : 4)
         if textView.textContainerInset != inset { textView.textContainerInset = inset }
     }
 

@@ -25,10 +25,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private let area = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 760))
     /// Made at the first switch to an outline, then used again for each note.
     private var outliner: Outliner?
+    private var readyForInlineOutline = false
     private var modes = NoteModes()
     private var keyObservers: [Any] = []
     /// The outline of the current note shows, not its text.
-    var outlineShowing: Bool { outliner.map { !$0.view.isHidden } ?? false }
+    var outlineShowing: Bool { visibleOutliner?.inlineNote == false }
+    private var visibleOutliner: Outliner? {
+        guard let outliner, !outliner.view.isHidden else { return nil }
+        return outliner
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Measure.lap("launched")
@@ -48,36 +53,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
         let split = NSSplitViewController()
         let side = NSSplitViewItem(sidebarWithViewController: list)
-        side.minimumThickness = 220
+        side.minimumThickness = 150
         side.maximumThickness = 420
         let main = NSViewController()
-        editor.view.frame = area.bounds
-        editor.view.autoresizingMask = [.width, .height]
-        area.addSubview(editor.view)
+        let text = editor.view
+        text.translatesAutoresizingMaskIntoConstraints = false
+        area.addSubview(text)
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: area.topAnchor),
+            text.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+            text.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+        ])
         main.view = area
         let content = NSSplitViewItem(viewController: main)
-        content.minimumThickness = 360
+        content.minimumThickness = 280
         split.addSplitViewItem(side)
         split.addSplitViewItem(content)
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+        let initialSize = NSSize(width: 820, height: 560)
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: initialSize),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "chaoz"
+        window.titleVisibility = .hidden
         // Closing the window hides it: the app keeps running for the global keys (F010).
         window.isReleasedWhenClosed = false
         window.backgroundColor = Noir.background
         window.titlebarAppearsTransparent = true
         // The content view controller sets the window to the size of its view. So the view gets
         // its size first, and the window lays out once. A saved frame below the minimum does not count.
-        split.view.setFrameSize(NSSize(width: 1100, height: 760))
+        split.view.setFrameSize(initialSize)
         window.contentViewController = split
-        let minimum = NSSize(width: 700, height: 450)
+        let minimum = NSSize(width: 460, height: 280)
         window.contentMinSize = minimum
         window.center()
         if window.setFrameUsingName("chaoz.main"),
            window.frame.width < minimum.width || window.frame.height < minimum.height {
-            window.setContentSize(NSSize(width: 1100, height: 760))
+            window.setContentSize(initialSize)
             window.center()
         }
         window.setFrameAutosaveName("chaoz.main")
@@ -118,6 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             DispatchQueue.main.async {
                 GlobalKeys.shared.onPress = { [weak self] _ in self?.capture(nil) }
                 GlobalKeys.shared.register(self.settings.captureKeys)
+                self.readyForInlineOutline = true
+                if let id = self.current, self.visibleOutliner == nil, self.hasOutline(id) {
+                    self.showOutline(inline: true, at: self.editor.selection.location,
+                                     length: self.editor.selection.length)
+                }
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
             }
@@ -176,11 +194,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         guard let store, let v = try? store.dataVersion(), v != seenVersion else { return }
         seenVersion = v
         reloadList(query: list.query)
-        if outlineShowing {
-            outliner?.reload()
-        } else if let id = current, let item = try? store.get(id: id), item.text != editor.text {
+        if let outline = visibleOutliner {
+            outline.reload()
+        } else if let id = current, let item = try? store.get(id: id) {
             let sel = editor.selection
-            editor.open(item.text, at: min(sel.location, (item.text as NSString).length))
+            if hasOutline(id) {
+                showOutline(inline: true, at: sel.location, length: sel.length)
+            } else if item.text != editor.text {
+                editor.open(item.text, at: min(sel.location, (item.text as NSString).length))
+            }
         }
     }
 
@@ -207,6 +229,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             showOutline(focus: id, at: position, length: length)
             return
         }
+        if readyForInlineOutline, hasOutline(id) {
+            showOutline(inline: true, at: position, length: length)
+            return
+        }
         hideOutline()
         editor.open(item.text, at: position)
         if length > 0 { editor.selection = EditorSelection(location: position, length: length) }
@@ -217,61 +243,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
     /// Shows the outline of the current note in the editor area, with the cursor in the item
     /// `focus`, else in the first item; with a match selected if `length` is not 0.
-    private func showOutline(focus: String? = nil, at position: Int = 0, length: Int = 0) {
+    private func hasOutline(_ id: String) -> Bool {
+        (try? store.children(parent: id).isEmpty) == false
+    }
+
+    private func showOutline(inline: Bool = false, focus: String? = nil, at position: Int = 0, length: Int = 0) {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
-        guard let model = try? OutlineModel(store: store, note: id) else { return }
         let o: Outliner
-        if let outliner {
-            o = outliner
-            o.open(model)
+        if let existing = visibleOutliner, existing.note.id == id {
+            o = existing
         } else {
-            o = Outliner(model: model, theme: editor.theme, reading: settings.reading)
-            o.onChange = { [weak self] in self?.scheduleListRefresh() }
-            o.onOpenNote = { [weak self] id in self?.openAsNote(id) }
-            o.view.frame = area.bounds
-            o.view.autoresizingMask = [.width, .height]
-            area.addSubview(o.view)
-            outliner = o
+            guard let model = try? OutlineModel(store: store, note: id) else { return }
+            if let outliner {
+                o = outliner
+                o.open(model)
+            } else {
+                o = Outliner(model: model, theme: editor.theme, reading: settings.reading)
+                o.onChange = { [weak self] in self?.scheduleListRefresh() }
+                o.onOpenNote = { [weak self] id in self?.openAsNote(id) }
+                o.list.focusOutlineButton.target = self
+                o.list.focusOutlineButton.action = #selector(toggleOutline(_:))
+                o.view.frame = area.bounds
+                o.view.autoresizingMask = [.width, .height]
+                area.addSubview(o.view)
+                outliner = o
+            }
         }
+        o.inlineNote = inline
         o.view.isHidden = false
         editor.view.isHidden = true
         o.list.clipChanged()
         if let f = focus, let n = o.model.byId[f] {
             if length > 0 { o.select(n, at: position, length: length) } else { o.navigate(n) }
+        } else if inline {
+            if length > 0 { o.select(o.note, at: position, length: length) }
+            else { o.edit(o.note, at: position) }
         } else {
             o.focus()
         }
         updateOutlineKeys()
     }
 
-    /// Shows the text of the current note again, read from the store: the outline can have
-    /// changed the first row.
     private func hideOutline() {
-        guard outlineShowing, let o = outliner else { return }
-        o.view.isHidden = true
+        outliner?.view.isHidden = true
         editor.view.isHidden = false
         updateOutlineKeys()
     }
 
-    private func updateOutlineKeys() { MainMenu.setOutlineKeys(outlineShowing && window.isKeyWindow) }
+    private func updateOutlineKeys() { MainMenu.setOutlineKeys(visibleOutliner != nil && window.isKeyWindow) }
 
-    /// View > Outline: the current note switches between its text and its outline, and keeps the mode.
     @objc func toggleOutline(_ sender: Any?) {
         guard let id = current else { return }
         if outlineShowing {
             modes.set(id, outline: false)
-            hideOutline()
-            if let item = try? store.get(id: id) { editor.open(item.text, at: 0) }
-            editor.focus()
+            if let outliner = visibleOutliner, !outliner.note.children.isEmpty {
+                showOutline(inline: true, at: outliner.currentNode === outliner.note ? outliner.caret ?? 0 : 0)
+            } else {
+                hideOutline()
+                if let item = try? store.get(id: id) { editor.open(item.text, at: 0) }
+                editor.focus()
+            }
         } else {
             modes.set(id, outline: true)
-            showOutline()
+            let outline = visibleOutliner
+            let selected = outline?.currentNode
+            showOutline(focus: selected === outline?.note ? nil : selected?.id)
         }
     }
 
-    /// Open as Note: the item of the outline opens in the note editor, in its own mode.
     private func openAsNote(_ id: String) {
         show(id)
     }
@@ -292,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
 
     /// The editor of the Format commands: the row with the cursor in the outline.
-    private var formatEditor: TextKit2Editor? { outlineShowing ? outliner?.focusedEditor : editor }
+    private var formatEditor: TextKit2Editor? { visibleOutliner == nil ? editor : visibleOutliner?.focusedEditor }
 
     /// The notes of the palette: the newest for an empty query, else the core search.
     private func paletteNotes(_ query: String) -> [PaletteModel.Note] {
@@ -419,7 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if palette.isOpen { palette.close() }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-        if current != nil, !outlineShowing, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if current != nil, visibleOutliner == nil, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             editor.focus()
         } else {
             newNote(nil)
@@ -433,7 +474,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if palette.isOpen { palette.close() } else { palette.open(over: window) }
     }
 
-    @objc func focusEditor() { if outlineShowing { outliner?.focus() } else { editor.focus() } }
+    @objc func focusEditor() {
+        guard let outline = visibleOutliner else { editor.focus(); return }
+        if outline.inlineNote { outline.edit(outline.note) } else { outline.focus() }
+    }
 
     @objc func deleteNote(_ sender: Any?) {
         guard let id = current else { return }
@@ -451,10 +495,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func heading(_ sender: NSMenuItem) { formatEditor?.perform(.heading(sender.tag)) }
     /// In the outline, Task and Done / Open change the task state of the items (F016).
     @objc func task(_ sender: Any?) {
-        if outlineShowing, let o = outliner { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
+        if let o = visibleOutliner, !o.inlineNote || o.currentNode !== o.note { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
     }
     @objc func toggleDone(_ sender: Any?) {
-        if outlineShowing, let o = outliner { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
+        if let o = visibleOutliner, !o.inlineNote || o.currentNode !== o.note { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
     }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
         change { $0.hidesMarkdown.toggle() }

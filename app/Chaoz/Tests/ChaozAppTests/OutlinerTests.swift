@@ -7,11 +7,12 @@ import Testing
 
 /// The outliner in a window of its own, for the tests.
 @MainActor
-func hostOutliner(_ model: OutlineModel) -> (Outliner, NSWindow) {
+func hostOutliner(_ model: OutlineModel, inlineNote: Bool = false) -> (Outliner, NSWindow) {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let o = Outliner(model: model, theme: .dark, reading: AppSettings().reading)
+    o.inlineNote = inlineNote
     o.view.frame = window.contentView!.bounds
     o.view.autoresizingMask = [.width, .height]
     window.contentView!.addSubview(o.view)
@@ -206,5 +207,76 @@ func hostOutliner(_ model: OutlineModel) -> (Outliner, NSWindow) {
         let top = OutlineNode(id: "t", text: "top")
         top.parent = root; a.parent = top; b.parent = a
         #expect(OutlineModel.markdown([top, a, b]) == "- top\n  - one\n    - two")
+    }
+
+    @Test func noteViewEditsProseAndKeepsOutlineInTheSameScroll() throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try ChaozStore.open(path: url.appendingPathComponent("preview.db").path)
+        let note = try store.create(position: .lastIn(parent: rootId()), text: "Note text")
+        let child = try store.create(position: .lastIn(parent: note), text: "Child")
+        let grandchild = try store.create(position: .lastIn(parent: child), text: "Grandchild")
+        let (outline, window) = hostOutliner(try OutlineModel(store: store, note: note), inlineNote: true)
+        defer { outline.close(); window.close() }
+
+        #expect(outline.list.rows.map(\.id) == [note, child, grandchild])
+        #expect(outline.view.scroll.documentView === outline.list)
+        let prose = try #require(outline.list.cell(at: 0)?.editor)
+        #expect(outline.list.cell(at: 0)?.editsProse == true)
+        outline.edit(outline.note)
+        prose.simulate(.returnKey)
+        prose.simulate(.type("More prose"))
+        #expect(try store.get(id: note).text == "Note text\nMore prose")
+        #expect(try store.get(id: child).parent == note)
+
+        outline.view.addGroup(nil)
+        let group = try #require(outline.currentNode)
+        let groupEditor = try #require(outline.focusedEditor)
+        groupEditor.simulate(.type("Bugs"))
+        #expect(try store.get(id: group.id).text == "Bugs")
+        #expect(try store.children(parent: note) == [child, group.id])
+
+        let branch = try #require(outline.model.byId[child])
+        outline.list.toggle(branch)
+        outline.inlineNote = false
+        outline.inlineNote = true
+        #expect(outline.list.rows.map(\.id) == [note, child, group.id])
+        #expect(try store.get(id: grandchild).parent == child)
+    }
+
+    @Test func contextMenuChangesTaskStateOnTheClickedRow() throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try ChaozStore.open(path: url.appendingPathComponent("context.db").path)
+        let note = try store.create(position: .lastIn(parent: rootId()), text: "Note")
+        let first = try store.create(position: .lastIn(parent: note), text: "First")
+        let second = try store.create(position: .lastIn(parent: note), text: "Second")
+        let (outline, window) = hostOutliner(try OutlineModel(store: store, note: note), inlineNote: true)
+        defer { outline.close(); window.close() }
+
+        func choose(_ title: String) throws {
+            let frame = outline.list.rect(of: 2)
+            let point = outline.list.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                                        timestamp: 0, windowNumber: window.windowNumber,
+                                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            let menu = try #require(outline.list.cell(at: 2)?.menu(for: event))
+            let item = try #require(menu.items.first { $0.title.hasPrefix(title) })
+            let action = try #require(item.action)
+            #expect(NSApp.sendAction(action, to: item.target, from: item))
+        }
+
+        outline.focus()
+        try choose("Make Task")
+        #expect(try store.get(id: first).state == .none)
+        #expect(try store.get(id: second).state == .open)
+        try choose("Mark Done")
+        #expect(try store.get(id: second).state == .done)
+        try choose("Remove Task")
+        #expect(try store.get(id: second).state == .none)
     }
 }

@@ -26,7 +26,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
     var query: String { searchField.stringValue }
 
     override func loadView() {
-        searchField.placeholderString = "Search"
+        searchField.placeholderString = "Search notes"
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
         searchField.translatesAutoresizingMaskIntoConstraints = false
@@ -37,7 +37,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         table.style = .plain
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
-        table.rowHeight = 52
+        table.rowHeight = 36
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -45,6 +45,8 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
@@ -53,10 +55,10 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         v.addSubview(searchField)
         v.addSubview(scroll)
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor, constant: 8),
-            searchField.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 10),
-            searchField.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
-            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            searchField.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor, constant: 4),
+            searchField.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 6),
+            searchField.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -6),
+            scroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: v.bottomAnchor),
@@ -162,11 +164,11 @@ final class NoteCell: NSTableCellView {
         let stack = NSStackView(views: [title, detail])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 2
+        stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])

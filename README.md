@@ -54,10 +54,13 @@ Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new not
 with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
 when its window closes, so the keys work; click the icon in the Dock to show the window.
 
-View › Outline (⇧⌘O) shows the outline of the note: the note text is the title row, and its
-items follow. The same key shows the text again. Each note keeps its mode. The keys work like
-Checkvist (ADR-020). The outline opens in the command mode: an item is selected, a click selects,
-and keys are commands.
+Notes with outline items show the prose and outline in one scroll view.
+Click a checkbox to change the task state.
+Right-click an item for its commands.
+**Add Group** adds a top-level item that can hold child items.
+**Focus Outline** (⇧⌘O) opens the keyboard view in command mode.
+In command mode, a click selects a row and keys run commands (ADR-020).
+Use **Back to Note** or ⇧⌘O to return to the note.
 
 | Command mode | Key |
 |---|---|

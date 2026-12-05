@@ -63,7 +63,7 @@ enum MainMenu {
         view.addItem(withTitle: "Hide Markdown Characters", action: #selector(AppDelegate.toggleHideMarkdown(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .shift]
         // F018: the outline of the note, and back from an item to the outline of its parent.
-        view.addItem(withTitle: "Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
+        view.addItem(withTitle: "Focus Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
             .keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Back to the Outline", action: #selector(AppDelegate.backToOutline(_:)), keyEquivalent: "[")
         view.addItem(.separator())

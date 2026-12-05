@@ -11,7 +11,21 @@ import ChaozEditor
 @MainActor
 final class RowList: NSView {
     private(set) var root: OutlineNode
-    let indent = 20.0
+    let indent = 16.0
+    var inlineNote = false
+    var proseLineWidth: Int?
+    var itemMenu: ((Int) -> NSMenu?)?
+    private let edgeInset = 4.0
+    private let outlineLabel = NSTextField(labelWithString: "Outline")
+    private let outlineHeader = NSStackView()
+    let focusOutlineButton = NSButton(title: "Focus Outline", target: nil, action: nil)
+    private var outlineHeaderWidth = 0.0
+    let addGroupButton = NSButton(title: "Add Group", target: nil, action: nil)
+    private var outlineLabelHeight: Double {
+        if inlineNote || focusOutlineButton.target != nil { return 24 }
+        return rows.count > 1 ? 18 : 0
+    }
+    private var columnWidth: Double { max(0, bounds.width - edgeInset * 2) }
     /// A new view for a row, with its editor.
     var makeCell: () -> RowCell = { fatalError("set makeCell") }
     /// A cell shows an item for the first time: measure it.
@@ -35,10 +49,22 @@ final class RowList: NSView {
     private var anchor = 0
     /// The height of a row with one line, of each more line, and the width of a character.
     var lineHeight = 24.0, lineStep = 20.0, charWidth = 8.0
+    var reading = ReadingSettings()
 
     init(root: OutlineNode) {
         self.root = root
         super.init(frame: .zero)
+        outlineLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        outlineLabel.textColor = Noir.secondaryText
+        outlineHeader.spacing = 6
+        outlineHeader.alignment = .centerY
+        outlineHeader.addArrangedSubview(outlineLabel)
+        for button in [addGroupButton, focusOutlineButton] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            outlineHeader.addArrangedSubview(button)
+        }
+        addSubview(outlineHeader)
         rebuild()
     }
 
@@ -91,17 +117,46 @@ final class RowList: NSView {
         let n = rows[i]
         if let h = n.height { return h }
         if let e = n.estimate { return e }
-        let width = max(100, bounds.width - Double(depths[i]) * indent - RowCell.textX - 4)
-        let lines = max(1, (Double((n.text as NSString).length) * charWidth / width).rounded(.up))
-        let e = lineHeight + (lines - 1) * lineStep
+        let isTitle = n.parent === root
+        let scale = isTitle ? RowCell.titleScale : 1
+        let checkWidth = n.state != .none && !(inlineNote && i == 0) ? RowCell.checkWidth : 0
+        let width = max(60, rowWidth(depths[i]) - RowCell.textX - checkWidth - 8)
+        let lines = max(1, (Double((n.text as NSString).length) * charWidth * scale / width).rounded(.up))
+        let e = (lineHeight + (lines - 1) * lineStep) * scale + RowCell.rowPadding
         n.estimate = e
         return e
     }
 
     private func sumHeights(from start: Int) {
-        guard !rows.isEmpty else { tops = [0]; resize(); return }
-        for i in start..<rows.count { tops[i + 1] = tops[i] + height(i) }
+        guard !rows.isEmpty else {
+            outlineHeader.isHidden = true
+            tops = [0]
+            resize()
+            return
+        }
+        if start == 0 { tops[0] = edgeInset }
+        for i in start..<rows.count {
+            tops[i + 1] = tops[i] + height(i) + (i == 0 ? outlineLabelHeight : 0)
+        }
+        let labelHeight = outlineLabelHeight
+        outlineHeader.isHidden = labelHeight == 0
         resize()
+        if labelHeight > 0 {
+            let title = inlineNote ? "Focus Outline" : "Back to Note"
+            let hideFocus = focusOutlineButton.target == nil
+            if outlineHeaderWidth == 0 || focusOutlineButton.title != title ||
+                focusOutlineButton.isHidden != hideFocus || addGroupButton.isHidden != !inlineNote {
+                focusOutlineButton.title = title
+                focusOutlineButton.isHidden = hideFocus
+                addGroupButton.isHidden = !inlineNote
+                outlineHeaderWidth = outlineHeader.fittingSize.width
+            }
+            let x = edgeInset + (inlineNote ? 4 : indent)
+            outlineHeader.frame = NSRect(x: x, y: tops[1] - labelHeight,
+                                         width: min(outlineHeaderWidth, max(0, bounds.width - x)),
+                                         height: labelHeight)
+        }
+        if inlineNote { needsDisplay = true }
     }
 
     private func resize() {
@@ -120,9 +175,15 @@ final class RowList: NSView {
         return max(0, lo)
     }
 
+    private func rowWidth(_ depth: Int) -> Double {
+        max(min(120, columnWidth), columnWidth - Double(depth) * indent)
+    }
+
     func rect(of row: Int) -> NSRect {
-        let x = Double(depths[row]) * indent
-        return NSRect(x: x, y: tops[row], width: bounds.width - x, height: tops[row + 1] - tops[row])
+        let width = rowWidth(depths[row])
+        let x = edgeInset + columnWidth - width
+        let height = tops[row + 1] - tops[row] - (row == 0 ? outlineLabelHeight : 0)
+        return NSRect(x: x, y: tops[row], width: width, height: height)
     }
 
     /// The height of an item changed, for example while the user types.
@@ -159,6 +220,17 @@ final class RowList: NSView {
         placeCells()
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        guard inlineNote, rows.count > 1 else { return }
+        Noir.secondaryText.withAlphaComponent(0.35).setFill()
+        let first = row(atY: dirtyRect.minY)
+        let last = row(atY: dirtyRect.maxY)
+        for row in first...last where depths[row] > 1 {
+            let frame = rect(of: row)
+            NSRect(x: frame.minX - indent + 10, y: frame.minY, width: 1, height: frame.height).fill()
+        }
+    }
+
     private func placeCells() {
         guard !rows.isEmpty else {
             for c in shown.values { recycle(c) }
@@ -177,13 +249,17 @@ final class RowList: NSView {
             for i in first...last {
                 let n = rows[i], key = ObjectIdentifier(n)
                 let cell = shown.removeValue(forKey: key) ?? reuse()
+                cell.editsProse = inlineNote && i == 0
+                var settings = reading
+                if cell.editsProse { settings.lineWidth = proseLineWidth }
+                cell.setReading(settings, isTitle: n.parent === root)
                 cell.bind(n)
                 cell.frame = rect(of: i)
                 cell.show(selected: selection.contains(i), children: !n.children.isEmpty, expanded: n.expanded)
                 keep[key] = cell
                 if n.height == nil {
                     onShow?(cell)
-                    if n.height != nil, abs(n.height! - (tops[i + 1] - tops[i])) > 0.5 { measured = min(measured, i) }
+                    if n.height != nil, abs(n.height! - cell.frame.height) > 0.5 { measured = min(measured, i) }
                 }
             }
             // The row with the cursor stays, also off the screen, so that typing goes on.
@@ -247,19 +323,20 @@ final class RowList: NSView {
         let current = selection.last ?? 0
         switch Int(e.keyCode) {
         case 125, 126: // Down, Up
-            let next = max(0, min(rows.count - 1, current + (e.keyCode == 125 ? 1 : -1)))
+            let first = inlineNote && rows.count > 1 ? 1 : 0
+            let next = max(first, min(rows.count - 1, current + (e.keyCode == 125 ? 1 : -1)))
             if shift {
                 select(IndexSet(integersIn: min(anchor, next)...max(anchor, next)), anchor: anchor)
             } else {
                 select([next])
             }
         case 123: // Left: collapse, or to the parent
-            guard let n = node(at: current) else { return }
+            guard !inlineNote || current != 0, let n = node(at: current) else { return }
             if n.expanded, !n.children.isEmpty {
                 n.expanded = false
                 rebuild()
                 select([current])
-            } else if let p = n.parent, let r = row(of: p) {
+            } else if let p = n.parent, let r = row(of: p), !inlineNote || r > 0 {
                 select([r])
             }
         case 124: // Right: expand
@@ -274,9 +351,18 @@ final class RowList: NSView {
 
     @objc func copy(_ sender: Any?) { onCopy?() }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        let row = row(atY: p.y)
+        guard rows.indices.contains(row), rect(of: row).contains(p) else { return nil }
+        return itemMenu?(row)
+    }
+
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
-        let i = row(atY: convert(e.locationInWindow, from: nil).y)
+        let y = convert(e.locationInWindow, from: nil).y
+        let i = row(atY: y)
+        if i == 0, outlineLabelHeight > 0, y >= tops[1] - outlineLabelHeight { return }
         if e.clickCount == 2, !e.modifierFlags.contains(.shift) {
             onDoubleClick?(i, e)
             return
@@ -299,7 +385,9 @@ final class RowList: NSView {
 /// darker gray with a bar of Blood Red (ADR-018).
 @MainActor
 final class RowCell: NSView {
-    static let textX = 18.0
+    static let textX = 20.0
+    static let titleScale = 1.15
+    static let rowPadding = 2.0
     let editor: TextKit2Editor
     private(set) var node: OutlineNode?
     var onToggle: ((OutlineNode) -> Void)?
@@ -308,12 +396,14 @@ final class RowCell: NSView {
     private let marker = NSButton()
     private let check = NSButton()
     private var shownState: TaskState?
-    static let checkWidth = 20.0
+    static let checkWidth = 17.0
     private static let boxes: [NSImage?] = [
         NSImage(systemSymbolName: "square", accessibilityDescription: "Open task")?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular)),
         NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: "Done task")?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular)),
     ]
     private var selected = false
+    private var isTitle = false
+    var editsProse = false
     private var markerKind = -1
     /// A bullet, an open branch, a closed branch: made once, because a symbol image is slow to make.
     private static let markers: [NSImage?] = [
@@ -330,18 +420,18 @@ final class RowCell: NSView {
         marker.contentTintColor = Noir.secondaryText
         marker.target = self
         marker.action = #selector(toggle)
-        marker.frame = NSRect(x: 0, y: 4, width: 16, height: 16)
+        marker.frame = NSRect(x: 2, y: 4, width: 16, height: 16)
         addSubview(marker)
         check.isBordered = false
         check.imagePosition = .imageOnly
         check.contentTintColor = Noir.secondaryText
         check.target = self
         check.action = #selector(checked)
-        check.frame = NSRect(x: Self.textX, y: 4, width: 16, height: 16)
+        check.frame = NSRect(x: 2, y: 4, width: 16, height: 16)
         check.isHidden = true
         addSubview(check)
         editor.view.frame = NSRect(x: Self.textX, y: 0, width: 400 - Self.textX, height: 24)
-        editor.view.autoresizingMask = [.width, .height]
+        editor.view.autoresizingMask = [.width]
         addSubview(editor.view)
     }
 
@@ -353,10 +443,12 @@ final class RowCell: NSView {
     /// row in the edit takes clicks in its text (ADR-020).
     override func hitTest(_ p: NSPoint) -> NSView? {
         guard let v = super.hitTest(p) else { return nil }
-        if v === marker || v === check { return v }
+        if editsProse || v === marker || v === check { return v }
         if let fr = window?.firstResponder as? NSView, fr.isDescendant(of: editor.view) || fr === editor.view { return v }
         return self
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? { superview?.menu(for: event) }
 
     override func mouseDown(with e: NSEvent) { superview?.mouseDown(with: e) }
 
@@ -366,6 +458,20 @@ final class RowCell: NSView {
         node = n
         _ = editor.takeChanges()
         editor.open(n.text)
+        needsLayout = true
+    }
+
+    func setReading(_ settings: ReadingSettings, isTitle: Bool) {
+        if self.isTitle != isTitle {
+            self.isTitle = isTitle
+            needsDisplay = true
+        }
+        var settings = settings
+        if isTitle { settings.fontSize = (settings.fontSize * Self.titleScale).rounded() }
+        guard editor.reading != settings else { return }
+        editor.reading = settings
+        needsLayout = true
+        (editor.view as? NSTextView)?.drawsBackground = false
     }
 
     func show(selected s: Bool, children: Bool, expanded: Bool) {
@@ -377,14 +483,26 @@ final class RowCell: NSView {
             marker.isEnabled = children
         }
         let state = node?.state ?? .none
+        marker.isHidden = editsProse || !children && (isTitle || state != .none)
+        check.frame.origin.x = Self.textX
+        updateEditorFrame(hasTask: state != .none)
+        check.isHidden = editsProse || state == .none
         if state != shownState {
             shownState = state
-            check.isHidden = state == .none
             check.image = Self.boxes[state == .done ? 1 : 0]
             check.contentTintColor = state == .done ? Noir.bloodRed : Noir.secondaryText
-            editor.view.alphaValue = state == .done ? 0.45 : 1
-            let x = Self.textX + (state == .none ? 0 : Self.checkWidth)
-            editor.view.frame = NSRect(x: x, y: 0, width: bounds.width - x, height: bounds.height)
+        }
+        let alpha = !editsProse && state == .done ? 0.45 : 1.0
+        if editor.view.alphaValue != alpha { editor.view.alphaValue = alpha }
+    }
+
+    private func updateEditorFrame(hasTask: Bool) {
+        let x = editsProse ? 4 : Self.textX + (hasTask ? Self.checkWidth : 0)
+        let frame = NSRect(x: x, y: Self.rowPadding / 2, width: max(1, bounds.width - x - 4),
+                           height: max(1, bounds.height - Self.rowPadding))
+        if editor.view.frame != frame {
+            editor.view.frame = frame
+            needsLayout = true
         }
     }
 
@@ -398,9 +516,14 @@ final class RowCell: NSView {
     }
 
     private func firstLineMid() -> Double {
-        guard let tv = editor.view as? NSTextView, let lm = tv.textLayoutManager,
-              let f = lm.textLayoutFragment(for: lm.documentRange.location),
-              let line = f.textLineFragments.first else { return 12 }
+        guard let tv = editor.view as? NSTextView, let lm = tv.textLayoutManager else { return bounds.midY }
+        let start = lm.documentRange.location
+        if let firstPosition = NSTextRange(location: start, end: start) {
+            lm.ensureLayout(for: firstPosition)
+        }
+        guard let f = lm.textLayoutFragment(for: start), let line = f.textLineFragments.first else {
+            return min(bounds.midY, editor.view.frame.minY + editor.reading.fontSize)
+        }
         // The middle of the capital letters: the baseline less half the cap height.
         let font = (tv.textStorage?.length ?? 0) > 0
             ? tv.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
@@ -414,20 +537,19 @@ final class RowCell: NSView {
     @objc private func checked() { if let n = node { onCheck?(n) } }
 
     override func draw(_ dirtyRect: NSRect) {
-        // The selection is a bar of Blood Red only: the row keeps its background.
-        guard selected else { return }
+        guard selected, !editsProse else { return }
         let r = bounds.insetBy(dx: 0, dy: 1)
+        Noir.selectedRow.withAlphaComponent(0.30).setFill()
+        NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7).fill()
+        let markerHeight = min(8.0, r.height)
+        let y = min(max(r.minY, firstLineMid() - markerHeight / 2), r.maxY - markerHeight)
         Noir.bloodRed.setFill()
-        // On the middle of the first line, as the bullet; with more lines, as high as the text.
-        let top = max(r.minY, firstLineMid() - 9)
-        NSRect(x: r.minX, y: top, width: 3, height: max(18, r.height - 2 * (top - r.minY))).fill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: y.rounded(), width: 2, height: markerHeight),
+                     xRadius: 1, yRadius: 1).fill()
     }
 
-    /// The height of the text at the width of the row.
     func textHeight() -> Double {
-        let w = bounds.width - editor.view.frame.minX
-        if editor.view.frame.width != w { editor.view.frame.size.width = w }
-        return Self.height(of: editor)
+        Self.height(of: editor) + Self.rowPadding
     }
 
     static func height(of editor: TextKit2Editor) -> Double {

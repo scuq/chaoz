@@ -10,10 +10,10 @@ struct AppSettings: Equatable {
 
     /// Dark is the default: Midnight, of ADR-018.
     var theme: Theme = .dark
-    var fontSize: Double = 16
-    var lineHeight: Double = 1.4
+    var fontSize: Double = 14
+    var lineHeight: Double = 1.2
     /// Characters; nil uses the full width.
-    var lineWidth: Int? = 72
+    var lineWidth: Int? = nil
     var hidesMarkdown = false
     /// The two global keys of quick capture (F010); nil is a removed key.
     var captureKeys: [Shortcut?] = Shortcut.captureDefaults
@@ -109,17 +109,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             [label("Quick capture"), captureRow(), NSGridCell.emptyContentView],
         ])
         grid.column(at: 0).xPlacement = .trailing
-        grid.rowSpacing = 12
+        grid.rowSpacing = 6
         grid.columnSpacing = 10
         grid.column(at: 1).width = 300
         grid.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(grid)
         NSLayoutConstraint.activate([
-            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            grid.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -20),
-            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            grid.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -12),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
         ])
         window.contentView = content
         refresh()

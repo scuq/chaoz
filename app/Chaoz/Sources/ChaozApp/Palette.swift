@@ -25,8 +25,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
         panel.hidesOnDeactivate = true
         panel.delegate = self
 
-        field.placeholderString = "Find a note or a command   ( > for commands only )"
-        field.font = .systemFont(ofSize: 18)
+        field.placeholderString = "Find notes or commands (> for commands)"
+        field.font = .systemFont(ofSize: 15)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -35,7 +35,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
 
         table.addTableColumn(NSTableColumn(identifier: .init("row")))
         table.headerView = nil
-        table.rowHeight = 40
+        table.rowHeight = 34
         table.style = .plain
         table.backgroundColor = .clear
         table.dataSource = self
@@ -53,10 +53,10 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
         effect.addSubview(field)
         effect.addSubview(scroll)
         NSLayoutConstraint.activate([
-            field.topAnchor.constraint(equalTo: effect.topAnchor, constant: 16),
-            field.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 18),
-            field.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -18),
-            scroll.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 10),
+            field.topAnchor.constraint(equalTo: effect.topAnchor, constant: 8),
+            field.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -6),
             scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -6),
@@ -73,7 +73,10 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
     func open(over window: NSWindow) {
         parent = window
         let f = window.frame
-        panel.setFrameOrigin(NSPoint(x: f.midX - panel.frame.width / 2, y: f.maxY - panel.frame.height - 90))
+        let width = min(620, f.width - 16)
+        let height = min(360, f.height - 40)
+        panel.setFrame(NSRect(x: f.midX - width / 2, y: f.maxY - height - 32,
+                              width: width, height: height), display: false)
         field.stringValue = ""
         update()
         window.addChildWindow(panel, ordered: .above)
@@ -182,14 +185,14 @@ final class PaletteCell: NSTableCellView {
         text.spacing = 1
         let row = NSStackView(views: [symbol, text, key])
         row.orientation = .horizontal
-        row.spacing = 10
+        row.spacing = 6
         // Fill, not the gravity areas: the text takes the free width, so the key is at the right edge.
         row.distribution = .fill
         row.translatesAutoresizingMaskIntoConstraints = false
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             symbol.widthAnchor.constraint(equalToConstant: 16),
