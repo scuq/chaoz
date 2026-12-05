@@ -26,7 +26,7 @@ final class RowList: NSView {
     /// The label over the items. Its commands are in the Outline and View menus (F025).
     private var outlineLabelHeight: Double {
         if inlineNote { return hasParts ? 0 : 32 }
-        return rows.count > 1 ? 24 : 0
+        return rows.count > 1 || hoist != nil ? 24 : 0
     }
     /// The left and right space of the rows. With a line width, the note text and the items are
     /// one centered column, in the note view and in the outline view alike, as the text of a note
@@ -168,7 +168,8 @@ final class RowList: NSView {
             outlineLabel.frame = NSRect(x: x, y: tops[1] - (labelHeight + h) / 2,
                                         width: max(0, bounds.width - x), height: h)
         }
-        if inlineNote { needsDisplay = true }
+        // The lines of the levels show only in the note view: a switch of the view clears them.
+        needsDisplay = true
     }
 
     private func resize() {

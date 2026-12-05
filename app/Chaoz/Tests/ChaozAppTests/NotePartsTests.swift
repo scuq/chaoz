@@ -89,4 +89,34 @@ import Testing
         try #require(outline.focusedEditor).simulate(.type("After"))
         #expect(try store.get(id: note).text == "Title\n\(marker)\nAfter")
     }
+
+    @Test func undoPutsTheMarkerBack() throws {
+        _ = NSApplication.shared
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try ChaozStore.open(path: url.appendingPathComponent("undo.db").path)
+        let note = try store.create(position: .lastIn(parent: rootId()), text: "Title\nBelow")
+        let model = try OutlineModel(store: store, note: note)
+        let group = try model.insertOutline(in: nil, at: 2)
+        let item = try store.create(position: .lastIn(parent: group.id), text: "Item")
+        let text = try store.get(id: note).text
+        let (outline, window) = hostOutliner(try OutlineModel(store: store, note: note), inlineNote: true)
+        defer { outline.close(); window.close() }
+
+        let g = try #require(outline.model.byId[group.id])
+        outline.navigate(g)
+        outline.trash([g])
+        #expect(try store.get(id: note).text == "Title\nBelow")
+        outline.undo()
+        #expect(try store.get(id: note).text == text, "the outline is back at its place in the text")
+        #expect(outline.list.rows.map(\.text) == ["Title", "Outline", "Item", "Below"])
+
+        // Undo of a duplicate selects the original.
+        let i = try #require(outline.model.byId[item])
+        outline.navigate(i)
+        outline.duplicate([i])
+        outline.undo()
+        #expect(outline.list.selectedNodes.map(\.id) == [item])
+    }
 }

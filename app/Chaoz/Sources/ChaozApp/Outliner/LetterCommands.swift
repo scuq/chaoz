@@ -35,8 +35,13 @@ extension Outliner {
             return true
         }
         if LetterCommand.isPrefix(keys) {
+            let since = Date()
             pendingKeys = keys
-            pendingSince = Date()
+            pendingSince = since
+            // The status line does not show the letters after the wait is over.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                if let self, self.pendingSince == since { self.pendingKeys = "" }
+            }
             return true
         }
         pendingKeys = ""

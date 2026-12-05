@@ -66,7 +66,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     var onPending: (() -> Void)?
     /// The undo of the commands (F015): a name for the menu, and the steps back in the store.
     /// A step gives the ids of the items to select after it; none keeps the selection.
-    private var undoStack: [(name: String, run: () -> [String])] = []
+    private var undoStack: [(name: String, before: String, run: () -> [String])] = []
     private var dragRow = -1
     private var draggingItems = false
 
@@ -405,14 +405,19 @@ final class Outliner: NSObject, NoteEditorDelegate {
     func startAdding(_ place: OutlineModel.AddPlace, to n: OutlineNode?) {
         let new = add(place, to: n)
         adding = new
-        if let id = new?.id { pushUndo("Add") { [store = model.store] in try? store.delete(id: id); return [] } }
+        if let new {
+            let id = new.id, back = [new.previousSibling?.id ?? new.parent?.id].compactMap { $0 }
+            pushUndo("Add") { [store = model.store] in try? store.delete(id: id); return back }
+        }
     }
 
     // MARK: Undo (F015)
 
     /// Keeps a step back; at most 100.
+    /// A step of undo. It keeps the note text from before the command, for the markers of the
+    /// outlines that the command removed (ADR-022).
     func pushUndo(_ name: String, _ run: @escaping () -> [String]) {
-        undoStack.append((name, run))
+        undoStack.append((name, model.note.text, run))
         if undoStack.count > 100 { undoStack.removeFirst() }
     }
 
@@ -421,11 +426,30 @@ final class Outliner: NSObject, NoteEditorDelegate {
         guard let step = undoStack.popLast() else { return }
         timed("undo") {
             let touched = step.run()
+            restoreMarkers(step.before)
             let keep = touched.isEmpty ? list.selectedNodes.map(\.id) : touched
             reload()
             let rows = keep.compactMap { model.byId[$0] }.compactMap { list.row(of: $0) }
             if !rows.isEmpty { list.select(IndexSet(rows)) }
             onChange?()
+        }
+    }
+
+    /// The marker lines of the outlines that are children of the note again go back to their
+    /// places in the text from before the command, if the rest of the text did not change since.
+    private func restoreMarkers(_ before: String) {
+        let store = model.store, id = note.id
+        guard let now = try? store.get(id: id).text, now != before,
+              let kids = try? store.children(parent: id) else { return }
+        let lost = Set(NoteParts.ids(before)).subtracting(NoteParts.ids(now)).intersection(kids)
+        let ranges = NoteParts.markerRanges(before, ids: lost)
+        guard !ranges.isEmpty else { return }
+        let stripped = NSMutableString(string: before)
+        for r in ranges.reversed() { stripped.deleteCharacters(in: r) }
+        guard stripped as String == now else { return }
+        let s = before as NSString
+        for r in ranges {
+            try? store.saveText(id: id, change: .splice(at: UInt32(r.location), delete: 0, insert: s.substring(with: r)))
         }
     }
 
@@ -443,14 +467,16 @@ final class Outliner: NSObject, NoteEditorDelegate {
     /// Paste (F017): the lines of the text on the pasteboard become items below the selected item,
     /// with the hierarchy of their indentation.
     func pasteItems(_ text: String? = NSPasteboard.general.string(forType: .string)) {
-        guard let text, let made = try? model.paste(text, below: list.selectedNodes.last), !made.isEmpty else { return }
+        let target = list.selectedNodes.last
+        guard let text, let made = try? model.paste(text, below: target), !made.isEmpty else { return }
         made.first?.parent?.expanded = true
         list.rebuild()
         changed()
         let tops = made.filter { m in !made.contains { $0 === m.parent } }
         list.select(IndexSet(tops.compactMap { list.row(of: $0) }))
         let ids = tops.map(\.id)
-        pushUndo("Paste") { [store = model.store] in for id in ids { try? store.delete(id: id) }; return [] }
+        let back = [target?.id].compactMap { $0 }
+        pushUndo("Paste") { [store = model.store] in for id in ids { try? store.delete(id: id) }; return back }
     }
 
     /// Duplicate (Command-D): a copy of the selected items with their branches, below each.
@@ -459,8 +485,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
         list.rebuild()
         changed()
         list.select(IndexSet(made.compactMap { list.row(of: $0) }))
-        let ids = made.map(\.id)
-        pushUndo("Duplicate") { [store = model.store] in for id in ids { try? store.delete(id: id) }; return [] }
+        let ids = made.map(\.id), originals = nodes.map(\.id)
+        pushUndo("Duplicate") { [store = model.store] in for id in ids { try? store.delete(id: id) }; return originals }
     }
 
     /// An empty item that Return added goes away; the item above it is selected.
@@ -647,10 +673,18 @@ final class Outliner: NSObject, NoteEditorDelegate {
                 walk(c, d + 1)
             }
         }
+        let selected = list.selectedNodes
         let top = list.hoist ?? note
         top.expanded = true
         walk(top, 0)
         list.rebuild()
+        // A selected item that is hidden now gives its place to the parent that shows.
+        let rows = selected.compactMap { n -> Int? in
+            var v: OutlineNode? = n
+            while let c = v, list.row(of: c) == nil { v = c.parent }
+            return v.flatMap { list.row(of: $0) }
+        }
+        list.select(IndexSet(rows))
     }
 
     func expandAll() {
