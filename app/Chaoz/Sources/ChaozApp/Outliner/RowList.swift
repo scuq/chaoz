@@ -415,6 +415,9 @@ final class RowList: NSView {
 
     /// Undo of the commands of the command mode (F015); the text of a row has the undo of its editor.
     var onUndo: (() -> Void)?
+    /// Paste in the command mode: the lines become items (F017).
+    var onPaste: (() -> Void)?
+    @objc func paste(_ sender: Any?) { onPaste?() }
     var undoName: (() -> String?)?
     @objc func undo(_ sender: Any?) { onUndo?() }
 

@@ -564,6 +564,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func bulletList(_ sender: Any?) { formatEditor?.perform(.bulletList) }
     @objc func table(_ sender: Any?) { formatEditor?.perform(.table) }
 
+    @objc func exportMarkdown(_ sender: Any?) { export(ext: "md") { OutlineExport.markdown($0) } }
+    @objc func exportOPML(_ sender: Any?) { export(ext: "opml") { OutlineExport.opml($0) } }
+
+    /// Export (F017): the note with its outline to a file that the user picks.
+    private func export(ext: String, _ make: @escaping (OutlineNode) -> String) {
+        guard let id = current else { return }
+        saveChanges()
+        queue.sync {}
+        guard let model = try? OutlineModel(store: store, note: id) else { return }
+        let panel = NSSavePanel()
+        let name = NotePreview.title(model.note.text).replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = name + "." + ext
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            try? make(model.note).write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
     /// Insert Outline (F021, ADR-022): a named outline after the line of the cursor. A note with
     /// no items opens in the note view with the outline.
     @objc func insertOutline(_ sender: Any?) {
@@ -691,6 +709,7 @@ extension AppDelegate: NSMenuItemValidation {
             return true
         }
         if item.action == #selector(insertOutline(_:)) { return current != nil && !outlineShowing }
+        if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) { return current != nil }
         if item.action == #selector(goBack(_:)) { return history.canGoBack }
         if item.action == #selector(goForward(_:)) { return history.canGoForward }
         if item.action == #selector(putBack(_:)) {

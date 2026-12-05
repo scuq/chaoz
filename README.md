@@ -103,6 +103,7 @@ Press ⇧⌘O again to return to the note.
 | Select all items | ⌘A |
 | Duplicate the items with their branches | ⌘D, y p |
 | Undo the last command | ⌘Z, u |
+| Paste lines as items below, with their indentation | ⌘V, p |
 | Make a task, or a plain item again | ⇧⌘T |
 | Mark done, or open again | Space, ⌘↩, a click on the box |
 | Copy as Markdown | ⌘C |
@@ -137,6 +138,9 @@ search in an item of an outline opens that outline, with the match selected. Out
 Items makes an item of each line of the note text after the first; the indentation gives the
 hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
+A paste in the command mode makes an item of each line: the indentation gives the hierarchy, list
+marks go, and `[ ]` and `[x]` make open and done tasks. File › Export as Markdown and Export as
+OPML write the note with its outline: in Markdown each outline stands at its place as a list.
 Outline › Focus on the Branch (⇧→) shows only the selected item and its items, with the path to it
 over them; Focus on the Parent (⇧←) goes back one level. The depth keys 1–9 count from the branch.
 

@@ -330,4 +330,33 @@ import Testing
         #expect(try tree(store) == "a(a1 a2) b(b1) c")
         #expect(c.list.selectedNodes.map(\.text) == ["b"], "the item stays selected")
     }
+
+    /// F017: paste of indented lines as items, and the export to Markdown and OPML.
+    @Test func pasteAndExport() throws {
+        _ = NSApplication.shared
+        let (m, store, dir) = try outline()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (c, window) = hostOutliner(m)
+        defer { c.close(); window.close() }
+        c.navigate(node(m, "b"))
+        c.pasteItems("- x\n\t- [ ] x1\n\t\t* x2\n  - [x] y1\n- z")
+        #expect(try tree(store) == "a(a1 a2) b(b1) x(x1(x2) y1) z c")
+        #expect(c.list.selectedNodes.map(\.text) == ["x", "z"])
+        #expect(try store.get(id: node(c.model, "x1").id).state == .open)
+        #expect(try store.get(id: node(c.model, "y1").id).state == .done)
+        c.undo()
+        #expect(try tree(store) == "a(a1 a2) b(b1) c")
+
+        let note = OutlineNode(id: "n", text: "Trip & more\n<!-- outline:g -->\nAfter")
+        let g = OutlineNode(id: "g", text: "Pack"), k = OutlineNode(id: "k", text: "bag\nbig", state: .done)
+        let r = OutlineNode(id: "r", text: "Rest")
+        g.parent = note; r.parent = note; k.parent = g
+        note.children = [r, g]; g.children = [k]
+        #expect(OutlineExport.markdown(note) == "Trip & more\n- Pack\n  - [x] bag\n    big\nAfter\n\n- Rest\n")
+        let opml = OutlineExport.opml(note)
+        #expect(opml.contains("<title>Trip &amp; more</title>"))
+        #expect(opml.contains("<outline text=\"Trip &amp; more\" _note=\"After\">"))
+        #expect(opml.contains("<outline text=\"bag\" _note=\"big\" _status=\"checked\"/>"))
+        #expect(opml.range(of: "Pack")!.lowerBound < opml.range(of: "Rest")!.lowerBound, "the text order first")
+    }
 }

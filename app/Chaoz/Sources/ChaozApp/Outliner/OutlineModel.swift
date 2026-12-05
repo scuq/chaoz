@@ -266,6 +266,64 @@ final class OutlineModel {
         n.state = state
     }
 
+    /// The lines of pasted text as items (F017): the indentation gives the level (a tab counts as
+    /// four spaces), list marks go, and [ ] and [x] give open and done tasks. Empty lines go.
+    static func hierarchy(_ text: String) -> [(depth: Int, text: String, state: TaskState)] {
+        var out: [(depth: Int, text: String, state: TaskState)] = []
+        var widths: [Int] = []
+        for line in text.components(separatedBy: .newlines) {
+            var width = 0
+            var rest = Substring(line)
+            while let c = rest.first, c == " " || c == "\t" {
+                width += c == "\t" ? 4 : 1
+                rest = rest.dropFirst()
+            }
+            var t = rest.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty else { continue }
+            if let r = t.range(of: #"^([-*+]|\d{1,9}[.)])\s+"#, options: .regularExpression) { t.removeSubrange(r) }
+            var state = TaskState.none
+            if let r = t.range(of: #"^\[([ xX])\]\s*"#, options: .regularExpression) {
+                state = t[r].contains(" ]") || t[r].hasPrefix("[ ") ? .open : .done
+                t.removeSubrange(r)
+            }
+            while let w = widths.last, w >= width { widths.removeLast() }
+            out.append((widths.count, t, state))
+            widths.append(width)
+        }
+        return out
+    }
+
+    /// Paste (F017): the items of the text below the item, at its level, with their hierarchy;
+    /// with no item or the note, at the end of the note. Gives the new items.
+    func paste(_ text: String, below anchor: OutlineNode?) throws -> [OutlineNode] {
+        var last: OutlineNode? = anchor === note ? nil : anchor
+        let top = last?.parent ?? note
+        var stack: [OutlineNode] = []
+        var made: [OutlineNode] = []
+        for e in Self.hierarchy(text) {
+            let depth = min(e.depth, stack.count)
+            stack.removeLast(stack.count - depth)
+            let parent = stack.last ?? top
+            let position: Position
+            let index: Int
+            if depth == 0, let l = last {
+                position = .after(sibling: l.id); index = l.index + 1
+            } else {
+                position = .lastIn(parent: parent.id); index = parent.children.count
+            }
+            let id = try store.create(position: position, text: e.text)
+            if e.state != .none { try store.setState(id: id, state: e.state) }
+            let n = OutlineNode(id: id, text: e.text, state: e.state)
+            byId[id] = n
+            n.parent = parent
+            parent.children.insert(n, at: index)
+            if depth == 0 { last = n }
+            stack.append(n)
+            made.append(n)
+        }
+        return made
+    }
+
     /// Duplicate (F015): a copy of each item with its branch, after the item. An item inside
     /// another item of the list goes with that one. Gives the copies.
     func duplicate(_ nodes: [OutlineNode]) throws -> [OutlineNode] {

@@ -12,7 +12,7 @@ enum LetterCommand: String, CaseIterable {
     case moveDown = "mj", moveUp = "mk", moveToTop = "mt", moveToEnd = "mb"
     case collapse = "zc", expandBranch = "zo", collapseAll = "zM", expandAll = "zR", hideDone = "zd"
     case focusBranch = "ff", focusParent = "fu"
-    case undo = "u", duplicate = "yp"
+    case undo = "u", duplicate = "yp", paste = "p"
 
     static let byKeys = Dictionary(uniqueKeysWithValues: allCases.map { ($0.rawValue, $0) })
 
@@ -73,6 +73,7 @@ extension Outliner {
         case .focusParent: focusParent()
         case .undo: undo()
         case .duplicate: duplicate(nodes)
+        case .paste: pasteItems()
         }
     }
 }

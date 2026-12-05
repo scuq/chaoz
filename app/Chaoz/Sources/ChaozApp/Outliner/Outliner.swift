@@ -93,6 +93,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
         list.onKey = { [unowned self] e in self.navigationKey(e) }
         list.onCopy = { [unowned self] in self.copyItems() }
         list.onUndo = { [unowned self] in self.undo() }
+        list.onPaste = { [unowned self] in self.timed("paste") { self.pasteItems() } }
         list.undoName = { [unowned self] in self.undoStack.last?.name }
         list.onDoubleClick = { [unowned self] row, e in self.editAtClick(row: row, e) }
         list.itemMenu = { [weak self] row in self?.contextMenu(for: row) }
@@ -437,6 +438,19 @@ final class Outliner: NSObject, NoteEditorDelegate {
             }
             return places.map(\.0)
         }
+    }
+
+    /// Paste (F017): the lines of the text on the pasteboard become items below the selected item,
+    /// with the hierarchy of their indentation.
+    func pasteItems(_ text: String? = NSPasteboard.general.string(forType: .string)) {
+        guard let text, let made = try? model.paste(text, below: list.selectedNodes.last), !made.isEmpty else { return }
+        made.first?.parent?.expanded = true
+        list.rebuild()
+        changed()
+        let tops = made.filter { m in !made.contains { $0 === m.parent } }
+        list.select(IndexSet(tops.compactMap { list.row(of: $0) }))
+        let ids = tops.map(\.id)
+        pushUndo("Paste") { [store = model.store] in for id in ids { try? store.delete(id: id) }; return [] }
     }
 
     /// Duplicate (Command-D): a copy of the selected items with their branches, below each.
