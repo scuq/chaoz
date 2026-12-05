@@ -1,47 +1,12 @@
 //! Two simulated devices change the same store offline and merge (ADR-004).
 mod common;
 use chaoz_core::{Error, ItemId, MoveOp, Position, TextChange};
-use common::{Dev, assert_acyclic};
+use common::{Dev, assert_acyclic, random_moves};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 const BASE_MS: u64 = 1_000_000;
 const SPLIT_MS: u64 = 2_000_000;
-
-fn random_moves(d: &mut Dev, ids: &mut Vec<ItemId>, n: usize, pairs: &[(usize, ItemId, ItemId)], first: bool, rng: &mut StdRng) {
-    for k in 0..n {
-        d.tick(rng.random_range(1..4));
-        if let Some(&(_, x, y)) = pairs.iter().find(|p| p.0 == k) {
-            // A moves x under y, B moves y under x: both are valid offline.
-            let (a, b) = if first { (x, y) } else { (y, x) };
-            match d.s.move_to(a, Position::LastIn(b)) {
-                Ok(()) | Err(Error::Cycle(_)) => {}
-                Err(e) => panic!("{e}"),
-            }
-            continue;
-        }
-        let r: f64 = rng.random();
-        let item = ids[rng.random_range(0..ids.len())];
-        let res = if r < 0.08 {
-            let parent = ids[rng.random_range(0..ids.len())];
-            d.s.create(Position::LastIn(parent), "new").map(|id| ids.push(id))
-        } else if r < 0.14 {
-            d.s.delete(item)
-        } else if r < 0.18 {
-            d.s.restore(item)
-        } else if r < 0.6 {
-            let target = ids[rng.random_range(0..ids.len())];
-            d.s.move_to(item, Position::After(target))
-        } else {
-            let target = if rng.random_bool(0.1) { ItemId::ROOT } else { ids[rng.random_range(0..ids.len())] };
-            d.s.move_to(item, Position::LastIn(target))
-        };
-        match res {
-            Ok(()) | Err(Error::Cycle(_)) | Err(Error::Position(_)) => {}
-            Err(e) => panic!("{e}"),
-        }
-    }
-}
 
 #[test]
 fn interleaved_moves_of_two_devices_give_the_same_tree_as_a_reference() {

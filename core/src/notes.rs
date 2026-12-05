@@ -1,6 +1,8 @@
 //! The notes by filter, the tags of the notes, and the pin and archive fields (F024).
 //!
-//! - Pin and archive are fields of a note with a stamp each: the newest write wins (ADR-004).
+//! - Pin, archive, and the place in the list are personal data of one user (ADR-029). Each has a
+//!   stamp: the newest write wins (ADR-004). They are not part of a note batch: they sync
+//!   between the devices of one user in a personal batch.
 //! - Tags and open tasks are derived from the text on each save that changes it, as the search
 //!   chunks are. They are a cache: the store can build them again from the text, and sync never
 //!   sends them (ADR-002).
@@ -18,6 +20,33 @@ pub enum Flag {
     Pinned = 0,
     /// Archived notes show only in the archive.
     Archived = 1,
+}
+
+/// One value of the personal data of a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PersonalValue {
+    Flag(Flag, bool),
+    /// The place of the note in the list of the user: an order key (`keys::between`).
+    Place(String),
+}
+
+/// One write of personal data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonalOp {
+    pub note: ItemId,
+    pub value: PersonalValue,
+    pub stamp: Stamp,
+}
+
+/// The personal data that changed after a version of the store. It goes only to the devices of
+/// the same user.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersonalBatch {
+    /// The batch has the changes after this version of the store that made it.
+    pub since: u64,
+    /// The version of the store that made the batch. The next export starts here.
+    pub version: u64,
+    pub ops: Vec<PersonalOp>,
 }
 
 /// A view of the notes for the sidebar.
@@ -41,7 +70,10 @@ pub enum NoteFilter {
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS flags(item INTEGER NOT NULL, flag INTEGER NOT NULL, value INTEGER NOT NULL,
-    ts INTEGER NOT NULL, dev INTEGER NOT NULL, PRIMARY KEY(item, flag)) WITHOUT ROWID;
+    ts INTEGER NOT NULL, dev INTEGER NOT NULL, seq INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(item, flag)) WITHOUT ROWID;
+-- The place of a note in the list of one user: an order key.
+CREATE TABLE IF NOT EXISTS places(item INTEGER PRIMARY KEY, key TEXT NOT NULL,
+    ts INTEGER NOT NULL, dev INTEGER NOT NULL, seq INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tags(tag TEXT NOT NULL COLLATE NOCASE, item INTEGER NOT NULL,
     PRIMARY KEY(tag, item)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS tags_item ON tags(item);
@@ -103,11 +135,12 @@ impl Store {
         self.batch(|s| {
             let rowid = s.rowid(id)?;
             let stamp = s.hlc.now();
+            let seq = s.next_seq()?;
             s.db.prepare_cached(
-                "INSERT INTO flags(item, flag, value, ts, dev) VALUES(?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(item, flag) DO UPDATE SET value=?3, ts=?4, dev=?5",
+                "INSERT INTO flags(item, flag, value, ts, dev, seq) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(item, flag) DO UPDATE SET value=?3, ts=?4, dev=?5, seq=?6",
             )?
-            .execute(params![rowid, flag as u8, on, stamp.ts as i64, stamp.dev as i64])?;
+            .execute(params![rowid, flag as u8, on, stamp.ts as i64, stamp.dev as i64, seq])?;
             Ok(())
         })
     }
@@ -131,16 +164,115 @@ impl Store {
         let n = self.batch(|s| {
             s.ensure_row(id, wall_ms(stamp.ts) as i64)?;
             let rowid = s.rowid(id)?;
-            Ok(s.db
+            let n = s
+                .db
                 .prepare_cached(
                     "INSERT INTO flags(item, flag, value, ts, dev) VALUES(?1, ?2, ?3, ?4, ?5)
                      ON CONFLICT(item, flag) DO UPDATE SET value=?3, ts=?4, dev=?5
                      WHERE ts < ?4 OR (ts = ?4 AND dev < ?5)",
                 )?
-                .execute(params![rowid, flag as u8, on, stamp.ts as i64, stamp.dev as i64])?)
+                .execute(params![rowid, flag as u8, on, stamp.ts as i64, stamp.dev as i64])?;
+            if n > 0 {
+                let seq = s.next_seq()?;
+                s.db.prepare_cached("UPDATE flags SET seq=?1 WHERE item=?2 AND flag=?3")?.execute(params![seq, rowid, flag as u8])?;
+            }
+            Ok(n)
         })?;
         self.hlc.observe(stamp.ts);
         Ok(n > 0)
+    }
+
+    /// Sets the place of a note in the list of the user: an order key.
+    pub fn set_place(&mut self, id: ItemId, key: &str) -> Result<()> {
+        self.batch(|s| {
+            let rowid = s.rowid(id)?;
+            let stamp = s.hlc.now();
+            let seq = s.next_seq()?;
+            s.db.prepare_cached(
+                "INSERT INTO places(item, key, ts, dev, seq) VALUES(?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(item) DO UPDATE SET key=?2, ts=?3, dev=?4, seq=?5",
+            )?
+            .execute(params![rowid, key, stamp.ts as i64, stamp.dev as i64, seq])?;
+            Ok(())
+        })
+    }
+
+    /// The place of a note in the list of the user. None if the user never set it.
+    pub fn place(&self, id: ItemId) -> Result<Option<String>> {
+        let rowid = self.rowid(id)?;
+        Ok(self.db.prepare_cached("SELECT key FROM places WHERE item=?1")?.query_row([rowid], |r| r.get(0)).optional()?)
+    }
+
+    /// Merges a place from another device: the newest write wins. True if it changed the note.
+    pub fn merge_place(&mut self, id: ItemId, key: &str, stamp: Stamp) -> Result<bool> {
+        self.hlc.check(stamp.ts)?;
+        let n = self.batch(|s| {
+            s.ensure_row(id, wall_ms(stamp.ts) as i64)?;
+            let rowid = s.rowid(id)?;
+            let n = s
+                .db
+                .prepare_cached(
+                    "INSERT INTO places(item, key, ts, dev, seq) VALUES(?1, ?2, ?3, ?4, 0)
+                     ON CONFLICT(item) DO UPDATE SET key=?2, ts=?3, dev=?4
+                     WHERE ts < ?3 OR (ts = ?3 AND dev < ?4)",
+                )?
+                .execute(params![rowid, key, stamp.ts as i64, stamp.dev as i64])?;
+            if n > 0 {
+                let seq = s.next_seq()?;
+                s.db.prepare_cached("UPDATE places SET seq=?1 WHERE item=?2")?.execute(params![seq, rowid])?;
+            }
+            Ok(n)
+        })?;
+        self.hlc.observe(stamp.ts);
+        Ok(n > 0)
+    }
+
+    /// The personal data that changed after a version of the store: pin, archive, and place.
+    /// With `Source::Own`, only the writes of this device.
+    pub fn export_personal(&self, since: u64, source: crate::Source) -> Result<PersonalBatch> {
+        let own = matches!(source, crate::Source::Own).then_some(self.hlc.dev as i64);
+        let mut ops = Vec::new();
+        let stamp = |r: &rusqlite::Row<'_>, at: usize| -> rusqlite::Result<Stamp> {
+            Ok(Stamp { ts: r.get::<_, i64>(at)? as u64, dev: r.get::<_, i64>(at + 1)? as u64 })
+        };
+        let mut st = self.db.prepare_cached(
+            "SELECT i.id, f.flag, f.value, f.ts, f.dev FROM flags f JOIN items i ON i.rowid = f.item
+             WHERE f.seq > ?1 AND (?2 IS NULL OR f.dev = ?2) ORDER BY f.ts, f.dev",
+        )?;
+        let rows = st.query_map(params![since as i64, own], |r| {
+            let flag = if r.get::<_, i64>(1)? == Flag::Archived as i64 { Flag::Archived } else { Flag::Pinned };
+            Ok(PersonalOp { note: r.get(0)?, value: PersonalValue::Flag(flag, r.get(2)?), stamp: stamp(r, 3)? })
+        })?;
+        for op in rows {
+            ops.push(op?);
+        }
+        let mut st = self.db.prepare_cached(
+            "SELECT i.id, p.key, p.ts, p.dev FROM places p JOIN items i ON i.rowid = p.item
+             WHERE p.seq > ?1 AND (?2 IS NULL OR p.dev = ?2) ORDER BY p.ts, p.dev",
+        )?;
+        let rows = st.query_map(params![since as i64, own], |r| {
+            Ok(PersonalOp { note: r.get(0)?, value: PersonalValue::Place(r.get(1)?), stamp: stamp(r, 2)? })
+        })?;
+        for op in rows {
+            ops.push(op?);
+        }
+        Ok(PersonalBatch { since, version: self.version()?, ops })
+    }
+
+    /// Merges a personal batch in one transaction. Gives the number of writes that changed the
+    /// store. A batch that came before changes nothing.
+    pub fn import_personal(&mut self, batch: &PersonalBatch) -> Result<usize> {
+        self.batch(|s| {
+            let mut changed = 0;
+            for op in &batch.ops {
+                let new = match &op.value {
+                    PersonalValue::Flag(flag, on) => s.merge_flag(op.note, *flag, *on, op.stamp)?,
+                    PersonalValue::Place(key) => s.merge_place(op.note, key, op.stamp)?,
+                };
+                changed += usize::from(new);
+            }
+            Ok(changed)
+        })
     }
 
     /// The notes of a filter, pinned notes first, then the newest change first.

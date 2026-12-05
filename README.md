@@ -10,6 +10,7 @@ Read [docs/principles.md](docs/principles.md) for the plan and the principles, a
 
 Phase 1 (notepad) is in progress.
 The core is in [core/](core/): the store, the merge of changes from many devices, and the search.
+The core gives the changes of one note as a batch and merges a batch, which is the base of sync.
 The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
 The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/): the notepad and the outliner work.
 The server is in [server/](server/): its base and the accounts work. It has no sync yet.

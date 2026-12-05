@@ -71,6 +71,42 @@ const CLOSE: char = '\u{2}';
 
 impl Search for Store {
     fn search(&self, query: &str, opts: SearchOptions) -> Result<Vec<SearchHit>> {
+        self.search_filtered(query, opts, None)
+    }
+
+    fn recent(&self, limit: usize) -> Result<Vec<ItemId>> {
+        let mut st = self.db.prepare_cached("SELECT id FROM items WHERE parent IS NOT NULL ORDER BY changed DESC")?;
+        let mut rows = st.query([])?;
+        let mut out = Vec::new();
+        while out.len() < limit {
+            let Some(r) = rows.next()? else { break };
+            let id: ItemId = r.get(0)?;
+            if self.visible(id, false)? {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    fn recent_notes(&self, limit: usize) -> Result<Vec<ItemId>> {
+        // A local change of an item also sets the changed time of its note (Store::touch_note).
+        // The literal root id, so that SQLite uses the partial index items_notes.
+        let mut st = self.db.prepare_cached(
+            "SELECT id FROM items INDEXED BY items_notes WHERE parent = x'00000000000000000000000000000000' ORDER BY changed DESC LIMIT ?1",
+        )?;
+        let ids = st.query_map([limit as i64], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
+impl Store {
+    /// As `Search::search`, but only in the notes of `notes`: for a server that gives a user
+    /// only the notes that the user can read (ADR-029). An item in the trash is in no note.
+    pub fn search_in(&self, query: &str, opts: SearchOptions, notes: &HashSet<ItemId>) -> Result<Vec<SearchHit>> {
+        self.search_filtered(query, opts, Some(notes))
+    }
+
+    fn search_filtered(&self, query: &str, opts: SearchOptions, notes: Option<&HashSet<ItemId>>) -> Result<Vec<SearchHit>> {
         let Some((q, prefix)) = fts_query(query) else {
             return Ok(Vec::new());
         };
@@ -108,35 +144,16 @@ impl Search for Store {
             if !seen.insert(id) || !self.visible(id, opts.include_trash)? {
                 continue;
             }
+            if let Some(notes) = notes
+                && !self.note_of(id)?.is_some_and(|n| notes.contains(&n))
+            {
+                continue;
+            }
             let start: i64 = r.get(1)?;
             let marked: String = r.get(2)?;
             out.push(hit(id, start as usize, &marked));
         }
         Ok(out)
-    }
-
-    fn recent(&self, limit: usize) -> Result<Vec<ItemId>> {
-        let mut st = self.db.prepare_cached("SELECT id FROM items WHERE parent IS NOT NULL ORDER BY changed DESC")?;
-        let mut rows = st.query([])?;
-        let mut out = Vec::new();
-        while out.len() < limit {
-            let Some(r) = rows.next()? else { break };
-            let id: ItemId = r.get(0)?;
-            if self.visible(id, false)? {
-                out.push(id);
-            }
-        }
-        Ok(out)
-    }
-
-    fn recent_notes(&self, limit: usize) -> Result<Vec<ItemId>> {
-        // A local change of an item also sets the changed time of its note (Store::touch_note).
-        // The literal root id, so that SQLite uses the partial index items_notes.
-        let mut st = self.db.prepare_cached(
-            "SELECT id FROM items INDEXED BY items_notes WHERE parent = x'00000000000000000000000000000000' ORDER BY changed DESC LIMIT ?1",
-        )?;
-        let ids = st.query_map([limit as i64], |r| r.get(0))?;
-        Ok(ids.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }
 

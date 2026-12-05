@@ -33,7 +33,10 @@ CREATE TABLE IF NOT EXISTS items(
     state_ts INTEGER NOT NULL DEFAULT 0,
     state_dev INTEGER NOT NULL DEFAULT 0,
     created INTEGER NOT NULL,
-    changed INTEGER NOT NULL);
+    changed INTEGER NOT NULL,
+    state_seq INTEGER NOT NULL DEFAULT 0,
+    text_seq INTEGER NOT NULL DEFAULT 0,
+    text_own INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS items_parent ON items(parent, key, id);
 CREATE INDEX IF NOT EXISTS items_changed ON items(changed);
 -- The notes (the items under the root) by their last change, for the note list.
@@ -44,9 +47,14 @@ CREATE TABLE IF NOT EXISTS moves(
     ts INTEGER NOT NULL, dev INTEGER NOT NULL, item BLOB NOT NULL,
     old_parent BLOB, old_key TEXT NOT NULL, new_parent BLOB NOT NULL, new_key TEXT NOT NULL,
     applied INTEGER NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 1, note_from BLOB, note_to BLOB,
     PRIMARY KEY(ts, dev)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS moves_item ON moves(item, ts);
 CREATE TABLE IF NOT EXISTS docs(item INTEGER PRIMARY KEY, snapshot BLOB NOT NULL);
+-- The version of the text of an item at a version of the store, so that an export sends only the
+-- text changes after it.
+CREATE TABLE IF NOT EXISTS text_marks(item INTEGER NOT NULL, seq INTEGER NOT NULL, vv BLOB NOT NULL,
+    PRIMARY KEY(item, seq)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS doc_updates(item INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL,
     PRIMARY KEY(item, seq)) WITHOUT ROWID;
 -- The text of each item, in chunks for the search index (the only copy of the plain text).
@@ -59,6 +67,85 @@ CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
 CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
     INSERT INTO search(search, rowid, text) VALUES ('delete', old.rowid, old.text); END;
 ";
+
+/// The indexes on the columns of schema 2. An old store gets the columns first (`migrate`).
+const INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS moves_seq ON moves(seq);
+CREATE INDEX IF NOT EXISTS items_text_seq ON items(text_seq);
+CREATE INDEX IF NOT EXISTS items_state_seq ON items(state_seq) WHERE state_seq > 0;
+";
+
+/// The schema of this build. Schema 2 gives each change a version of the store and each move
+/// the notes that it changes (ADR-029).
+const SCHEMA_VERSION: i64 = 2;
+
+/// Brings a store of schema 1 to schema 2, once: the new columns, the version 1 for each change
+/// that is there, and the notes of each move, from a replay of the move log in memory.
+fn migrate(db: &Connection) -> Result<()> {
+    let has = |table: &str, column: &str| -> Result<bool> {
+        Ok(db.query_row("SELECT count(*) FROM pragma_table_info(?1) WHERE name=?2", [table, column], |r| r.get::<_, i64>(0))? > 0)
+    };
+    if has("moves", "seq")? && has("flags", "seq")? {
+        return Ok(());
+    }
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    let r = (|| -> Result<()> {
+        if !has("moves", "seq")? {
+            db.execute_batch(
+                "ALTER TABLE moves ADD COLUMN seq INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE moves ADD COLUMN note_from BLOB;
+                 ALTER TABLE moves ADD COLUMN note_to BLOB;
+                 ALTER TABLE items ADD COLUMN state_seq INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE items ADD COLUMN text_seq INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE items ADD COLUMN text_own INTEGER NOT NULL DEFAULT 0;
+                 UPDATE items SET state_seq = 1 WHERE state_ts > 0;
+                 UPDATE items SET text_seq = 1, text_own = 1 WHERE rowid IN (SELECT item FROM docs);",
+            )?;
+            let moves: Vec<(i64, i64, ItemId, ItemId, bool)> = db
+                .prepare("SELECT ts, dev, item, new_parent, applied FROM moves ORDER BY ts, dev")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut parent: HashMap<ItemId, ItemId> = HashMap::new();
+            // The note that an item directly in the trash came from.
+            let mut came_from: HashMap<ItemId, Option<ItemId>> = HashMap::new();
+            let home = |parent: &HashMap<ItemId, ItemId>, came_from: &HashMap<ItemId, Option<ItemId>>, id: ItemId| {
+                let mut cur = id;
+                loop {
+                    match parent.get(&cur) {
+                        Some(&ItemId::ROOT) => return Some(cur),
+                        Some(&ItemId::TRASH) => return came_from.get(&cur).copied().flatten(),
+                        Some(&p) => cur = p,
+                        None => return None,
+                    }
+                }
+            };
+            let mut tag = db.prepare("UPDATE moves SET note_from=?1, note_to=?2 WHERE ts=?3 AND dev=?4")?;
+            for (ts, dev, item, new_parent, applied) in moves {
+                let from = home(&parent, &came_from, item);
+                let to = match new_parent {
+                    ItemId::ROOT => Some(item),
+                    ItemId::TRASH => None,
+                    p => home(&parent, &came_from, p),
+                };
+                tag.execute(params![from, to, ts, dev])?;
+                if applied {
+                    parent.insert(item, new_parent);
+                    if new_parent == ItemId::TRASH {
+                        came_from.insert(item, from);
+                    }
+                }
+            }
+        }
+        if !has("flags", "seq")? {
+            db.execute_batch("ALTER TABLE flags ADD COLUMN seq INTEGER NOT NULL DEFAULT 1;")?;
+        }
+        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION])?;
+        db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('seq', 1)", [])?;
+        Ok(())
+    })();
+    db.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+    r
+}
 
 /// Settings to open a store.
 #[derive(Default)]
@@ -132,6 +219,11 @@ pub struct MoveOp {
     pub item: ItemId,
     pub parent: ItemId,
     pub key: String,
+    /// The note that the item leaves, as the device of the move saw it. None for a new item.
+    pub from: Option<ItemId>,
+    /// The note that the item goes into. None for a move to the trash. A move between two
+    /// notes names both, so that a server can check the right to write each of them (ADR-029).
+    pub to: Option<ItemId>,
 }
 
 /// The result of a merge of remote move operations.
@@ -145,8 +237,8 @@ pub struct MergeReport {
     pub skipped: usize,
 }
 
-struct Cached {
-    doc: LoroDoc,
+pub(crate) struct Cached {
+    pub(crate) doc: LoroDoc,
     saved: VersionVector,
     updates: u32,
     tick: u64,
@@ -156,7 +248,7 @@ struct Cached {
 pub struct Store {
     pub(crate) db: Connection,
     pub(crate) hlc: Hlc,
-    docs: HashMap<i64, Cached>,
+    pub(crate) docs: HashMap<i64, Cached>,
     tick: u64,
     depth: u32,
     checkpointer: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
@@ -205,6 +297,17 @@ impl Store {
         )?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(notes::SCHEMA)?;
+        migrate(&db)?;
+        // Written only if an index is missing: a write at each open shows as a change in each
+        // other process.
+        let indexes: i64 = db.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('moves_seq', 'items_text_seq', 'items_state_seq')",
+            [],
+            |r| r.get(0),
+        )?;
+        if indexes < 3 {
+            db.execute_batch(INDEXES)?;
+        }
         // `maintain` merges the segments of the full-text index, not a save (principle 1). Only when
         // 16 segments collect on one level does a save merge them.
         // Written only once: a write at each open would show as a change in each other process.
@@ -230,7 +333,10 @@ impl Store {
                 let d = opts.device.unwrap_or_else(|| u64::from_le_bytes(ItemId::new().0[8..].try_into().unwrap())) >> 1;
                 let d = d.max(1);
                 // A new store derives tags and open tasks on each save: no backfill (F024).
-                db.execute("INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', 1), ('derived', 1)", [d as i64])?;
+                db.execute(
+                    "INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', ?2), ('derived', 1), ('seq', 1)",
+                    params![d as i64, SCHEMA_VERSION],
+                )?;
                 d
             }
         };
@@ -240,7 +346,7 @@ impl Store {
         }
         let last: i64 = db.query_row(
             "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items WHERE state_ts > 0), 0),
-                        coalesce((SELECT max(ts) FROM flags), 0))",
+                        coalesce((SELECT max(ts) FROM flags), 0), coalesce((SELECT max(ts) FROM places), 0))",
             [],
             |r| r.get(0),
         )?;
@@ -265,6 +371,17 @@ impl Store {
     /// The largest timestamp that this store gave or received.
     pub fn last_ts(&self) -> u64 {
         self.hlc.last()
+    }
+
+    /// The version of the store: a number that grows with each change that sync sends. A local
+    /// change and a change from a different device both get the next version.
+    pub fn version(&self) -> Result<u64> {
+        Ok(self.db.prepare_cached("SELECT value FROM meta WHERE key='seq'")?.query_row([], |r| r.get::<_, i64>(0))? as u64)
+    }
+
+    /// The next version, for one change.
+    pub(crate) fn next_seq(&self) -> Result<i64> {
+        Ok(self.db.prepare_cached("UPDATE meta SET value=value+1 WHERE key='seq' RETURNING value")?.query_row([], |r| r.get(0))?)
     }
 
     /// Runs `f` in one transaction. Each change of `f` stays, or none does.
@@ -432,8 +549,9 @@ impl Store {
             let (parent, key) = s.key_for(pos, id)?;
             let stamp = s.hlc.now();
             let w = wall_ms(stamp.ts) as i64;
-            s.db.prepare_cached("INSERT INTO items(id, created, changed) VALUES(?1, ?2, ?2)")?
-                .execute(params![id, w])?;
+            let seq = s.next_seq()?;
+            s.db.prepare_cached("INSERT INTO items(id, created, changed, text_seq, text_own) VALUES(?1, ?2, ?2, ?3, ?3)")?
+                .execute(params![id, w, seq])?;
             let rowid = s.db.last_insert_rowid();
             let doc = LoroDoc::new();
             doc.set_peer_id(s.hlc.dev)?;
@@ -445,7 +563,8 @@ impl Store {
                 .execute(params![rowid, doc.export(ExportMode::Snapshot)?])?;
             s.cache(rowid, doc, 0);
             reindex(&s.db, rowid, text)?;
-            s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            let (from, to) = s.notes_of_move(id, parent)?;
+            s.apply_move(&MoveOp { stamp, item: id, parent, key, from, to }, None)?;
             s.touch_note(s.note_of(id)?, w)?;
             Ok(id)
         })
@@ -464,7 +583,8 @@ impl Store {
             }
             let stamp = s.hlc.now();
             let before = s.note_of(id)?;
-            s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            let (from, to) = s.notes_of_move(id, parent)?;
+            s.apply_move(&MoveOp { stamp, item: id, parent, key, from, to }, None)?;
             let w = wall_ms(stamp.ts) as i64;
             s.touch_note(before, w)?;
             s.touch_note(s.note_of(id)?, w)?;
@@ -504,7 +624,8 @@ impl Store {
                 _ => s.key_for(Position::LastIn(ItemId::ROOT), id)?,
             };
             let stamp = s.hlc.now();
-            s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            let (from, to) = s.notes_of_move(id, parent)?;
+            s.apply_move(&MoveOp { stamp, item: id, parent, key, from, to }, None)?;
             Ok(())
         })
     }
@@ -513,16 +634,9 @@ impl Store {
     pub fn moves_since(&self, since: u64) -> Result<Vec<MoveOp>> {
         let mut st = self
             .db
-            .prepare_cached("SELECT ts, dev, item, new_parent, new_key FROM moves WHERE ts>=?1 ORDER BY ts, dev")?;
+            .prepare_cached(&format!("SELECT {MOVE_COLUMNS} FROM moves WHERE ts>=?1 ORDER BY ts, dev"))?;
         let v = st
-            .query_map([since as i64], |r| {
-                Ok(MoveOp {
-                    stamp: Stamp { ts: r.get::<_, i64>(0)? as u64, dev: r.get::<_, i64>(1)? as u64 },
-                    item: r.get(2)?,
-                    parent: r.get(3)?,
-                    key: r.get(4)?,
-                })
-            })?
+            .query_map([since as i64], move_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)
     }
@@ -551,49 +665,46 @@ impl Store {
         };
         let tmax = new.iter().map(|o| o.stamp.ts).max().unwrap();
         let report = self.batch(|s| {
-            let local: Vec<(MoveOp, bool, Option<ItemId>, String)> = s
-                .db
-                .prepare_cached(
-                    "SELECT ts, dev, item, new_parent, new_key, applied, old_parent, old_key FROM moves
-                     WHERE ts>=?1 ORDER BY ts DESC, dev DESC",
-                )?
-                .query_map([tmin as i64], |r| {
-                    Ok((
-                        MoveOp {
-                            stamp: Stamp { ts: r.get::<_, i64>(0)? as u64, dev: r.get::<_, i64>(1)? as u64 },
-                            item: r.get(2)?,
-                            parent: r.get(3)?,
-                            key: r.get(4)?,
-                        },
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            {
-                let mut undo = s.db.prepare_cached("UPDATE items SET parent=?1, key=?2 WHERE id=?3")?;
-                for (op, applied, old_parent, old_key) in &local {
-                    if *applied {
-                        undo.execute(params![old_parent, old_key, op.item])?;
-                    }
-                }
-            }
-            s.db.execute("DELETE FROM moves WHERE ts>=?1", [tmin as i64])?;
-            let redone = local.len();
-            let mut all: Vec<MoveOp> = local.into_iter().map(|x| x.0).collect();
-            all.extend(new.iter().cloned());
-            all.sort_by_key(|o| o.stamp);
-            let mut skipped = 0;
-            for op in &all {
-                if !s.apply_move(op)? {
-                    skipped += 1;
-                }
-            }
+            let (redone, skipped) = s.replay(tmin, &new, &HashSet::new())?;
             Ok(MergeReport { received: new.len(), redone, skipped })
         })?;
         self.hlc.observe(tmax);
         Ok(report)
+    }
+
+    /// Writes the move log again from the timestamp `tmin`: takes back each move at or after
+    /// it, then applies in timestamp order the moves that were there, without those of `remove`,
+    /// and the moves of `new`. A move that was there keeps its version. Gives the number of
+    /// moves that were there and the number of moves that a cycle skipped. Call it in a batch.
+    pub(crate) fn replay(&mut self, tmin: u64, new: &[MoveOp], remove: &HashSet<Stamp>) -> Result<(usize, usize)> {
+        let local: Vec<(MoveOp, bool, Option<ItemId>, String, i64)> = self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {MOVE_COLUMNS}, applied, old_parent, old_key, seq FROM moves WHERE ts>=?1 ORDER BY ts DESC, dev DESC"
+            ))?
+            .query_map([tmin as i64], |r| Ok((move_row(r)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        {
+            let mut undo = self.db.prepare_cached("UPDATE items SET parent=?1, key=?2 WHERE id=?3")?;
+            for (op, applied, old_parent, old_key, _) in &local {
+                if *applied {
+                    undo.execute(params![old_parent, old_key, op.item])?;
+                }
+            }
+        }
+        self.db.execute("DELETE FROM moves WHERE ts>=?1", [tmin as i64])?;
+        let redone = local.len();
+        let mut all: Vec<(MoveOp, Option<i64>)> =
+            local.into_iter().filter(|x| !remove.contains(&x.0.stamp)).map(|x| (x.0, Some(x.4))).collect();
+        all.extend(new.iter().cloned().map(|op| (op, None)));
+        all.sort_by_key(|o| o.0.stamp);
+        let mut skipped = 0;
+        for (op, seq) in &all {
+            if !self.apply_move(op, *seq)? {
+                skipped += 1;
+            }
+        }
+        Ok((redone, skipped))
     }
 
     // ---------- text ----------
@@ -617,7 +728,7 @@ impl Store {
                 }
             }
             c.doc.commit();
-            s.persist(rowid)?;
+            s.persist(rowid, true)?;
             // The note gets the changed time of the item, which persist set if the text changed.
             let w: i64 = s.db.prepare_cached("SELECT changed FROM items WHERE rowid=?1")?.query_row([rowid], |r| r.get(0))?;
             s.touch_note(s.note_of(id)?, w)
@@ -639,12 +750,17 @@ impl Store {
 
     /// Merges text changes from another device into the text of an item.
     pub fn import_text(&mut self, id: ItemId, updates: &[u8]) -> Result<()> {
+        self.import_text_changed(id, updates).map(|_| ())
+    }
+
+    /// As `import_text`. True if the updates had a change that the store did not have.
+    pub(crate) fn import_text_changed(&mut self, id: ItemId, updates: &[u8]) -> Result<bool> {
         self.batch(|s| {
             let w = s.hlc.wall_now() as i64;
             s.ensure_row(id, w)?;
             let rowid = s.rowid(id)?;
             s.doc(rowid)?.doc.import(updates)?;
-            s.persist(rowid)
+            s.persist(rowid, false)
         })
     }
 
@@ -655,10 +771,11 @@ impl Store {
         self.batch(|s| {
             s.rowid(id)?;
             let stamp = s.hlc.now();
+            let seq = s.next_seq()?;
             s.db.prepare_cached(
-                "UPDATE items SET state=?1, state_ts=?2, state_dev=?3, changed=max(changed, ?4) WHERE id=?5",
+                "UPDATE items SET state=?1, state_ts=?2, state_dev=?3, changed=max(changed, ?4), state_seq=?6 WHERE id=?5",
             )?
-            .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id])?;
+            .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id, seq])?;
             s.touch_note(s.note_of(id)?, wall_ms(stamp.ts) as i64)?;
             Ok(())
         })
@@ -683,12 +800,18 @@ impl Store {
         self.hlc.check(stamp.ts)?;
         let n = self.batch(|s| {
             s.ensure_row(id, wall_ms(stamp.ts) as i64)?;
-            Ok(s.db
+            let n = s
+                .db
                 .prepare_cached(
                     "UPDATE items SET state=?1, state_ts=?2, state_dev=?3, changed=max(changed, ?4)
                      WHERE id=?5 AND (state_ts < ?2 OR (state_ts = ?2 AND state_dev < ?3))",
                 )?
-                .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id])?)
+                .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id])?;
+            if n > 0 {
+                let seq = s.next_seq()?;
+                s.db.prepare_cached("UPDATE items SET state_seq=?1 WHERE id=?2")?.execute(params![seq, id])?;
+            }
+            Ok(n)
         })?;
         self.hlc.observe(stamp.ts);
         Ok(n > 0)
@@ -708,6 +831,39 @@ impl Store {
                 None => return Ok(None),
             }
         }
+    }
+
+    /// The note that a change of an item belongs to: the note of the item, or for an item in the
+    /// trash the note that it came from, so that each move goes to the devices that have the
+    /// note. None for an item that was never in a note.
+    pub(crate) fn home(&self, id: ItemId) -> Result<Option<ItemId>> {
+        let mut st = self.db.prepare_cached("SELECT parent FROM items WHERE id=?1")?;
+        let mut cur = id;
+        loop {
+            match st.query_row([cur], |r| r.get::<_, Option<ItemId>>(0)).optional()?.flatten() {
+                Some(ItemId::ROOT) => return Ok(Some(cur)),
+                Some(ItemId::TRASH) => {
+                    return Ok(self
+                        .db
+                        .prepare_cached("SELECT note_from FROM moves WHERE item=?1 AND new_parent=?2 AND applied=1 ORDER BY ts DESC LIMIT 1")?
+                        .query_row(params![cur, ItemId::TRASH], |r| r.get::<_, Option<ItemId>>(0))
+                        .optional()?
+                        .flatten());
+                }
+                Some(p) => cur = p,
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// The note that an item leaves and the note that it goes into, for a move below `parent`.
+    fn notes_of_move(&self, item: ItemId, parent: ItemId) -> Result<(Option<ItemId>, Option<ItemId>)> {
+        let to = match parent {
+            ItemId::ROOT => Some(item),
+            ItemId::TRASH => None,
+            p => self.home(p)?,
+        };
+        Ok((self.home(item)?, to))
     }
 
     /// A local change of an item is a change of its note too, for the list of recent notes. A
@@ -799,7 +955,12 @@ impl Store {
     }
 
     /// Applies one move and writes it to the log. False if it was skipped because of a cycle.
-    fn apply_move(&mut self, op: &MoveOp) -> Result<bool> {
+    /// `seq` is the version of a move that was in the log before. A new move gets the next one.
+    fn apply_move(&mut self, op: &MoveOp, seq: Option<i64>) -> Result<bool> {
+        let seq = match seq {
+            Some(s) => s,
+            None => self.next_seq()?,
+        };
         let w = wall_ms(op.stamp.ts) as i64;
         self.ensure_row(op.item, w)?;
         self.ensure_row(op.parent, w)?;
@@ -814,7 +975,10 @@ impl Store {
                 .execute(params![op.parent, op.key, w, op.item])?;
         }
         self.db
-            .prepare_cached("INSERT INTO moves VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?
+            .prepare_cached(
+                "INSERT INTO moves(ts, dev, item, old_parent, old_key, new_parent, new_key, applied, seq, note_from, note_to)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?
             .execute(params![
                 op.stamp.ts as i64,
                 op.stamp.dev as i64,
@@ -823,7 +987,10 @@ impl Store {
                 old_key,
                 op.parent,
                 op.key,
-                !skip
+                !skip,
+                seq,
+                op.from,
+                op.to
             ])?;
         Ok(!skip)
     }
@@ -840,7 +1007,7 @@ impl Store {
     }
 
     /// The Loro document of an item, from the cache or from the store.
-    fn doc(&mut self, rowid: i64) -> Result<&mut Cached> {
+    pub(crate) fn doc(&mut self, rowid: i64) -> Result<&mut Cached> {
         if !self.docs.contains_key(&rowid) {
             let doc = LoroDoc::new();
             let snap: Option<Vec<u8>> = self
@@ -868,9 +1035,16 @@ impl Store {
         Ok(c)
     }
 
-    /// Writes the new changes of a document, its text, and the changed search chunks.
-    fn persist(&mut self, rowid: i64) -> Result<()> {
+    /// Writes the new changes of a document, its text, and the changed search chunks. `own` is
+    /// true for a change of this device. True if the document had a new change.
+    fn persist(&mut self, rowid: i64, own: bool) -> Result<bool> {
         let now = self.hlc.wall_now() as i64;
+        let new = self.docs.get(&rowid).expect("persist follows doc").doc.oplog_vv() != self.docs[&rowid].saved;
+        if new {
+            let seq = self.next_seq()?;
+            let sql = if own { "UPDATE items SET text_seq=?1, text_own=?1 WHERE rowid=?2" } else { "UPDATE items SET text_seq=?1 WHERE rowid=?2" };
+            self.db.prepare_cached(sql)?.execute(params![seq, rowid])?;
+        }
         let Store { db, docs, .. } = self;
         let c = docs.get_mut(&rowid).expect("persist follows doc");
         let vv = c.doc.oplog_vv();
@@ -891,8 +1065,22 @@ impl Store {
         if reindex(db, rowid, &text)? {
             db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE rowid=?2")?.execute(params![now, rowid])?;
         }
-        Ok(())
+        Ok(new)
     }
+}
+
+/// The columns of a move operation, for `move_row`.
+pub(crate) const MOVE_COLUMNS: &str = "ts, dev, item, new_parent, new_key, note_from, note_to";
+
+pub(crate) fn move_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MoveOp> {
+    Ok(MoveOp {
+        stamp: Stamp { ts: r.get::<_, i64>(0)? as u64, dev: r.get::<_, i64>(1)? as u64 },
+        item: r.get(2)?,
+        parent: r.get(3)?,
+        key: r.get(4)?,
+        from: r.get(5)?,
+        to: r.get(6)?,
+    })
 }
 
 /// Replaces the saved updates of a document with one snapshot.
@@ -909,7 +1097,7 @@ fn compact(db: &Connection, c: &mut Cached, rowid: i64) -> Result<()> {
 /// written and go through the full-text index. If a changed chunk has a character of a tag, a
 /// task, or code, the tags and the open-task mark of the item are derived again (F024). True if
 /// a chunk changed.
-fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
+pub(crate) fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
     let old: Vec<(i64, i64, String)> = db
         .prepare_cached("SELECT rowid, start, text FROM chunks WHERE item=?1")?
         .query_map([rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
