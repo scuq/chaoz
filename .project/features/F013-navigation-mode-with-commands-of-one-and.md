@@ -4,7 +4,7 @@ title: Navigation mode with commands of one and two letters
 status: planned
 phase: P02
 tags: [outliner]
-decisions: [ADR-004, ADR-008]
+decisions: [ADR-004, ADR-019, ADR-020]
 files: []
 ---
 

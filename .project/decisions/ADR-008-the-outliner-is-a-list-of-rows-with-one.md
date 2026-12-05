@@ -1,10 +1,10 @@
 ---
 id: ADR-008
 title: The outliner is a list of rows with one editor in each row, and two modes
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [app, outliner, editor]
-superseded_by:
+superseded_by: ADR-020
 files: [docs/principles.md]
 ---
 

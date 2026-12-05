@@ -4,8 +4,8 @@ title: Outline tree commands: add below, above, child, indent, outdent, move
 status: planned
 phase: P02
 tags: [outliner]
-decisions: [ADR-004, ADR-008]
-files: []
+decisions: [ADR-004, ADR-019, ADR-020]
+files: [app/Chaoz/Sources/ChaozApp/Outliner/, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/PaletteModel.swift, app/Chaoz/Tests/ChaozAppTests/OutlineCommandTests.swift, README.md]
 ---
 
 ## Goal

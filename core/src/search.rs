@@ -56,6 +56,9 @@ pub trait Search {
     fn search(&self, query: &str, opts: SearchOptions) -> Result<Vec<SearchHit>>;
     /// The items with the most recent changes, for an empty query.
     fn recent(&self, limit: usize) -> Result<Vec<ItemId>>;
+    /// The notes (the items right under the root) with the most recent changes, newest first. A
+    /// change of an item below a note counts for the note.
+    fn recent_notes(&self, limit: usize) -> Result<Vec<ItemId>>;
 }
 
 /// With this number of matching chunks or fewer, `Order::Auto` orders by relevance (bm25).
@@ -124,6 +127,16 @@ impl Search for Store {
             }
         }
         Ok(out)
+    }
+
+    fn recent_notes(&self, limit: usize) -> Result<Vec<ItemId>> {
+        // A local change of an item also sets the changed time of its note (Store::touch_note).
+        // The literal root id, so that SQLite uses the partial index items_notes.
+        let mut st = self.db.prepare_cached(
+            "SELECT id FROM items INDEXED BY items_notes WHERE parent = x'00000000000000000000000000000000' ORDER BY changed DESC LIMIT ?1",
+        )?;
+        let ids = st.query_map([limit as i64], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 }
 

@@ -1,4 +1,5 @@
 import AppKit
+import ChaozCore
 import ChaozEditor
 
 /// The list of rows of the outliner (F011): our own view, not NSOutlineView, which needs about
@@ -9,7 +10,7 @@ import ChaozEditor
 /// Only the rows on the screen have a view with an editor, and the views are used again.
 @MainActor
 final class RowList: NSView {
-    let root: OutlineNode
+    private(set) var root: OutlineNode
     let indent = 20.0
     /// A new view for a row, with its editor.
     var makeCell: () -> RowCell = { fatalError("set makeCell") }
@@ -18,6 +19,10 @@ final class RowList: NSView {
     /// The keys and the copy of the navigation mode.
     var onKey: ((NSEvent) -> Bool)?
     var onCopy: (() -> Void)?
+    /// Done items and their branches do not show (F016).
+    var hidesDone = false
+    /// A double-click on a row: edit it (ADR-020).
+    var onDoubleClick: ((Int, NSEvent) -> Void)?
 
     private(set) var rows: [OutlineNode] = []
     private(set) var depths: [Int] = []
@@ -47,6 +52,17 @@ final class RowList: NSView {
     func row(of n: OutlineNode) -> Int? { index[ObjectIdentifier(n)] }
     func cell(at row: Int) -> RowCell? { node(at: row).flatMap { shown[ObjectIdentifier($0)] } }
     func cell(of n: OutlineNode) -> RowCell? { shown[ObjectIdentifier(n)] }
+    /// All views of rows, shown or in the pool: for a change of the theme or the reading settings.
+    var allCells: [RowCell] { Array(shown.values) + pool }
+
+    /// Shows a new tree, read again from the store: all views go back to the pool.
+    func reset(root r: OutlineNode) {
+        for c in shown.values { recycle(c) }
+        shown = [:]
+        selection = []
+        root = r
+        rebuild()
+    }
 
     // MARK: Rows and positions
 
@@ -56,6 +72,7 @@ final class RowList: NSView {
         depths.removeAll(keepingCapacity: true)
         func walk(_ n: OutlineNode, _ depth: Int) {
             for c in n.children {
+                if hidesDone, c.state == .done { continue }
                 rows.append(c)
                 depths.append(depth)
                 if c.expanded { walk(c, depth + 1) }
@@ -260,6 +277,10 @@ final class RowList: NSView {
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
         let i = row(atY: convert(e.locationInWindow, from: nil).y)
+        if e.clickCount == 2, !e.modifierFlags.contains(.shift) {
+            onDoubleClick?(i, e)
+            return
+        }
         if e.modifierFlags.contains(.shift) {
             select(IndexSet(integersIn: min(anchor, i)...max(anchor, i)), anchor: anchor)
         } else {
@@ -282,7 +303,16 @@ final class RowCell: NSView {
     let editor: TextKit2Editor
     private(set) var node: OutlineNode?
     var onToggle: ((OutlineNode) -> Void)?
+    /// A click on the box of a task.
+    var onCheck: ((OutlineNode) -> Void)?
     private let marker = NSButton()
+    private let check = NSButton()
+    private var shownState: TaskState?
+    static let checkWidth = 20.0
+    private static let boxes: [NSImage?] = [
+        NSImage(systemSymbolName: "square", accessibilityDescription: "Open task")?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular)),
+        NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: "Done task")?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular)),
+    ]
     private var selected = false
     private var markerKind = -1
     /// A bullet, an open branch, a closed branch: made once, because a symbol image is slow to make.
@@ -302,6 +332,14 @@ final class RowCell: NSView {
         marker.action = #selector(toggle)
         marker.frame = NSRect(x: 0, y: 4, width: 16, height: 16)
         addSubview(marker)
+        check.isBordered = false
+        check.imagePosition = .imageOnly
+        check.contentTintColor = Noir.secondaryText
+        check.target = self
+        check.action = #selector(checked)
+        check.frame = NSRect(x: Self.textX, y: 4, width: 16, height: 16)
+        check.isHidden = true
+        addSubview(check)
         editor.view.frame = NSRect(x: Self.textX, y: 0, width: 400 - Self.textX, height: 24)
         editor.view.autoresizingMask = [.width, .height]
         addSubview(editor.view)
@@ -310,6 +348,17 @@ final class RowCell: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
+
+    /// A click on a row that is not in the edit goes to the list, which selects the row; only the
+    /// row in the edit takes clicks in its text (ADR-020).
+    override func hitTest(_ p: NSPoint) -> NSView? {
+        guard let v = super.hitTest(p) else { return nil }
+        if v === marker || v === check { return v }
+        if let fr = window?.firstResponder as? NSView, fr.isDescendant(of: editor.view) || fr === editor.view { return v }
+        return self
+    }
+
+    override func mouseDown(with e: NSEvent) { superview?.mouseDown(with: e) }
 
     /// Shows the item. An editor that shows the item keeps its cursor and undo, unless `force`.
     func bind(_ n: OutlineNode, force: Bool = false) {
@@ -327,24 +376,57 @@ final class RowCell: NSView {
             marker.image = Self.markers[kind]
             marker.isEnabled = children
         }
+        let state = node?.state ?? .none
+        if state != shownState {
+            shownState = state
+            check.isHidden = state == .none
+            check.image = Self.boxes[state == .done ? 1 : 0]
+            check.contentTintColor = state == .done ? Noir.bloodRed : Noir.secondaryText
+            editor.view.alphaValue = state == .done ? 0.45 : 1
+            let x = Self.textX + (state == .none ? 0 : Self.checkWidth)
+            editor.view.frame = NSRect(x: x, y: 0, width: bounds.width - x, height: bounds.height)
+        }
+    }
+
+    /// The bullet or triangle and the box stand at the middle of the capital letters of the first
+    /// line, at each text size.
+    override func layout() {
+        super.layout()
+        let mid = firstLineMid()
+        marker.frame.origin.y = (mid - marker.frame.height / 2).rounded()
+        check.frame.origin.y = (mid - check.frame.height / 2).rounded()
+    }
+
+    private func firstLineMid() -> Double {
+        guard let tv = editor.view as? NSTextView, let lm = tv.textLayoutManager,
+              let f = lm.textLayoutFragment(for: lm.documentRange.location),
+              let line = f.textLineFragments.first else { return 12 }
+        // The middle of the capital letters: the baseline less half the cap height.
+        let font = (tv.textStorage?.length ?? 0) > 0
+            ? tv.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+            : tv.typingAttributes[.font] as? NSFont
+        let top = editor.view.frame.minY + tv.textContainerInset.height + f.layoutFragmentFrame.minY + line.typographicBounds.minY
+        guard let font else { return top + line.typographicBounds.height / 2 }
+        return top + line.glyphOrigin.y - font.capHeight / 2
     }
 
     @objc private func toggle() { if let n = node { onToggle?(n) } }
+    @objc private func checked() { if let n = node { onCheck?(n) } }
 
     override func draw(_ dirtyRect: NSRect) {
+        // The selection is a bar of Blood Red only: the row keeps its background.
         guard selected else { return }
         let r = bounds.insetBy(dx: 0, dy: 1)
-        Noir.selectedRow.setFill()
-        NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
         Noir.bloodRed.setFill()
-        NSRect(x: r.minX, y: r.minY + 4, width: 3, height: r.height - 8).fill()
+        // On the middle of the first line, as the bullet; with more lines, as high as the text.
+        let top = max(r.minY, firstLineMid() - 9)
+        NSRect(x: r.minX, y: top, width: 3, height: max(18, r.height - 2 * (top - r.minY))).fill()
     }
 
     /// The height of the text at the width of the row.
     func textHeight() -> Double {
-        if editor.view.frame.width != bounds.width - Self.textX {
-            editor.view.frame.size.width = bounds.width - Self.textX
-        }
+        let w = bounds.width - editor.view.frame.minX
+        if editor.view.frame.width != w { editor.view.frame.size.width = w }
         return Self.height(of: editor)
     }
 

@@ -4,7 +4,7 @@ title: Paste as a hierarchy, export to OPML and Markdown
 status: planned
 phase: P02
 tags: [outliner]
-decisions: [ADR-004, ADR-008]
+decisions: [ADR-004, ADR-019, ADR-020]
 files: []
 ---
 

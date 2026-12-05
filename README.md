@@ -54,10 +54,35 @@ Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new not
 with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
 when its window closes, so the keys work; click the icon in the Dock to show the window.
 
-Window › Outliner Spike opens the outliner spike of F011 on its own store of 10,000 items
-(`outline-spike.db` next to the store; the first open makes the items). Escape selects the item
-and starts the navigation mode; Return types again. The window subtitle shows the time of the last
-command.
+View › Outline (⇧⌘O) shows the outline of the note: the note text is the title row, and its
+items follow. The same key shows the text again. Each note keeps its mode. The keys work like
+Checkvist (ADR-020). The outline opens in the command mode: an item is selected, a click selects,
+and keys are commands.
+
+| Command mode | Key |
+|---|---|
+| Add an item below, above, as a child (and edit it) | Return, ⌥Return, ⇧Return |
+| Edit the item | F2, e e, double-click |
+| Select; select more | ↑ ↓; ⇧↑ ⇧↓ |
+| Collapse, expand; to a depth; all | ← →; 1–9; 0 |
+| Indent, outdent | Tab, ⇧Tab |
+| Move up, down (also into the parent above or below) | ⇧⌘↑, ⇧⌘↓ |
+| Move to the top, the end of the level | ⌥⇧⌘↑, ⌥⇧⌘↓ |
+| Move to the trash (no undo yet) | Delete |
+| Make a task, or a plain item again | ⇧⌘T |
+| Mark done, or open again | Space, ⌘↩, a click on the box |
+| Copy as Markdown | ⌘C |
+| Open the item as a note | ⌘O |
+
+In the edit, Return ends the edit. In an item that Return added, Return adds the next item; Return
+or Escape in an empty one stops. Escape ends the edit, ⇧Return makes a new line, ⌥Return splits
+the item, and Tab and ⇧Tab indent and outdent. Return on the title row in the command mode adds the
+first item. The Outline menu has these commands too; its move keys work only while an outline
+shows. View › Back to the Outline (⌘[) opens the outline of the parent of a note. A match of the
+search in an item of an outline opens that outline, with the match selected. Outline › Lines to
+Items makes an item of each line of the note text after the first; the indentation gives the
+hierarchy.
+Outline › Hide Done Items hides done items in each outline, until you turn it off.
 
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.

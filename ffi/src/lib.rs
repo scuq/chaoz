@@ -117,6 +117,15 @@ pub enum TextChange {
 }
 
 /// An item as the store holds it now.
+/// An item of a subtree: its id, its parent, and its text.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TreeItem {
+    pub id: String,
+    pub parent: String,
+    pub text: String,
+    pub state: TaskState,
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Item {
     pub id: String,
@@ -254,6 +263,16 @@ impl ChaozStore {
         })
     }
 
+    /// Each item below `id`, depth first in the order of the outline (F018).
+    pub fn subtree(&self, id: String) -> Result<Vec<TreeItem>> {
+        Ok(self
+            .lock()
+            .subtree(self::id(&id)?)?
+            .into_iter()
+            .map(|(i, p, text, state)| TreeItem { id: i.to_string(), parent: p.to_string(), text, state: state.into() })
+            .collect())
+    }
+
     /// The children of an item, in order.
     pub fn children(&self, parent: String) -> Result<Vec<String>> {
         Ok(self.lock().children(id(&parent)?)?.into_iter().map(|i| i.to_string()).collect())
@@ -361,6 +380,16 @@ impl ChaozStore {
     /// The items with the most recent changes.
     pub fn recent(&self, limit: u32) -> Result<Vec<String>> {
         Ok(self.lock().recent(limit as usize)?.into_iter().map(|i| i.to_string()).collect())
+    }
+
+    /// The note of an item: its ancestor right under the root, or the item if it is a note.
+    pub fn note_of(&self, id: String) -> Result<Option<String>> {
+        Ok(self.lock().note_of(self::id(&id)?)?.map(|i| i.to_string()))
+    }
+
+    /// The notes with the most recent changes, also of their items; for the note list.
+    pub fn recent_notes(&self, limit: u32) -> Result<Vec<String>> {
+        Ok(self.lock().recent_notes(limit as usize)?.into_iter().map(|i| i.to_string()).collect())
     }
 
     /// Call when the user is idle, for example after 2 seconds with no typing (ADR-013).

@@ -86,3 +86,21 @@ fn newest_order_and_recent_items() {
     assert!(recent.contains(&ids[3]));
     assert!(found(&s, "").is_empty());
 }
+
+#[test]
+fn recent_notes_count_the_changes_of_their_items() {
+    let (_d, mut s) = store();
+    let a = s.create(LastIn(ItemId::ROOT), "note a").unwrap();
+    let b = s.create(LastIn(ItemId::ROOT), "note b").unwrap();
+    let a1 = s.create(LastIn(a), "item of a").unwrap();
+    let a11 = s.create(LastIn(a1), "deeper item of a").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    s.save_text(b, TextChange::Replace("note b changed")).unwrap();
+    assert_eq!(s.recent_notes(10).unwrap(), [b, a], "only notes, each once");
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    s.save_text(a11, TextChange::Replace("deeper item changed")).unwrap();
+    assert_eq!(s.recent_notes(10).unwrap(), [a, b], "a change of an item moves its note up");
+    s.delete(b).unwrap();
+    assert_eq!(s.recent_notes(10).unwrap(), [a], "not the trash");
+    assert_eq!(s.recent_notes(1).unwrap(), [a]);
+}

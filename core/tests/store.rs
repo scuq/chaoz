@@ -137,3 +137,28 @@ fn the_newest_state_wins() {
     let far = Stamp { ts: (1_000_000 + 10 + chaoz_core::MAX_AHEAD_MS + 1_000) << 16, dev: 1 };
     assert!(matches!(d.s.merge_state(id, State::Done, far), Err(Error::ClockAhead { .. })));
 }
+
+#[test]
+fn the_subtree_comes_depth_first_in_the_order_of_the_outline() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(dir.path().join("s.db")).unwrap();
+    let note = s.create(LastIn(ItemId::ROOT), "note").unwrap();
+    let a = s.create(LastIn(note), "a").unwrap();
+    let b = s.create(LastIn(note), "b").unwrap();
+    let a1 = s.create(LastIn(a), "a1").unwrap();
+    let a2 = s.create(LastIn(a), "a2").unwrap();
+    s.create(LastIn(a2), "a2x").unwrap();
+    s.create(FirstIn(note), "first").unwrap();
+    s.create(LastIn(ItemId::ROOT), "other note").unwrap();
+    let t = s.subtree(note).unwrap();
+    let texts: Vec<&str> = t.iter().map(|(_, _, t, _)| t.as_str()).collect();
+    assert_eq!(texts, ["first", "a", "a1", "a2", "a2x", "b"]);
+    assert_eq!(t[1].1, note);
+    assert_eq!(t[2].1, a);
+    assert_eq!(t[4].1, a2);
+    assert_eq!(t[5].0, b);
+    assert!(s.subtree(b).unwrap().is_empty());
+    s.set_state(a1, State::Done).unwrap();
+    assert_eq!(s.subtree(note).unwrap()[2].3, State::Done, "the task state comes with the item");
+    assert_eq!(s.subtree(note).unwrap()[1].3, State::None);
+}

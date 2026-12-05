@@ -62,24 +62,77 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Hide Markdown Characters", action: #selector(AppDelegate.toggleHideMarkdown(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .shift]
+        // F018: the outline of the note, and back from an item to the outline of its parent.
+        view.addItem(withTitle: "Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
+            .keyEquivalentModifierMask = [.command, .shift]
+        view.addItem(withTitle: "Back to the Outline", action: #selector(AppDelegate.backToOutline(_:)), keyEquivalent: "[")
+        view.addItem(.separator())
         view.addItem(withTitle: "Bigger Text", action: #selector(AppDelegate.bigger(_:)), keyEquivalent: "+")
         view.addItem(withTitle: "Smaller Text", action: #selector(AppDelegate.smaller(_:)), keyEquivalent: "-")
         add(view, to: main)
 
+        // F012: the tree commands. Only the outline mode has these actions (OutlineView). A menu
+        // item that is off still takes its key, so the items have their keys only while the outline
+        // shows in the key window (setOutlineKeys); in the text of a note the keys stay with the editor.
+        let outline = NSMenu(title: "Outline")
+        func key(_ title: String, _ action: Selector, _ k: String, _ mods: NSEvent.ModifierFlags) {
+            outline.addItem(withTitle: title, action: action, keyEquivalent: "").representedObject = OutlineKey(key: k, modifiers: mods)
+        }
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        // The add keys are Return keys of the command mode (ADR-020), not menu keys: while the
+        // user types, Return belongs to the text.
+        outline.addItem(withTitle: "Add Item Below (Return)", action: #selector(OutlineView.addItemBelow(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Add Item Above (Option-Return)", action: #selector(OutlineView.addItemAbove(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Add Child (Shift-Return)", action: #selector(OutlineView.addChild(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Edit Item (F2, e e)", action: #selector(OutlineView.editItem(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Delete Item (Delete)", action: #selector(OutlineView.deleteItems(_:)), keyEquivalent: "")
+        outline.addItem(.separator())
+        // F016: Format › Task (Command-Shift-T) makes the item a task, Format › Done / Open toggles it.
+        outline.addItem(withTitle: "Done or Open (Space)", action: #selector(OutlineView.toggleDoneItems(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Hide Done Items", action: #selector(OutlineView.toggleHideDone(_:)), keyEquivalent: "")
+        outline.addItem(.separator())
+        outline.addItem(withTitle: "Indent (Tab)", action: #selector(OutlineView.indentItems(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Outdent (Shift-Tab)", action: #selector(OutlineView.outdentItems(_:)), keyEquivalent: "")
+        outline.addItem(.separator())
+        key("Move Up", #selector(OutlineView.moveItemUp(_:)), up, [.command, .shift])
+        key("Move Down", #selector(OutlineView.moveItemDown(_:)), down, [.command, .shift])
+        key("Move to the Top of the Level", #selector(OutlineView.moveItemToTop(_:)), up, [.command, .shift, .option])
+        key("Move to the End of the Level", #selector(OutlineView.moveItemToEnd(_:)), down, [.command, .shift, .option])
+        outline.addItem(.separator())
+        key("Open as Note", #selector(OutlineView.openAsNote(_:)), "o", [.command])
+        outline.addItem(withTitle: "Lines to Items", action: #selector(OutlineView.linesToItems(_:)), keyEquivalent: "")
+        add(outline, to: main)
+
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(.separator())
-        // F011: the spike of the outliner, on its own store of 10,000 items.
-        window.addItem(withTitle: "Outliner Spike", action: #selector(AppDelegate.openOutlinerSpike(_:)), keyEquivalent: "")
         add(window, to: main)
         NSApplication.shared.windowsMenu = window
         return main
     }
 
     @MainActor
+    /// Gives the items of the Outline menu their keys, or takes the keys away.
+    static func setOutlineKeys(_ on: Bool, in main: NSMenu? = NSApp.mainMenu) {
+        for item in main?.item(withTitle: "Outline")?.submenu?.items ?? [] {
+            guard let k = item.representedObject as? OutlineKey else { continue }
+            item.keyEquivalent = on ? k.key : ""
+            item.keyEquivalentModifierMask = on ? k.modifiers : []
+        }
+    }
+
     private static func add(_ menu: NSMenu, to main: NSMenu) {
         let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
         item.submenu = menu
         main.addItem(item)
+    }
+}
+
+/// The key of an item of the Outline menu while the outline shows in the key window.
+final class OutlineKey: NSObject {
+    let key: String
+    let modifiers: NSEvent.ModifierFlags
+    init(key: String, modifiers: NSEvent.ModifierFlags) {
+        self.key = key
+        self.modifiers = modifiers
     }
 }

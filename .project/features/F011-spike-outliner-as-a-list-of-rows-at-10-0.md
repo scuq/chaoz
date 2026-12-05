@@ -5,7 +5,7 @@ status: done
 phase: P02
 tags: [app, outliner, spike]
 decisions: [ADR-008, ADR-019]
-files: [app/Chaoz/Sources/ChaozApp/Outliner/, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Tests/ChaozAppTests/OutlinerSpikeTests.swift, app/ChaozEditor/Sources/ChaozEditor/TextKit2Editor.swift, README.md]
+files: [app/Chaoz/Sources/ChaozApp/Outliner/, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Tests/ChaozAppTests/OutlinerTests.swift, app/ChaozEditor/Sources/ChaozEditor/TextKit2Editor.swift, README.md]
 ---
 
 ## Goal

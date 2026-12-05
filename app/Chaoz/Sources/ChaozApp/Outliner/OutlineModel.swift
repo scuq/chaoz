@@ -14,10 +14,13 @@ final class OutlineNode {
     var estimate: Double?
     /// The children show.
     var expanded = true
+    /// Not a task, an open task, or a done task (F016).
+    var state: TaskState
 
-    init(id: String, text: String) {
+    init(id: String, text: String, state: TaskState = .none) {
         self.id = id
         self.text = text
+        self.state = state
     }
 
     var index: Int { parent?.children.firstIndex { $0 === self } ?? 0 }
@@ -39,27 +42,33 @@ struct OutlinePlace: Equatable {
     static func == (a: OutlinePlace, b: OutlinePlace) -> Bool { a.parent === b.parent && a.index == b.index }
 }
 
-/// The outline of the items under the root, and its structure commands on the store. Each
+/// The outline of a note (F018): the note is the first row, and its children follow. The
+/// commands never move an item out of the note and never add an item next to it, which would
+/// make a new note. Each
 /// command changes the store first, then the copy, and gives the view what moved.
 @MainActor
 final class OutlineModel {
     let store: ChaozStore
-    let root: OutlineNode
+    /// The note: the first row. Its children are the outline.
+    let note: OutlineNode
+    /// Holds the note as its only child, for the list of rows; not an item of the store.
+    let container = OutlineNode(id: "", text: "")
     private(set) var byId: [String: OutlineNode] = [:]
 
-    init(store: ChaozStore) throws {
+    /// Loads the note and all items below it with one call of the core.
+    init(store: ChaozStore, note id: String) throws {
         self.store = store
-        root = OutlineNode(id: rootId(), text: "")
-        try load(root)
-    }
-
-    private func load(_ node: OutlineNode) throws {
-        byId[node.id] = node
-        for id in try store.children(parent: node.id) {
-            let child = OutlineNode(id: id, text: try store.get(id: id).text)
-            child.parent = node
-            node.children.append(child)
-            try load(child)
+        let item = id == rootId() ? nil : try store.get(id: id)
+        note = OutlineNode(id: id, text: item?.text ?? "", state: item?.state ?? .none)
+        note.parent = container
+        container.children = [note]
+        byId[id] = note
+        for t in try store.subtree(id: id) {
+            let n = OutlineNode(id: t.id, text: t.text, state: t.state)
+            guard let p = byId[t.parent] else { continue }
+            n.parent = p
+            p.children.append(n)
+            byId[t.id] = n
         }
     }
 
@@ -67,7 +76,7 @@ final class OutlineModel {
 
     /// The item becomes the last child of the sibling above it. Nil if there is no sibling above.
     func indent(_ n: OutlineNode) throws -> (from: OutlinePlace, to: OutlinePlace)? {
-        guard let p = n.previousSibling, let old = n.parent else { return nil }
+        guard n !== note, let p = n.previousSibling, let old = n.parent else { return nil }
         try store.moveItem(id: n.id, position: .lastIn(parent: p.id))
         let from = OutlinePlace(parent: old, index: n.index)
         old.children.remove(at: from.index)
@@ -78,7 +87,7 @@ final class OutlineModel {
 
     /// The item moves after its parent. Nil for a top-level item.
     func outdent(_ n: OutlineNode) throws -> (from: OutlinePlace, to: OutlinePlace)? {
-        guard let q = n.parent, let g = q.parent else { return nil }
+        guard let q = n.parent, q !== note, let g = q.parent else { return nil }
         try store.moveItem(id: n.id, position: .after(sibling: q.id))
         let from = OutlinePlace(parent: q, index: n.index)
         q.children.remove(at: from.index)
@@ -90,7 +99,7 @@ final class OutlineModel {
 
     /// The item and its branch move one place up or down among the siblings.
     func move(_ n: OutlineNode, down: Bool) throws -> (from: OutlinePlace, to: OutlinePlace)? {
-        guard let p = n.parent, let other = down ? n.nextSibling : n.previousSibling else { return nil }
+        guard n !== note, let p = n.parent, let other = down ? n.nextSibling : n.previousSibling else { return nil }
         try store.moveItem(id: n.id, position: down ? .after(sibling: other.id) : .before(sibling: other.id))
         let from = OutlinePlace(parent: p, index: n.index)
         p.children.remove(at: from.index)
@@ -99,9 +108,59 @@ final class OutlineModel {
         return (from, to)
     }
 
+    enum AddPlace { case below, above, child }
+
+    /// A new empty item below or above the item, or as its first child; with no item, the last
+    /// child of the note. Below or above the note is its first child. One create operation.
+    func add(_ place: AddPlace, to n: OutlineNode?) throws -> OutlineNode {
+        let place = n === note ? .child : place
+        let position: Position
+        let parent: OutlineNode, index: Int
+        switch (place, n) {
+        case (_, nil):
+            position = .lastIn(parent: note.id); parent = note; index = note.children.count
+        case (.below, let n?):
+            position = .after(sibling: n.id); parent = n.parent!; index = n.index + 1
+        case (.above, let n?):
+            position = .before(sibling: n.id); parent = n.parent!; index = n.index
+        case (.child, let n?):
+            position = .firstIn(parent: n.id); parent = n; index = 0
+        }
+        let id = try store.create(position: position, text: "")
+        let new = OutlineNode(id: id, text: "")
+        byId[id] = new
+        new.parent = parent
+        parent.children.insert(new, at: index)
+        return new
+    }
+
+    /// One step up or down at the same depth: past the sibling above or below, or at the edge of
+    /// the level into the end of the parent above or the start of the parent below. One move
+    /// operation. Nil at the top or the end of the outline.
+    func step(_ n: OutlineNode, down: Bool) throws -> Bool {
+        guard n !== note else { return false }
+        if (down ? n.nextSibling : n.previousSibling) != nil { return try move(n, down: down) != nil }
+        guard let p = n.parent, p !== note, let target = down ? p.nextSibling : p.previousSibling else { return false }
+        try store.moveItem(id: n.id, position: down ? .firstIn(parent: target.id) : .lastIn(parent: target.id))
+        p.children.remove(at: n.index)
+        if down { target.children.insert(n, at: 0) } else { target.children.append(n) }
+        n.parent = target
+        return true
+    }
+
+    /// To the top or the end of its level. One move operation; false if it is there already.
+    func moveToEdge(_ n: OutlineNode, down: Bool) throws -> Bool {
+        guard n !== note, let p = n.parent, (down ? n.nextSibling : n.previousSibling) != nil else { return false }
+        try store.moveItem(id: n.id, position: down ? .lastIn(parent: p.id) : .firstIn(parent: p.id))
+        p.children.remove(at: n.index)
+        if down { p.children.append(n) } else { p.children.insert(n, at: 0) }
+        return true
+    }
+
     /// Splits the item at `at` (UTF-16). The text after it becomes a new item: the first child if
     /// the item shows children, else the next sibling.
     func split(_ n: OutlineNode, at: Int, intoChildren: Bool) throws -> (node: OutlineNode, place: OutlinePlace) {
+        let intoChildren = intoChildren || n === note
         let s = n.text as NSString
         let head = s.substring(to: at), tail = s.substring(from: at)
         if !tail.isEmpty {
@@ -140,6 +199,72 @@ final class OutlineModel {
         return (removed, caret)
     }
 
+    /// Lines to Items: each line of the note text after the first becomes an item, before the
+    /// children that are there. The indentation (a tab or two spaces for each level) gives the
+    /// hierarchy, and a list marker (-, *, +) goes away. The note keeps its first line. Gives the
+    /// new items; none if the note has one line.
+    @discardableResult
+    func linesToItems() throws -> [OutlineNode] {
+        let lines = note.text.components(separatedBy: "\n")
+        guard lines.count > 1 else { return [] }
+        var made: [OutlineNode] = []
+        // The open items of each level, with the width of their indentation.
+        var stack: [(width: Int, node: OutlineNode)] = []
+        var lastTop: OutlineNode?
+        for line in lines.dropFirst() {
+            var width = 0
+            var rest = Substring(line)
+            while let c = rest.first, c == " " || c == "\t" {
+                width += c == "\t" ? 2 : 1
+                rest = rest.dropFirst()
+            }
+            for marker in ["- ", "* ", "+ "] where rest.hasPrefix(marker) {
+                rest = rest.dropFirst(marker.count)
+                break
+            }
+            let text = String(rest).trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else { continue }
+            while let top = stack.last, top.width >= width { stack.removeLast() }
+            let parent = stack.last?.node ?? note
+            let position: Position
+            let index: Int
+            if parent === note {
+                position = lastTop.map { .after(sibling: $0.id) } ?? .firstIn(parent: note.id)
+                index = lastTop.map { $0.index + 1 } ?? 0
+            } else {
+                position = .lastIn(parent: parent.id)
+                index = parent.children.count
+            }
+            let id = try store.create(position: position, text: text)
+            let n = OutlineNode(id: id, text: text)
+            byId[id] = n
+            n.parent = parent
+            parent.children.insert(n, at: index)
+            if parent === note { lastTop = n }
+            stack.append((width, n))
+            made.append(n)
+        }
+        let first = lines[0]
+        try store.saveText(id: note.id, change: .replace(text: first))
+        note.text = first
+        return made
+    }
+
+    /// The task state of the item: one operation of the store.
+    func setState(_ n: OutlineNode, _ state: TaskState) throws {
+        try store.setState(id: n.id, state: state)
+        n.state = state
+    }
+
+    /// The item and its branch go to the trash. Never the note.
+    func remove(_ n: OutlineNode) throws {
+        guard n !== note, let p = n.parent else { return }
+        try store.delete(id: n.id)
+        p.children.remove(at: n.index)
+        func forget(_ x: OutlineNode) { byId[x.id] = nil; x.children.forEach(forget) }
+        forget(n)
+    }
+
     /// The text of the item changed in the editor.
     func save(_ n: OutlineNode, _ changes: [TextSplice], text: String) throws {
         for c in changes {
@@ -156,9 +281,10 @@ final class OutlineModel {
 
     // MARK: Test outline
 
-    /// 100 top-level items, each with 9 children with 10 children each: 10,000 items. About one
-    /// item in 20 is long enough to wrap.
-    static func generate(in store: ChaozStore, seed: UInt64 = 7) throws {
+    /// A note with 100 items, each with 9 children with 10 children each: 10,000 items below the
+    /// note. About one item in 20 is long enough to wrap. Gives the id of the note.
+    @discardableResult
+    static func generate(in store: ChaozStore, topics: Int = 100, seed: UInt64 = 7) throws -> String {
         var rng = seed
         func next() -> UInt64 {
             rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -170,12 +296,14 @@ final class OutlineModel {
             let n = next() % 20 == 0 ? 40 : 2 + Int(next() % 6)
             return (0..<n).map { _ in words[Int(next() % UInt64(words.count))] }.joined(separator: " ")
         }
-        for t in 0..<100 {
-            let top = try store.create(position: .lastIn(parent: rootId()), text: "Topic \(t + 1): " + text())
+        let note = try store.create(position: .lastIn(parent: rootId()), text: "Outline of \(topics * 100) items")
+        for t in 0..<topics {
+            let top = try store.create(position: .lastIn(parent: note), text: "Topic \(t + 1): " + text())
             for _ in 0..<9 {
                 let mid = try store.create(position: .lastIn(parent: top), text: text())
                 for _ in 0..<10 { _ = try store.create(position: .lastIn(parent: mid), text: text()) }
             }
         }
+        return note
     }
 }

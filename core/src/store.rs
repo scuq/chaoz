@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS items(
     changed INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS items_parent ON items(parent, key, id);
 CREATE INDEX IF NOT EXISTS items_changed ON items(changed);
+-- The notes (the items under the root) by their last change, for the note list.
+CREATE INDEX IF NOT EXISTS items_notes ON items(changed) WHERE parent = x'00000000000000000000000000000000';
 -- Only items with a task state. Open reads the clock from it, not from a scan of each item.
 CREATE INDEX IF NOT EXISTS items_state_ts ON items(state_ts) WHERE state_ts > 0;
 CREATE TABLE IF NOT EXISTS moves(
@@ -374,6 +376,36 @@ impl Store {
         Ok(v)
     }
 
+    /// Each item below `id`, depth first in the order of the outline, with its parent and its text.
+    /// One call for the outline of a note (F018); one indexed query for each item.
+    pub fn subtree(&self, id: ItemId) -> Result<Vec<(ItemId, ItemId, String, State)>> {
+        let mut st = self.db.prepare_cached(
+            "SELECT id, (SELECT group_concat(text, '' ORDER BY start) FROM chunks WHERE item=items.rowid), state
+             FROM items WHERE parent=?1 ORDER BY key, id",
+        )?;
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        // The children of each item come right after it: walk with a stack in reverse order.
+        let mut pending: Vec<(ItemId, ItemId, String, State)> = Vec::new();
+        while let Some(parent) = stack.pop() {
+            if parent != id {
+                let entry = pending.pop().expect("an entry for each item on the stack");
+                debug_assert_eq!(entry.0, parent);
+                out.push(entry);
+            }
+            let kids = st
+                .query_map([parent], |r| {
+                    Ok((r.get::<_, ItemId>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), State::from_i64(r.get(2)?)))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (k, t, state) in kids.into_iter().rev() {
+                stack.push(k);
+                pending.push((k, parent, t, state));
+            }
+        }
+        Ok(out)
+    }
+
     /// True if the item is in the trash, also below a deleted item.
     pub fn in_trash(&self, id: ItemId) -> Result<bool> {
         Ok(id != ItemId::TRASH && self.is_ancestor(ItemId::TRASH, id)?)
@@ -410,6 +442,7 @@ impl Store {
             s.cache(rowid, doc, 0);
             reindex(&s.db, rowid, text)?;
             s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            s.touch_note(s.note_of(id)?, w)?;
             Ok(id)
         })
     }
@@ -426,7 +459,11 @@ impl Store {
                 return Err(Error::Cycle(id));
             }
             let stamp = s.hlc.now();
+            let before = s.note_of(id)?;
             s.apply_move(&MoveOp { stamp, item: id, parent, key })?;
+            let w = wall_ms(stamp.ts) as i64;
+            s.touch_note(before, w)?;
+            s.touch_note(s.note_of(id)?, w)?;
             Ok(())
         })
     }
@@ -576,7 +613,10 @@ impl Store {
                 }
             }
             c.doc.commit();
-            s.persist(rowid)
+            s.persist(rowid)?;
+            // The note gets the changed time of the item, which persist set if the text changed.
+            let w: i64 = s.db.prepare_cached("SELECT changed FROM items WHERE rowid=?1")?.query_row([rowid], |r| r.get(0))?;
+            s.touch_note(s.note_of(id)?, w)
         })
     }
 
@@ -615,6 +655,7 @@ impl Store {
                 "UPDATE items SET state=?1, state_ts=?2, state_dev=?3, changed=max(changed, ?4) WHERE id=?5",
             )?
             .execute(params![state as u8, stamp.ts as i64, stamp.dev as i64, wall_ms(stamp.ts) as i64, id])?;
+            s.touch_note(s.note_of(id)?, wall_ms(stamp.ts) as i64)?;
             Ok(())
         })
     }
@@ -650,6 +691,29 @@ impl Store {
     }
 
     // ---------- inside ----------
+
+    /// The note of an item: its ancestor right under the root, or the item if it is a note. None
+    /// for an item that is not below the root, for example in the trash.
+    pub fn note_of(&self, id: ItemId) -> Result<Option<ItemId>> {
+        let mut st = self.db.prepare_cached("SELECT parent FROM items WHERE id=?1")?;
+        let mut cur = id;
+        loop {
+            match st.query_row([cur], |r| r.get::<_, Option<ItemId>>(0)).optional()?.flatten() {
+                Some(p) if p == ItemId::ROOT => return Ok(Some(cur)),
+                Some(p) => cur = p,
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// A local change of an item is a change of its note too, for the list of recent notes. A
+    /// merge does not do this: it would walk the tree for each operation.
+    fn touch_note(&self, note: Option<ItemId>, wall: i64) -> Result<()> {
+        if let Some(n) = note {
+            self.db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE id=?2")?.execute(params![wall, n])?;
+        }
+        Ok(())
+    }
 
     fn rowid(&self, id: ItemId) -> Result<i64> {
         self.db

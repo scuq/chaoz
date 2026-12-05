@@ -115,6 +115,11 @@ public final class PaletteModel {
         case "\r": s += "↩"
         case " ": s += "Space"
         case "\u{1b}": s += "⎋"
+        case "\t": s += "⇥"
+        case String(UnicodeScalar(NSUpArrowFunctionKey)!): s += "↑"
+        case String(UnicodeScalar(NSDownArrowFunctionKey)!): s += "↓"
+        case String(UnicodeScalar(NSLeftArrowFunctionKey)!): s += "←"
+        case String(UnicodeScalar(NSRightArrowFunctionKey)!): s += "→"
         default: s += key.uppercased()
         }
         return s

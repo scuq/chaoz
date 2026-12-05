@@ -207,6 +207,9 @@ fn main() -> ExitCode {
             m
         }
     };
+    // An open brings the base to the schema of this build (new indexes, once), so that no run
+    // measures that. The close writes the log back to the file before the copy.
+    drop(Store::open(&base).unwrap());
     let run = dir.join("run.db");
     for ext in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{ext}", run.display()));
