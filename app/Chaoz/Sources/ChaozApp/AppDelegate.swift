@@ -318,6 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 o = Outliner(model: model, theme: editor.theme, reading: settings.reading)
                 o.onChange = { [weak self] in self?.scheduleListRefresh() }
                 o.onOpenNote = { [weak self] id in self?.openAsNote(id) }
+                o.onPending = { [weak self] in self?.updateStatus() }
                 o.view.frame = area.bounds
                 o.view.autoresizingMask = [.width, .height]
                 area.addSubview(o.view)
@@ -608,7 +609,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         let (mode, active) = keyMode()
         if active { lastMode = mode }
         statusLine.show(mode: mode, active: active && window.isKeyWindow, hidesMarkdown: settings.hidesMarkdown,
-                        hidesDone: UserDefaults.standard.bool(forKey: "outlineHidesDone"), outline: visibleOutliner != nil)
+                        hidesDone: UserDefaults.standard.bool(forKey: "outlineHidesDone"), outline: visibleOutliner != nil,
+                        pending: visibleOutliner?.pendingKeys ?? "")
     }
 
     /// The counts and dates of the note, in a popover under the info button.

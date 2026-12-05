@@ -60,7 +60,10 @@ final class Outliner: NSObject, NoteEditorDelegate {
     /// The outline that Insert Outline made, while its name is in the edit: Return adds its first item.
     private(set) var naming: OutlineNode?
     /// The time of the first e of e e.
-    private var firstE: Date?
+    /// The letters of a command of two letters so far (F013), for the status line.
+    var pendingKeys = "" { didSet { if pendingKeys != oldValue { onPending?() } } }
+    var pendingSince: Date?
+    var onPending: (() -> Void)?
     private var dragRow = -1
     private var draggingItems = false
 
@@ -263,9 +266,9 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     /// Edits the item, as F2 does: the cursor at the end.
-    func beginEdit(_ n: OutlineNode) {
+    func beginEdit(_ n: OutlineNode, at location: Int? = nil) {
         adding = nil
-        edit(n)
+        edit(n, at: location)
     }
 
     /// The editor with the cursor, for the commands of the Format menu.
@@ -612,6 +615,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
     func navigate(_ n: OutlineNode) {
         adding = nil
+        pendingKeys = ""
         naming = nil
         // The text selection of the edit does not stay on the screen.
         if let e = list.cell(of: n)?.editor, e.selection.length > 0 { e.selection = EditorSelection(location: e.selection.location) }
@@ -645,22 +649,15 @@ final class Outliner: NSObject, NoteEditorDelegate {
             guard mods.isEmpty else { return false }
             timed("delete") { trash(nodes) }
             return true
+        case 53: // Escape: the letters so far go
+            guard !pendingKeys.isEmpty else { return false }
+            pendingKeys = ""
+            return true
         default:
             break
         }
-        guard mods.isDisjoint(with: [.command, .control, .option]), let c = e.charactersIgnoringModifiers else { return false }
-        if c == "e" {
-            // e e edits, as in Checkvist.
-            if let t = firstE, Date().timeIntervalSince(t) < 1, let n = nodes.first {
-                firstE = nil
-                beginEdit(n)
-            } else {
-                firstE = Date()
-            }
-            return true
-        }
-        firstE = nil
-        guard let d = Int(c) else { return false }
+        guard mods.isDisjoint(with: [.command, .control, .option]), let c = e.charactersIgnoringModifiers, c.count == 1 else { return false }
+        guard pendingKeys.isEmpty, let d = Int(c) else { return letterKey(c) }
         if d == 0 {
             timed("expand all") { expandAll() }
         } else {

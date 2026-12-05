@@ -105,6 +105,25 @@ Press ⇧⌘O again to return to the note.
 | Copy as Markdown | ⌘C |
 | Open the item as a note | ⌘O |
 
+The command mode also takes the keys of vi and commands of two letters (F013). The status line
+shows the first letter while it waits for the second; Escape drops it.
+
+| Command mode | Letters |
+|---|---|
+| Next, previous item; select more | j, k; J, K |
+| Collapse or go to the parent; expand | h; l |
+| First item, last item | g g, G |
+| Edit at the start, at the end | i; a, e e |
+| Add an item below, above | o, O |
+| Indent, outdent | > >, < < |
+| Move down, up; to the top, the end of the level | m j, m k; m t, m b |
+| Move to the trash | d d |
+| Copy as Markdown | y y |
+| Make a task, or a plain item again | t t |
+| Collapse, expand the item; collapse all, expand all | z c, z o; z M, z R |
+| Hide or show done items | z d |
+| Open the item as a note | g o |
+
 In the edit, Return ends the edit. In an item that Return added, Return adds the next item; Return
 or Escape in an empty one stops. Escape ends the edit, ⇧Return makes a new line, ⌥Return splits
 the item, and Tab and ⇧Tab indent and outdent. Return on the title row in the command mode adds the

@@ -240,4 +240,44 @@ import Testing
         MainMenu.setOutlineKeys(false, in: menu)
         #expect(item.keyEquivalent.isEmpty)
     }
+
+    /// F013: the keys of vi and the commands of two letters in the command mode.
+    @Test func lettersAreCommands() throws {
+        _ = NSApplication.shared
+        let (m, store, dir) = try outline()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (c, window) = hostOutliner(m)
+        defer { c.close(); window.close() }
+        func keys(_ s: String) throws { for ch in s { try press(c, String(ch), 0) } }
+        func selected() -> [String] { c.list.selectedNodes.map(\.text) }
+        c.focus()
+        try keys("j")
+        #expect(selected() == ["a1"])
+        try keys("G")
+        #expect(selected() == ["c"])
+        try keys(">>")
+        #expect(try tree(store) == "a(a1 a2) b(b1 c)")
+        try keys("<<")
+        #expect(try tree(store) == "a(a1 a2) b(b1) c")
+        try keys("tt")
+        #expect(try store.get(id: node(m, "c").id).state == .open)
+        try keys("mk")
+        #expect(try tree(store) == "a(a1 a2) c b(b1)")
+        try keys("dd")
+        #expect(try tree(store) == "a(a1 a2) b(b1)")
+        try keys("ggj")
+        #expect(selected() == ["a"])
+        try keys("zc")
+        #expect(c.list.count == 4, "note, a, b, b1")
+        try keys("zR")
+        #expect(c.list.count == 6)
+        try keys("d")
+        #expect(c.pendingKeys == "d")
+        #expect(StatusLine.texts(mode: .outlineCommand, active: true, hidesMarkdown: false, hidesDone: false,
+                                 outline: true, pending: c.pendingKeys).0 == "-- OUTLINE · COMMAND --  d")
+        try press(c, "\u{1b}", 53)
+        #expect(c.pendingKeys.isEmpty)
+        try keys("o")
+        #expect(c.adding != nil, "o adds an item below and edits it")
+    }
 }

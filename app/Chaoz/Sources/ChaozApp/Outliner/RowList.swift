@@ -331,37 +331,54 @@ final class RowList: NSView {
 
     override func keyDown(with e: NSEvent) {
         if onKey?(e) == true { return }
-        let shift = e.modifierFlags.contains(.shift)
-        let current = selection.last ?? 0
         switch Int(e.keyCode) {
-        case 125, 126: // Down, Up: the next item, past the note text
-            let step = e.keyCode == 125 ? 1 : -1
-            var next = current + step
-            while isProse(next) { next += step }
-            if !rows.indices.contains(next) { next = current }
-            if isProse(next) { return }
-            if shift {
-                select(IndexSet(integersIn: min(anchor, next)...max(anchor, next)), anchor: anchor)
-            } else {
-                select([next])
-            }
-        case 123: // Left: collapse, or to the parent
-            guard !isProse(current), let n = node(at: current) else { return }
-            if n.expanded, !n.children.isEmpty {
-                n.expanded = false
-                rebuild()
-                select([current])
-            } else if let p = n.parent, let r = row(of: p), !isProse(r) {
-                select([r])
-            }
-        case 124: // Right: expand
-            guard let n = node(at: current), !n.children.isEmpty, !n.expanded else { return }
-            n.expanded = true
+        case 125, 126: moveSelection(by: e.keyCode == 125 ? 1 : -1, extend: e.modifierFlags.contains(.shift))
+        case 123: collapseOrParent()
+        case 124: expandCurrent()
+        default: super.keyDown(with: e)
+        }
+    }
+
+    /// Down or Up (j, k): the next item, past the note text; with `extend`, more items.
+    func moveSelection(by step: Int, extend: Bool) {
+        let current = selection.last ?? 0
+        var next = current + step
+        while isProse(next) { next += step }
+        if !rows.indices.contains(next) { next = current }
+        if isProse(next) { return }
+        if extend {
+            select(IndexSet(integersIn: min(anchor, next)...max(anchor, next)), anchor: anchor)
+        } else {
+            select([next])
+        }
+    }
+
+    /// Left (h): collapse the item, or select its parent.
+    func collapseOrParent() {
+        let current = selection.last ?? 0
+        guard !isProse(current), let n = node(at: current) else { return }
+        if n.expanded, !n.children.isEmpty {
+            n.expanded = false
             rebuild()
             select([current])
-        default:
-            super.keyDown(with: e)
+        } else if let p = n.parent, let r = row(of: p), !isProse(r) {
+            select([r])
         }
+    }
+
+    /// Right (l): expand the item.
+    func expandCurrent() {
+        let current = selection.last ?? 0
+        guard let n = node(at: current), !n.children.isEmpty, !n.expanded else { return }
+        n.expanded = true
+        rebuild()
+        select([current])
+    }
+
+    /// g g and G: the first or the last item.
+    func selectEdge(last: Bool) {
+        let all = Array(rows.indices).filter { !isProse($0) }
+        if let r = last ? all.last : all.first { select([r]) }
     }
 
     @objc func copy(_ sender: Any?) { onCopy?() }

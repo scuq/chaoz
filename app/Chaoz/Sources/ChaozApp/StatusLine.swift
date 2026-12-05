@@ -49,14 +49,15 @@ final class StatusLine: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// The texts of the line, separate from the view for the tests.
-    static func texts(mode: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool) -> (String, String) {
+    /// `pending` is the first letter of a command of two letters (F013), as vi shows it.
+    static func texts(mode: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool, pending: String = "") -> (String, String) {
         var right = [hidesMarkdown ? "Markdown hidden" : "Markdown shown"]
         if outline && hidesDone { right.append("Done hidden") }
-        return ("-- \(mode.label) --", right.joined(separator: "  ·  "))
+        return ("-- \(mode.label) --" + (pending.isEmpty ? "" : "  " + pending), right.joined(separator: "  ·  "))
     }
 
-    func show(mode m: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool) {
-        let (l, r) = Self.texts(mode: m, active: active, hidesMarkdown: hidesMarkdown, hidesDone: hidesDone, outline: outline)
+    func show(mode m: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool, pending: String = "") {
+        let (l, r) = Self.texts(mode: m, active: active, hidesMarkdown: hidesMarkdown, hidesDone: hidesDone, outline: outline, pending: pending)
         if mode.stringValue != l { mode.stringValue = l }
         if settings.stringValue != r { settings.stringValue = r }
         mode.textColor = active ? Noir.text : Noir.secondaryText
