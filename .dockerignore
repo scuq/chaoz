@@ -1,0 +1,6 @@
+target
+app
+docs
+.git
+.project
+**/.build

@@ -1,7 +1,7 @@
 ---
 id: ADR-028
 title: Accounts with passkeys or password and TOTP, and OAuth 2.1 for devices and agents
-status: proposed
+status: accepted
 date: 2026-12-05
 tags: [server, security]
 superseded_by:

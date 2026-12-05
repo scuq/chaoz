@@ -1,0 +1,155 @@
+//! chaoz-server: the server of chaoz and the tool of its operator.
+
+use chaoz_server::config::Config;
+use chaoz_server::keys::MasterKey;
+use chaoz_server::store::Store;
+use chaoz_server::{Error, Result, serve, tls};
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "chaoz-server", version, about = "The server of chaoz: sync, sharing, and MCP endpoints.")]
+struct Cli {
+    /// The configuration file (TOML). The variables CHAOZ_SERVER_* of the environment win.
+    #[arg(long, global = true, env = "CHAOZ_SERVER_CONFIG")]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the server. This is the default.
+    Serve,
+    /// The master key.
+    Key {
+        #[command(subcommand)]
+        command: KeyCommand,
+    },
+    /// The self-signed certificate.
+    Cert {
+        #[command(subcommand)]
+        command: CertCommand,
+    },
+    /// Write a consistent copy of the data to an empty directory. Stop the server first, or
+    /// run it against the same data directory only when the server is idle.
+    Backup { dir: PathBuf },
+    /// Print the newest entries of the audit log.
+    Audit {
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeyCommand {
+    /// Print a new random master key.
+    New,
+    /// Encrypt the data with the key of a new file. Stop the server first.
+    Rotate {
+        /// The file with the new master key.
+        #[arg(long)]
+        new_key_file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum CertCommand {
+    /// Print the path and the fingerprint of the certificate.
+    Show,
+    /// Make a new self-signed certificate. Stop the server first, and give the new certificate
+    /// to the proxy.
+    New,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("chaoz-server: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    if let Some(Command::Key { command: KeyCommand::New }) = &cli.command {
+        println!("{}", MasterKey::generate()?.to_hex());
+        return Ok(());
+    }
+    let config = Config::load(cli.config.as_deref())?;
+    let master = config.master_key()?;
+    match cli.command.unwrap_or(Command::Serve) {
+        Command::Serve => {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            runtime.block_on(serve_until_signal(config, &master))
+        }
+        Command::Key { command: KeyCommand::New } => unreachable!("handled before the configuration"),
+        Command::Key { command: KeyCommand::Rotate { new_key_file } } => {
+            let new = MasterKey::from_file(&new_key_file)?;
+            let store = Store::open(&config.data_dir, &master)?;
+            // The key of the certificate first: if the database step fails, the old key opens both.
+            tls::reseal(&config.data_dir, &master, &new)?;
+            if let Err(e) = store.rekey(&new) {
+                tls::reseal(&config.data_dir, &new, &master)?;
+                return Err(e);
+            }
+            Store::open(&config.data_dir, &new)?.audit("server", "", "master_key_rotated", "")?;
+            println!("The data uses the new key. Start the server with {}.", new_key_file.display());
+            Ok(())
+        }
+        Command::Cert { command } => {
+            if config.cert_file.is_some() {
+                return Err(Error::Tls("the certificate comes from cert_file: the server did not make it".into()));
+            }
+            if matches!(command, CertCommand::New) {
+                tls::create(&config, &master)?;
+                Store::open(&config.data_dir, &master)?.audit("server", "", "certificate_created", "")?;
+            }
+            let identity = tls::load_or_create(&config, &master)?;
+            println!("certificate: {}", identity.cert_path.display());
+            println!("sha256 fingerprint: {}", identity.fingerprint());
+            Ok(())
+        }
+        Command::Backup { dir } => {
+            Store::open(&config.data_dir, &master)?.backup(&dir)?;
+            println!("backup: {}", dir.display());
+            Ok(())
+        }
+        Command::Audit { limit } => {
+            for e in Store::open(&config.data_dir, &master)?.audit_log(limit)? {
+                println!("{}\t{}\t{}\t{}\t{}", e.at_ms, e.actor, e.addr, e.action, e.detail);
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn serve_until_signal(config: Config, master: &MasterKey) -> Result<()> {
+    let public_url = config.public_url.clone();
+    let proxies = config.trusted_proxies.len();
+    let running = serve::start(config, master).await?;
+    println!("listening: {} (TCP: HTTP/1.1, HTTP/2; UDP: HTTP/3)", running.addr);
+    println!("public address: {public_url}");
+    println!("certificate: {}{}", running.cert_path.display(), if running.self_signed { " (self-signed)" } else { "" });
+    println!("sha256 fingerprint: {}", running.fingerprint);
+    if proxies == 0 {
+        println!("no trusted proxy: the server ignores the Forwarded and X-Forwarded-For headers");
+    }
+    wait_for_signal().await;
+    running.stop().await;
+    Ok(())
+}
+
+async fn wait_for_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}

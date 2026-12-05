@@ -1,7 +1,7 @@
 ---
 id: ADR-029
 title: The note is the unit of sync, sharing, and versions
-status: proposed
+status: accepted
 date: 2026-12-05
 tags: [core, sync, item, server]
 superseded_by:

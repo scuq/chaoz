@@ -2,10 +2,10 @@
 
 ## BLUF
 
-chaoz is one fast store for the notes, outlines, tickets, and drawings of one person who is not organized.
-The project has no code yet.
-Four decisions are fixed: local-first data, a Rust core with a Swift app, provider-neutral AI on the client, and Markdown as the text format.
-The first scope is a notepad and an outliner with a grayscale interface and selective color.
+chaoz is one fast store for the notes, outlines, tickets, and drawings of a person who is not organized.
+The notepad and the outliner work in the macOS app and the command-line tool.
+The server for sync, sharing, and AI agents has a plan and no code.
+The owner fixed four decisions, which the section "Fixed decisions" gives.
 Test each feature against the principles before you file it.
 
 ## Goal
@@ -13,6 +13,7 @@ Test each feature against the principles before you file it.
 chaoz does what Org mode does, for a person who does not keep order and does not use Emacs.
 The user puts everything in one store and finds it again through search, not through structure.
 The user is one person with many devices, and with private and work material in the same tool.
+A user can share single notes with other users, and can let AI agents work on notes (ADR-026, ADR-030).
 The models are Org mode for the concepts, Bear for the appearance, and Checkvist for the outliner.
 [research.md](research.md) gives the facts about the three tools.
 
@@ -21,27 +22,31 @@ The models are Org mode for the concepts, Bear for the appearance, and Checkvist
 The owner of the project made these decisions before this document.
 Each decision gets an architecture decision record when the first features are filed.
 
-### Local-first data
+### Local-first data with a server that reads the notes
 
 Each client holds all item text and metadata and does search, load, and save on the device.
 A client can download large attachment originals on demand.
-The server passes encrypted changes between the devices and keeps them.
-The server never sees plain text, also not titles or tags.
-The only plain data on the server are accounts, devices, sizes, and the times of reminders.
+chaoz works with no server.
+The server is a service for many users on the public internet (ADR-026).
+It holds a readable copy of each synced note, so that it can check rights, share notes between users, keep versions, and serve AI agents.
+All traffic uses TLS, and all note data is encrypted on the disk of the server.
+The operator of a server can read the notes on it, so a user can run a server of their own.
 Sync starts and runs with no action from the user.
 
 ### Rust core and native apps
 
-One core in Rust holds the store, the search, the sync, and the encryption.
+One core in Rust holds the store, the search, the sync, and the tools for AI agents.
 The command-line tool and the server are built from the same core.
 The macOS app is native Swift on top of the core, and macOS is the first platform.
 Each later platform gets its own native interface on the same core.
 
-### AI on the client
+### AI through the provider of the user
 
-The AI runs on the client with the subscription of the user, never on the server.
-chaoz is neutral to the provider from the first version of the AI function.
-An adapter starts a local agent tool, for example Claude Code, Codex, or Gemini CLI.
+The AI runs at the provider with the subscription of the user.
+The server runs no model and holds no key of a provider (ADR-030).
+chaoz is neutral to the provider: its one interface for agents is the Model Context Protocol (MCP).
+An agent on the internet, for example ChatGPT or Claude, connects to an MCP endpoint that the user makes on the server.
+An agent that supports only local connections, for example Claude Code, uses the same tools through the client.
 chaoz gives the agent tools to search, read, and write items.
 
 ### Markdown as the text format
@@ -150,67 +155,80 @@ The output has a format for people and a format for programs.
 The AI tools of principle 9 are built on the same commands.
 Test: a script can do each data operation that the app can do.
 
-### 8. Local-first, encrypted, and synced with no user action
+### 8. Local-first, synced with no user action, and shared by choice
 
 Capture, editing, search, and export of local items work offline.
 Opening an attachment original offline requires a local copy.
-The client encrypts each change before it leaves the device.
-The server keeps and passes only encrypted data, and holds no key.
+Each change travels with TLS, and the server encrypts all note data on its disk (ADR-027).
+The server reads the notes while it runs, and its key is not on the data disk.
 Sync needs no button, and a conflict never asks the user a question while they write.
 The merge of moves, fields, and text is in ADR-004.
+A note is private until its owner shares it.
+The owner shares a note with a user as read-only or read-write, and the server holds each user to that role (ADR-029).
+Each note has versions, so that the user can bring back the state before a change of a member or an agent.
 The store is one SQLite database with FTS5 for the search (ADR-001), for speed.
 An export to Markdown and OPML is always available.
 Test: with the network off, capture, edit, search, and export local items.
 Open a local attachment and check that a remote attachment reports that it needs a connection.
-Inspect a server dump for item titles, tags, and text.
+Inspect a copy of the server data directory for item titles, tags, and text.
+With a second account, try to read and to change a note that is not shared, and a note that is shared read-only.
 
-### 9. AI helps on the client and is never necessary
+### 9. AI helps through the tools of chaoz and is never necessary
 
 The AI helps the user write, find, and sort.
 chaoz works fully with no AI, and no function depends on it.
-The AI runs through the agent tool and the subscription of the user, and the server takes no part.
-chaoz gives its tools to the agent through one interface for all providers.
-The AI changes data only through the same commands as the user, and the user can undo each change.
-Test: the same request works with two different agent tools, and one undo brings back the old state.
+The AI runs through the subscription of the user at a provider, and the server runs no model.
+chaoz gives its tools to the agent through one interface for all providers: MCP, on the server and on the client (ADR-030).
+The user decides what an agent can reach: each MCP endpoint has a scope of notes and rights.
+A new endpoint reads only and sees no shared note.
+A note can ask for help, and an agent can do the work while each device of the user is off.
+The AI changes data only through the same commands as the user.
+Each change of an agent is a version of the note, and the user can bring back the version before it.
+Test: the same request works with two different agents, and one restore brings back the old state.
+A call outside the scope of an endpoint fails.
 
 ## Architecture
 
 The core is one Rust library, and each program is a thin layer on it.
 
 ```
-+-------------+   +-------------+   +--------------------+
-| macOS app   |   | CLI         |   | AI adapter         |
-| (Swift)     |   | (Rust)      |   | (local agent tool) |
-+------+------+   +------+------+   +---------+----------+
-       |                 |                    |
-       +--------+--------+--------------------+
++-------------+   +-------------+        +----------------------+
+| macOS app   |   | CLI         |        | AI agents            |
+| (Swift)     |   | (Rust)      |<-------+ local: Claude Code   |
++------+------+   +------+------+  MCP   +----------------------+
+       |                 |
+       +--------+--------+
                 |
        +--------v----------------------------+
        | core (Rust)                         |
-       | store | search | sync | encryption  |
+       | store | search | sync | agent tools |
        +--------+----------------------------+
-                | encrypted changes only
-       +--------v--------+
-       | relay server    |
-       | (Rust, no keys) |
-       +-----------------+
+                | TLS, through a reverse proxy on port 443
+       +--------v----------------------------+        +------------------+
+       | chaoz-server (Rust, the same core)  |<-------+ AI agents        |
+       | accounts | rights | versions        |  MCP   | remote: ChatGPT, |
+       | encrypted store | MCP endpoints     |  OAuth | Claude           |
+       +-------------------------------------+        +------------------+
 ```
 
 The Swift app calls the core in the same process through UniFFI (ADR-003) and holds no data of its own.
-The AI adapter starts the agent tool of the user and gives it the tools of the core.
-Only encrypted changes go from the core to the relay server.
-The server knows accounts and devices, and it cannot read an item.
+The server is one binary on the same core (ADR-027).
+It runs behind a reverse proxy, which has the public certificate.
+The server encrypts the traffic from the proxy with a certificate of its own, and encrypts its store on the disk.
+Each user and each agent signs in through OAuth (ADR-028).
+A remote agent connects to an MCP endpoint of the server.
+A local agent starts the command-line tool as its tool server.
 
 ## Non-goals
 
 chaoz does not do these things:
 
-- Work in a team. One person uses a store.
-- A web app. A thin client contradicts principle 8.
+- A team workspace. Users share single notes, and chaoz has no channels, no roles of an organization, and no shared folders.
+- A web app for notes. A thin client contradicts principle 8. The server has web pages only for sign-in and account security.
 - Org syntax or Org files as the store.
 - A plugin system or configuration in a programming language.
 - Time records and code that runs in a note.
-- AI that runs on the server.
+- A model that runs on the server, or a server that pays for a provider.
 - A method. chaoz does not teach the user to be organized.
 
 ## Phases
@@ -257,12 +275,11 @@ The later phases are, in the planned order:
 
 1. Depth for search: operators, tags in the text, dates in the text, and saved searches.
 2. Reminders on each item.
-3. The relay server, the sync, and a second device.
-4. The AI adapter and the tools for the agent.
-5. The drop zone for screenshots, files, and pasted text.
-6. Tickets: states that the user defines, and views by state.
-7. Drawings.
-8. More platforms.
+3. The server: accounts, sync, images and attachments, sharing, versions, and MCP endpoints for AI agents (phase 3).
+4. The drop zone for screenshots, files, and pasted text.
+5. Tickets: states that the user defines, and views by state.
+6. Drawings.
+7. More platforms.
 
 ### Tasks and reminders
 
@@ -272,9 +289,7 @@ The user sets a reminder on an item with one key and selects a suggestion in pla
 The core calculates the suggestions and reads typed dates with no AI, inside the search budget of principle 1.
 Each device holds all data, so a device that is awake schedules the notification itself, also offline.
 The server also holds each reminder, so that a device that sleeps gets it.
-The client sends the server two things: the time in plain form, and the text in encrypted form.
-At that time the server sends a push message with the encrypted text, and the device decrypts and shows it.
-Thus the server knows when a reminder is due, and it cannot read what the reminder says.
+At that time the server sends a push message to the devices of the user.
 
 ### Drop zone
 
@@ -284,8 +299,9 @@ The device reads the text of an image with the text recognition of the system, w
 The AI of principle 9 is an offer on top: it can give a title, find dates and tasks, and suggest tags.
 The user accepts or refuses each suggestion, and the dropped original stays unchanged.
 An attachment can be large.
-The client encrypts it in parts before the upload, and the server keeps only the encrypted parts.
-Thus a copy of the server files, a stopped server, or a server with no client online shows no content.
+The client uploads it in parts, and the server seals each attachment on its disk (ADR-027).
+Thus a copy of the server files shows no content.
+An agent with the right to read the note can get the image, for example to read its text (ADR-030).
 The text of each item, and the recognized text of each image, is on each device.
 A device with a small disk can download a large original from the server on first open.
 If the device is offline, show that the original needs a connection and keep its item searchable.
@@ -300,8 +316,7 @@ Each question becomes an architecture decision record before the phase that need
 | Can a task line in a note have a state in the store and a reminder? | Reminders |
 | How does the editor hide the Markdown characters and keep the cursor movement correct? | Phase 1 |
 | Does the client encrypt the local store, or does the disk encryption of the system do that? | Sync |
-| How does the user recover the key on a new device, and what happens when all devices are lost? | Sync |
-| Which push service does each platform use, and how does the device decrypt a push message? | Reminders with sync |
+| Can a note stay on one device only, so that the server never gets it? | Sync |
+| Which push service does each platform use? | Reminders with sync |
 | Which size limit and which part size do attachments have? | Drop zone |
-| Is the tool interface for the agent the Model Context Protocol (MCP)? | AI adapter |
 | Which format do drawings have? | Drawings |

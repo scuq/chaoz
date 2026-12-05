@@ -1,0 +1,280 @@
+//! The HTTP application: the same routes for HTTP/1.1, HTTP/2, and HTTP/3.
+//!
+//! Each request gets the address of its client first. The address comes from the connection,
+//! or from the forwarded headers if the connection comes from a trusted proxy (ADR-027). The
+//! rate limit and the audit log use this address.
+
+use crate::config::{Config, canonical};
+use crate::store::Store;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Extension, Json, Router};
+use futures_util::stream::{self, Stream, StreamExt};
+use serde_json::json;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The address of the other end of the connection: the proxy, or a direct client.
+#[derive(Clone, Copy, Debug)]
+pub struct Peer(pub SocketAddr);
+
+/// The address of the client that sent the request.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClientAddr(pub IpAddr);
+
+/// What each request can reach.
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub store: Arc<Store>,
+    limiter: Arc<Limiter>,
+    /// The port of the HTTP/3 listener, for the Alt-Svc header.
+    port: u16,
+}
+
+impl AppState {
+    pub fn new(config: Arc<Config>, store: Arc<Store>, port: u16) -> Self {
+        let limiter = Arc::new(Limiter::new(config.limits.requests_per_minute));
+        Self { config, store, limiter, port }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/healthz", get(health))
+        .route("/v1/info", get(info))
+        .route("/v1/live", get(live_socket))
+        .route("/v1/live/events", get(live_events))
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(state.config.limits.body_bytes))
+        .layer(middleware::from_fn_with_state(state.clone(), guard))
+        .with_state(state)
+}
+
+/// Finds the client address, applies the rate limit, and adds the Alt-Svc header.
+async fn guard(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+    let peer = req.extensions().get::<Peer>().map(|p| p.0.ip());
+    let Some(peer) = peer else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "no connection address").into_response();
+    };
+    let client = client_addr(&state.config, peer, req.headers());
+    req.extensions_mut().insert(ClientAddr(client));
+    // The proxy and the container runtime ask for the health often.
+    if req.uri().path() != "/healthz" {
+        if let Verdict::Limited { first, retry_seconds } = state.limiter.check(client, Instant::now()) {
+            if first {
+                let _ = state.store.audit("server", &client.to_string(), "rate_limited", "");
+            }
+            let mut res = (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
+            res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(retry_seconds));
+            return res;
+        }
+    }
+    let from_proxy = state.config.trusts(peer);
+    let mut res = next.run(req).await;
+    // Behind a proxy, the proxy gives HTTP/3 to the clients: the port of this server is not public.
+    if !from_proxy {
+        if let Ok(v) = HeaderValue::from_str(&format!("h3=\":{}\"; ma=86400", state.port)) {
+            res.headers_mut().insert(header::ALT_SVC, v);
+        }
+    }
+    res
+}
+
+/// The address of the client. A request from a trusted proxy carries it in the Forwarded header
+/// (RFC 7239), or else in X-Forwarded-For: the last address that is not a trusted proxy. A
+/// request from any other address is its own client, and its forwarded headers have no effect.
+pub fn client_addr(config: &Config, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+    let peer = canonical(peer);
+    if !config.trusts(peer) {
+        return peer;
+    }
+    let mut chain = forwarded_for(headers);
+    if chain.is_empty() {
+        chain = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .filter_map(parse_node)
+            .collect();
+    }
+    chain.iter().rev().find(|a| !config.trusts(**a)).or(chain.first()).copied().unwrap_or(peer)
+}
+
+/// The `for` addresses of the Forwarded headers, in the order of the hops.
+fn forwarded_for(headers: &HeaderMap) -> Vec<IpAddr> {
+    headers
+        .get_all(header::FORWARDED)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .filter_map(|hop| {
+            hop.split(';').find_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                k.trim().eq_ignore_ascii_case("for").then(|| parse_node(v)).flatten()
+            })
+        })
+        .collect()
+}
+
+/// An address as a proxy writes it: `192.0.2.1`, `192.0.2.1:4711`, `"[2001:db8::1]:4711"`.
+fn parse_node(text: &str) -> Option<IpAddr> {
+    let t = text.trim().trim_matches('"');
+    if let Ok(a) = t.parse::<IpAddr>() {
+        return Some(canonical(a));
+    }
+    if let Ok(a) = t.parse::<SocketAddr>() {
+        return Some(canonical(a.ip()));
+    }
+    t.strip_prefix('[')?.strip_suffix(']')?.parse::<IpAddr>().ok().map(canonical)
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok" }))
+}
+
+/// What the server is, and how it sees this request: for clients, and for the test of a proxy.
+async fn info(State(state): State<AppState>, Extension(client): Extension<ClientAddr>, req: Request) -> Json<serde_json::Value> {
+    Json(json!({
+        "name": "chaoz-server",
+        "version": env!("CARGO_PKG_VERSION"),
+        "public_url": state.config.public_url,
+        "protocol": format!("{:?}", req.version()),
+        "client": client.0.to_string(),
+    }))
+}
+
+/// The live channel as a WebSocket. It says hello and sends a ping at each heartbeat, so that a
+/// proxy keeps the connection. The messages of sync come with F031.
+async fn live_socket(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    let beat = Duration::from_secs(state.config.live_heartbeat_seconds.max(1));
+    ws.on_upgrade(move |socket| live(socket, beat))
+}
+
+async fn live(mut socket: WebSocket, beat: Duration) {
+    if socket.send(Message::Text(json!({ "type": "hello" }).to_string().into())).await.is_err() {
+        return;
+    }
+    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + beat, beat);
+    loop {
+        tokio::select! {
+            _ = ticks.tick() => {
+                if socket.send(Message::Ping(Default::default())).await.is_err() { return; }
+            }
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    }
+}
+
+/// The live channel as server-sent events, for a client or a proxy with no WebSocket.
+async fn live_events(State(state): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let beat = Duration::from_secs(state.config.live_heartbeat_seconds.max(1));
+    let hello = stream::once(async { Ok(Event::default().event("hello").data("{}")) });
+    Sse::new(hello.chain(stream::pending())).keep_alive(KeepAlive::new().interval(beat).text("alive"))
+}
+
+/// The answer of the rate limit for one request.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Allowed,
+    /// `first` is true for the first refused request of the minute.
+    Limited { first: bool, retry_seconds: u64 },
+}
+
+/// A limit of requests for each client address in each minute.
+pub struct Limiter {
+    per_minute: u32,
+    windows: Mutex<HashMap<IpAddr, Window>>,
+}
+
+struct Window {
+    start: Instant,
+    count: u32,
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+/// More addresses than this in the table: the old ones go.
+const MAX_WINDOWS: usize = 100_000;
+
+impl Limiter {
+    pub fn new(per_minute: u32) -> Self {
+        Self { per_minute, windows: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn check(&self, addr: IpAddr, now: Instant) -> Verdict {
+        if self.per_minute == 0 {
+            return Verdict::Allowed;
+        }
+        let mut windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        if windows.len() > MAX_WINDOWS {
+            windows.retain(|_, w| now.duration_since(w.start) < MINUTE);
+        }
+        let w = windows.entry(addr).or_insert(Window { start: now, count: 0 });
+        if now.duration_since(w.start) >= MINUTE {
+            *w = Window { start: now, count: 0 };
+        }
+        w.count = w.count.saturating_add(1);
+        if w.count <= self.per_minute {
+            return Verdict::Allowed;
+        }
+        let left = MINUTE.saturating_sub(now.duration_since(w.start));
+        Verdict::Limited { first: w.count == self.per_minute + 1, retry_seconds: left.as_secs().max(1) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(*k, HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    #[test]
+    fn the_client_address_comes_only_from_a_trusted_proxy() {
+        let mut config = Config::default();
+        let direct: IpAddr = "198.51.100.7".parse().unwrap();
+        let proxy: IpAddr = "10.0.0.2".parse().unwrap();
+        let fake = headers(&[("x-forwarded-for", "203.0.113.9"), ("forwarded", "for=203.0.113.9")]);
+        assert_eq!(client_addr(&config, direct, &fake), direct, "no proxy is trusted: the headers have no effect");
+        config.trusted_proxies = vec!["10.0.0.0/8".parse().unwrap()];
+        assert_eq!(client_addr(&config, direct, &fake), direct, "not from the proxy: no effect");
+        assert_eq!(client_addr(&config, proxy, &fake), "203.0.113.9".parse::<IpAddr>().unwrap());
+        // The client wrote an address of its own first; the proxy added the true one after it.
+        let chain = headers(&[("x-forwarded-for", "192.0.2.66, 203.0.113.9, 10.0.0.3")]);
+        assert_eq!(client_addr(&config, proxy, &chain), "203.0.113.9".parse::<IpAddr>().unwrap());
+        let rfc = headers(&[("forwarded", "for=192.0.2.66, for=\"[2001:db8::1]:4711\";proto=https")]);
+        assert_eq!(client_addr(&config, proxy, &rfc), "2001:db8::1".parse::<IpAddr>().unwrap());
+        assert_eq!(client_addr(&config, proxy, &HeaderMap::new()), proxy, "no header: the proxy itself");
+    }
+
+    #[test]
+    fn the_limit_counts_each_address_for_one_minute() {
+        let l = Limiter::new(2);
+        let a: IpAddr = "192.0.2.1".parse().unwrap();
+        let b: IpAddr = "192.0.2.2".parse().unwrap();
+        let t = Instant::now();
+        assert_eq!(l.check(a, t), Verdict::Allowed);
+        assert_eq!(l.check(a, t), Verdict::Allowed);
+        assert_eq!(l.check(a, t + Duration::from_secs(10)), Verdict::Limited { first: true, retry_seconds: 50 });
+        assert_eq!(l.check(a, t + Duration::from_secs(20)), Verdict::Limited { first: false, retry_seconds: 40 });
+        assert_eq!(l.check(b, t), Verdict::Allowed, "each address has its own count");
+        assert_eq!(l.check(a, t + Duration::from_secs(61)), Verdict::Allowed, "a new minute");
+        assert_eq!(Limiter::new(0).check(a, t), Verdict::Allowed, "0 is no limit");
+    }
+}

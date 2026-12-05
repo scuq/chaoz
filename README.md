@@ -11,7 +11,8 @@ Read [docs/principles.md](docs/principles.md) for the plan and the principles, a
 Phase 1 (notepad) is in progress.
 The core is in [core/](core/): the store, the merge of changes from many devices, and the search.
 The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
-The macOS app and the command-line tool are not built yet.
+The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/): the notepad and the outliner work.
+The base of the server is in [server/](server/). It has no accounts and no sync yet.
 
 ## Build and test
 
@@ -171,6 +172,20 @@ The command fails if a benchmark is slower than its budget:
 cargo run --release -p chaoz-bench
 cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz   # also the cold start of the app
 ```
+
+## Server
+
+[server/](server/) builds `chaoz-server`, the server for sync, sharing, and AI agents (phase 3).
+The base works: it runs behind a reverse proxy, answers HTTP/1.1, HTTP/2, and HTTP/3 on port 8443 with a certificate that it makes itself, and encrypts its data directory.
+Accounts, sync, sharing, and MCP endpoints do not exist yet.
+Read [docs/server.md](docs/server.md) for the configuration and the deploy steps with Traefik.
+
+    cargo run -p chaoz-server -- key new > master.key
+    CHAOZ_SERVER_MASTER_KEY_FILE=master.key cargo run -p chaoz-server
+    cargo test -p chaoz-server
+    cargo test -p chaoz-server --test traefik -- --ignored
+
+The last command needs Docker.
 
 ## Project records
 
