@@ -81,3 +81,15 @@ import Testing
         #expect(c.words == 5 && c.lines == 2 && c.characters == 32)
     }
 }
+
+/// F026: the status line.
+@MainActor
+@Suite struct StatusLineTests {
+    @Test func theLineNamesTheModeAndTheSettings() {
+        let (l, r) = StatusLine.texts(mode: .outlineCommand, active: true, hidesMarkdown: true, hidesDone: true, outline: true)
+        #expect(l == "-- OUTLINE · COMMAND --")
+        #expect(r == "Markdown hidden  ·  Done hidden")
+        let (n, m) = StatusLine.texts(mode: .note, active: true, hidesMarkdown: false, hidesDone: true, outline: false)
+        #expect(n == "-- NOTE --" && m == "Markdown shown", "Done hidden only shows with an outline")
+    }
+}

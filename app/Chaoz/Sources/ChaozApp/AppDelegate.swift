@@ -17,6 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// The visited notes, for Back and Forward (F025).
     private var history = NoteHistory()
     private var infoPopover: NSPopover?
+    /// The mode of the keys and the view settings, under the editor (F026).
+    private let statusLine = StatusLine()
+    private var lastMode = KeyMode.note
+    private var statusObservers: [Any] = []
     private var current: String?
     private var idle: Timer?
     private var listRefresh: Timer?
@@ -78,7 +82,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             text.trailingAnchor.constraint(equalTo: area.trailingAnchor),
             text.bottomAnchor.constraint(equalTo: area.bottomAnchor),
         ])
-        main.view = area
+        // The editor area over the status line.
+        let column = NSView()
+        area.translatesAutoresizingMaskIntoConstraints = false
+        statusLine.translatesAutoresizingMaskIntoConstraints = false
+        column.addSubview(area)
+        column.addSubview(statusLine)
+        NSLayoutConstraint.activate([
+            area.topAnchor.constraint(equalTo: column.topAnchor),
+            area.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            area.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            area.bottomAnchor.constraint(equalTo: statusLine.topAnchor),
+            statusLine.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            statusLine.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            statusLine.bottomAnchor.constraint(equalTo: column.bottomAnchor),
+        ])
+        main.view = column
         let content = NSSplitViewItem(viewController: main)
         content.minimumThickness = 280
         split.addSplitViewItem(side)
@@ -114,6 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             window.center()
         }
         window.setFrameAutosaveName("chaoz.main")
+        statusObservers.append(window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.updateStatus() }
+        })
+        // Hide Done Items is kept in the user defaults by the outliner.
+        statusObservers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateStatus() }
+        })
         // The columns keep the widths the user gives them; the first start gives the sidebar 200
         // points and the note list 280.
         if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames chaoz.columns") == nil {
@@ -176,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         NSApp.appearance = s.appearance
         editor.reading = s.reading
         outliner?.reading = s.reading
+        updateStatus()
     }
 
     /// Pictures of the screens in both themes, for the review of principle 6.
@@ -318,7 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         updateOutlineKeys()
     }
 
-    private func updateOutlineKeys() { MainMenu.setOutlineKeys(visibleOutliner != nil && window.isKeyWindow) }
+    private func updateOutlineKeys() {
+        MainMenu.setOutlineKeys(visibleOutliner != nil && window.isKeyWindow)
+        updateStatus()
+    }
 
     @objc func toggleOutline(_ sender: Any?) {
         guard let id = current else { return }
@@ -540,6 +570,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
 
     private func noteExists(_ id: String) -> Bool { (try? store.get(id: id)) != nil }
+
+    /// The mode from the view with the keys; the last mode, dim, while the keys are elsewhere.
+    private func keyMode() -> (KeyMode, Bool) {
+        guard let window, let fr = window.firstResponder as? NSView else { return (lastMode, false) }
+        if let o = visibleOutliner, fr.isDescendant(of: o.view) {
+            if let cell = fr.superview as? RowCell {
+                return (o.inlineNote && cell.node === o.note ? .note : .outlineEdit, true)
+            }
+            return (.outlineCommand, true)
+        }
+        if visibleOutliner == nil, fr.isDescendant(of: editor.view) { return (.note, true) }
+        return (lastMode, false)
+    }
+
+    func updateStatus() {
+        guard window != nil else { return }
+        let (mode, active) = keyMode()
+        if active { lastMode = mode }
+        statusLine.show(mode: mode, active: active && window.isKeyWindow, hidesMarkdown: settings.hidesMarkdown,
+                        hidesDone: UserDefaults.standard.bool(forKey: "outlineHidesDone"), outline: visibleOutliner != nil)
+    }
 
     /// The counts and dates of the note, in a popover under the info button.
     @objc func showInfo(_ sender: Any?) {

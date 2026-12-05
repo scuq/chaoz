@@ -58,6 +58,11 @@ The toolbar over the editor has Back and Forward through the visited notes (⌃�
 Format menu (headings, task, bulleted list, table, bold, italic, code, link), and Note Info (⇧⌘I)
 with the counts of words, characters, and lines and the dates of the note.
 
+The status line under the editor shows the mode of the keys, as vi does: `-- NOTE --` while you
+type in a note, `-- OUTLINE · COMMAND --` while keys are outline commands, `-- OUTLINE · EDIT --`
+while you type in an item. The mode is dim while the keys are in the sidebar, the list, or the
+search. On the right it shows whether Markdown characters and done items are hidden.
+
 The sidebar shows All Notes, Untagged, Todo (notes with an open task), Today, Pinned, Archive,
 and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
 the note list. View › Show or Hide the Sidebar (⌃⌘S) hides it. File › Pin Note (⌃⌘P)
