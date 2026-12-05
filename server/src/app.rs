@@ -35,15 +35,30 @@ pub struct ClientAddr(pub IpAddr);
 pub struct AppState {
     pub config: Arc<Config>,
     pub store: Arc<Store>,
+    /// The origin of the public address: the issuer of the tokens, and the origin of the pages.
+    pub origin: String,
+    /// The checks of the passkeys, for the host of the public address.
+    pub webauthn: Arc<webauthn_rs::Webauthn>,
+    /// The steps of registrations and sign-ins that wait for the user.
+    pub pending: Arc<crate::web::Pending>,
     limiter: Arc<Limiter>,
     /// The port of the HTTP/3 listener, for the Alt-Svc header.
     port: u16,
 }
 
 impl AppState {
-    pub fn new(config: Arc<Config>, store: Arc<Store>, port: u16) -> Self {
+    /// The public address must be an HTTPS address with a host: the browser gives passkeys
+    /// and the session cookie only to such an origin.
+    pub fn new(config: Arc<Config>, store: Arc<Store>, port: u16) -> crate::Result<Self> {
+        let bad = |text: String| crate::Error::Config(format!("public_url {:?}: {text}", config.public_url));
+        let url = url::Url::parse(&config.public_url).map_err(|e| bad(e.to_string()))?;
+        let Some(host) = url.host_str().filter(|_| url.scheme() == "https") else {
+            return Err(bad("must be an HTTPS address".into()));
+        };
+        let webauthn = webauthn_rs::WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name("chaoz").build()).map_err(|e| bad(e.to_string()))?;
         let limiter = Arc::new(Limiter::new(config.limits.requests_per_minute));
-        Self { config, store, limiter, port }
+        let origin = url.origin().ascii_serialization();
+        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), limiter, port })
     }
 }
 
@@ -53,6 +68,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/info", get(info))
         .route("/v1/live", get(live_socket))
         .route("/v1/live/events", get(live_events))
+        .merge(crate::web::routes())
+        .merge(crate::oauth::routes())
         .layer(tower_http::limit::RequestBodyLimitLayer::new(state.config.limits.body_bytes))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

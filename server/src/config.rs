@@ -29,8 +29,22 @@ pub struct Config {
     pub cert_file: Option<PathBuf>,
     pub key_file: Option<PathBuf>,
     pub limits: Limits,
+    /// Who can make an account (ADR-028).
+    pub registration: Registration,
     /// Seconds between two signs of life on the live channel, so that a proxy keeps it open.
     pub live_heartbeat_seconds: u64,
+}
+
+/// Who can make an account.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Registration {
+    /// Each visitor.
+    Open,
+    /// Each person with an invite of the operator.
+    Invite,
+    /// No one.
+    Closed,
 }
 
 /// The limits for each client address.
@@ -61,6 +75,7 @@ impl Default for Config {
             cert_file: None,
             key_file: None,
             limits: Limits::default(),
+            registration: Registration::Invite,
             live_heartbeat_seconds: 15,
         }
     }
@@ -115,6 +130,14 @@ impl Config {
         }
         if let Some(v) = get("CHAOZ_SERVER_REQUESTS_PER_MINUTE") {
             self.limits.requests_per_minute = v.parse().map_err(|e| bad("CHAOZ_SERVER_REQUESTS_PER_MINUTE", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_REGISTRATION") {
+            self.registration = match v.as_str() {
+                "open" => Registration::Open,
+                "invite" => Registration::Invite,
+                "closed" => Registration::Closed,
+                _ => return Err(bad("CHAOZ_SERVER_REGISTRATION", "must be open, invite, or closed")),
+            };
         }
         if self.cert_file.is_some() != self.key_file.is_some() {
             return Err(Error::Config("cert_file and key_file must come together".into()));
@@ -197,6 +220,8 @@ mod tests {
         assert!(!c.trusts("10.1.2.3".parse().unwrap()));
         assert_eq!(c.limits.requests_per_minute, 5);
         assert!(toml::from_str::<Config>("unknown = 1").is_err());
+        assert_eq!(Config::default().registration, Registration::Invite, "no open registration by default");
+        assert_eq!(toml::from_str::<Config>("registration = \"open\"").unwrap().registration, Registration::Open);
         assert!(Config::default().trusted_proxies.is_empty(), "no proxy is trusted by default");
     }
 }

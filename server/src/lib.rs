@@ -2,12 +2,16 @@
 //! HTTP/1.1 and HTTP/2 on a TCP port and HTTP/3 on the UDP port with the same number, with a
 //! certificate that it makes itself, and keeps its data encrypted on the disk.
 
+pub mod accounts;
 pub mod app;
 pub mod config;
 pub mod keys;
+pub mod oauth;
 pub mod serve;
 pub mod store;
 pub mod tls;
+pub mod totp;
+pub mod web;
 
 /// An error of the server, with a text for the operator.
 #[derive(Debug, thiserror::Error)]

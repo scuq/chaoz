@@ -55,10 +55,12 @@ impl Store {
                  size INTEGER NOT NULL,
                  created_ms INTEGER NOT NULL) WITHOUT ROWID;",
         )?;
+        db.execute_batch(crate::accounts::SCHEMA)?;
+        db.execute_batch(crate::oauth::SCHEMA)?;
         Ok(Self { db: Mutex::new(db), dir: dir.to_path_buf() })
     }
 
-    fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -76,6 +78,17 @@ impl Store {
         let db = self.db();
         let mut q = db.prepare("SELECT at_ms, actor, addr, action, detail FROM audit ORDER BY id DESC LIMIT ?1")?;
         let rows = q.query_map([limit], |r| {
+            Ok(AuditEntry { at_ms: r.get(0)?, actor: r.get(1)?, addr: r.get(2)?, action: r.get(3)?, detail: r.get(4)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The newest entries of one actor, the newest first: the activity of an account.
+    pub fn audit_for(&self, actor: &str, limit: u32) -> Result<Vec<AuditEntry>> {
+        let db = self.db();
+        let mut q =
+            db.prepare("SELECT at_ms, actor, addr, action, detail FROM audit WHERE actor = ?1 ORDER BY id DESC LIMIT ?2")?;
+        let rows = q.query_map(params![actor, limit], |r| {
             Ok(AuditEntry { at_ms: r.get(0)?, actor: r.get(1)?, addr: r.get(2)?, action: r.get(3)?, detail: r.get(4)? })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -157,6 +170,6 @@ fn set_key(db: &Connection, pragma: &str, key: &[u8; KEY_LEN]) -> Result<()> {
     Ok(())
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }

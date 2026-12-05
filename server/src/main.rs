@@ -3,7 +3,7 @@
 use chaoz_server::config::Config;
 use chaoz_server::keys::MasterKey;
 use chaoz_server::store::Store;
-use chaoz_server::{Error, Result, serve, tls};
+use chaoz_server::{Error, Result, serve, tls, web};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -34,6 +34,16 @@ enum Command {
     /// Write a consistent copy of the data to an empty directory. Stop the server first, or
     /// run it against the same data directory only when the server is idle.
     Backup { dir: PathBuf },
+    /// Invites for new accounts.
+    Invite {
+        #[command(subcommand)]
+        command: InviteCommand,
+    },
+    /// The accounts of the users.
+    Account {
+        #[command(subcommand)]
+        command: AccountCommand,
+    },
     /// Print the newest entries of the audit log.
     Audit {
         #[arg(long, default_value_t = 50)]
@@ -50,6 +60,34 @@ enum KeyCommand {
         /// The file with the new master key.
         #[arg(long)]
         new_key_file: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum InviteCommand {
+    /// Print a link that makes one account. The first account is the administrator.
+    New {
+        /// The days that the link is valid.
+        #[arg(long, default_value_t = web::DEFAULT_INVITE_DAYS)]
+        days: u32,
+    },
+}
+
+#[derive(Subcommand)]
+enum AccountCommand {
+    /// Print the accounts.
+    List,
+    /// Lock an account: it has no session and gets no token.
+    Lock { name: String },
+    /// Open a locked account.
+    Unlock { name: String },
+    /// Remove the password, the authenticator app, the passkeys, and the recovery codes of an
+    /// account, and print a link that sets a new way to sign in.
+    Reset {
+        name: String,
+        /// The days that the link is valid.
+        #[arg(long, default_value_t = web::DEFAULT_INVITE_DAYS)]
+        days: u32,
     },
 }
 
@@ -114,6 +152,44 @@ fn run(cli: Cli) -> Result<()> {
             println!("backup: {}", dir.display());
             Ok(())
         }
+        Command::Invite { command: InviteCommand::New { days } } => {
+            let store = Store::open(&config.data_dir, &master)?;
+            let code = store.new_invite(None, days)?;
+            store.audit("server", "", "invite_made", "")?;
+            println!("{}", web::invite_link(&origin(&config)?, &code));
+            Ok(())
+        }
+        Command::Account { command } => {
+            let store = Store::open(&config.data_dir, &master)?;
+            let unknown = |name: &str| Error::Store(format!("no account has the name {name}"));
+            match command {
+                AccountCommand::List => {
+                    for u in store.users()? {
+                        println!("{}\t{}\t{}", u.name, if u.admin { "administrator" } else { "user" }, if u.locked { "locked" } else { "active" });
+                    }
+                }
+                AccountCommand::Lock { name } => {
+                    if !store.set_locked(&name, true)? {
+                        return Err(unknown(&name));
+                    }
+                    store.audit(&name, "", "account_locked", "by the operator")?;
+                    println!("{name} is locked.");
+                }
+                AccountCommand::Unlock { name } => {
+                    if !store.set_locked(&name, false)? {
+                        return Err(unknown(&name));
+                    }
+                    store.audit(&name, "", "account_unlocked", "by the operator")?;
+                    println!("{name} is active.");
+                }
+                AccountCommand::Reset { name, days } => {
+                    let code = store.reset_signin(&name, days)?.ok_or_else(|| unknown(&name))?;
+                    store.audit(&name, "", "sign_in_reset", "by the operator")?;
+                    println!("{}", web::invite_link(&origin(&config)?, &code));
+                }
+            }
+            Ok(())
+        }
         Command::Audit { limit } => {
             for e in Store::open(&config.data_dir, &master)?.audit_log(limit)? {
                 println!("{}\t{}\t{}\t{}\t{}", e.at_ms, e.actor, e.addr, e.action, e.detail);
@@ -121,6 +197,13 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// The origin of the public address, for a link that the operator sends to a user.
+fn origin(config: &Config) -> Result<String> {
+    url::Url::parse(&config.public_url)
+        .map(|u| u.origin().ascii_serialization())
+        .map_err(|e| Error::Config(format!("public_url {:?}: {e}", config.public_url)))
 }
 
 async fn serve_until_signal(config: Config, master: &MasterKey) -> Result<()> {
@@ -131,6 +214,10 @@ async fn serve_until_signal(config: Config, master: &MasterKey) -> Result<()> {
     println!("public address: {public_url}");
     println!("certificate: {}{}", running.cert_path.display(), if running.self_signed { " (self-signed)" } else { "" });
     println!("sha256 fingerprint: {}", running.fingerprint);
+    println!("registration: {:?}", running.state.config.registration);
+    if running.state.store.users()?.is_empty() {
+        println!("no account: `chaoz-server invite new` prints a link for the first account, the administrator");
+    }
     if proxies == 0 {
         println!("no trusted proxy: the server ignores the Forwarded and X-Forwarded-For headers");
     }

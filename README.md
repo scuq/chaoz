@@ -12,7 +12,7 @@ Phase 1 (notepad) is in progress.
 The core is in [core/](core/): the store, the merge of changes from many devices, and the search.
 The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
 The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/): the notepad and the outliner work.
-The base of the server is in [server/](server/). It has no accounts and no sync yet.
+The server is in [server/](server/): its base and the accounts work. It has no sync yet.
 
 ## Build and test
 
@@ -177,11 +177,14 @@ cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz   # a
 
 [server/](server/) builds `chaoz-server`, the server for sync, sharing, and AI agents (phase 3).
 The base works: it runs behind a reverse proxy, answers HTTP/1.1, HTTP/2, and HTTP/3 on port 8443 with a certificate that it makes itself, and encrypts its data directory.
-Accounts, sync, sharing, and MCP endpoints do not exist yet.
-Read [docs/server.md](docs/server.md) for the configuration and the deploy steps with Traefik.
+The accounts work: a user signs in with a passkey, or with a password and a one-time code.
+Devices and agents get OAuth 2.1 tokens that the user can revoke.
+Sync, sharing, and MCP endpoints do not exist yet.
+Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 
     cargo run -p chaoz-server -- key new > master.key
     CHAOZ_SERVER_MASTER_KEY_FILE=master.key cargo run -p chaoz-server
+    CHAOZ_SERVER_MASTER_KEY_FILE=master.key cargo run -p chaoz-server -- invite new
     cargo test -p chaoz-server
     cargo test -p chaoz-server --test traefik -- --ignored
 

@@ -8,3 +8,16 @@ license = "UNLICENSED"
 
 [profile.test]
 opt-level = 1
+
+# The password hash is slow by design. With no optimization the tests of the server wait for it.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
+opt-level = 3

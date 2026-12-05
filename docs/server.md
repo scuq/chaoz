@@ -3,10 +3,11 @@
 ## BLUF
 
 `chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
-The base works: TLS listeners for HTTP/1.1, HTTP/2, and HTTP/3 on port 8443 with a self-signed certificate.
-The data directory is encrypted, and the server has a rate limit and an audit log.
-Accounts, sync, sharing, and MCP endpoints do not exist yet.
-Put the server behind a reverse proxy that has the public certificate, and give the proxy the certificate of the server.
+The base works: TLS listeners on port 8443 and an encrypted data directory.
+The accounts work: sign-in with a passkey, or with a password and a one-time code.
+Devices and agents get OAuth 2.1 tokens that the user can revoke.
+Sync, sharing, and MCP endpoints do not exist yet.
+Put the server behind a reverse proxy that has the public certificate, and make the first account with `invite new`.
 
 ## Usage
 
@@ -16,6 +17,11 @@ Put the server behind a reverse proxy that has the public certificate, and give 
     chaoz-server [--config FILE] cert show
     chaoz-server [--config FILE] cert new
     chaoz-server [--config FILE] backup DIR
+    chaoz-server [--config FILE] invite new [--days N]
+    chaoz-server [--config FILE] account list
+    chaoz-server [--config FILE] account lock NAME
+    chaoz-server [--config FILE] account unlock NAME
+    chaoz-server [--config FILE] account reset NAME [--days N]
     chaoz-server [--config FILE] audit [--limit N]
 
 `serve` runs the server and is the default.
@@ -24,7 +30,13 @@ Put the server behind a reverse proxy that has the public certificate, and give 
 `cert show` prints the path and the SHA-256 fingerprint of the certificate.
 `cert new` makes a new self-signed certificate.
 `backup` writes a copy of the data to an empty directory.
+`invite new` prints a link that makes one account. The link is valid for 7 days by default.
+`account list` prints each account with its role and its state.
+`account lock` ends the sessions of an account and stops its tokens. `account unlock` opens it again.
+`account reset` removes each way to sign in of an account and prints a link that sets a new one.
 `audit` prints the newest entries of the audit log, 50 by default.
+
+The `invite` and `account` commands work while the server runs.
 
 ## Description
 
@@ -56,7 +68,43 @@ The key of the certificate is a sealed file.
 The master key opens all of them, and it must come from outside the data directory.
 A copy of the data directory shows no content without the master key.
 
-The routes of the base are:
+### Accounts and sign-in
+
+The setting `registration` controls who makes an account (ADR-028).
+With `invite`, a person needs a link from `invite new`. With `open`, each visitor makes an account. With `closed`, no one does.
+The first account is the administrator.
+
+A user signs in with a passkey, or with a password and a time-based one-time password (TOTP) of an authenticator app.
+The server makes no account with a password only: the account starts after the first right TOTP code.
+The store keeps a password as an Argon2id hash.
+A passkey sign-in needs no name.
+
+Each account gets 10 recovery codes, and the server shows them one time.
+A recovery code replaces the TOTP code one time, or signs in an account that lost its passkeys.
+If a user has no recovery code left, the operator runs `account reset`.
+
+Each wrong try makes the next try of the same name and of the same address wait.
+The first 5 tries of a name and the first 20 tries of an address have no delay.
+Then the delay starts at 1 second, doubles with each try, and stops at 15 minutes.
+A wrong password, an unknown name, and a locked account give the same answer.
+
+The page `/account` shows the devices and the agent connections of the user, each with a button to revoke it.
+It also shows the passkeys, new recovery codes on request, and the last events of the account.
+
+### Tokens for devices and agents
+
+The server is an OAuth 2.1 authorization server.
+A client reads the metadata, registers itself, and sends the user to `/oauth/authorize` with a PKCE challenge of the method `S256`.
+The user signs in and approves the client on a consent page.
+The client changes the code into an access token and a refresh token.
+
+An access token is valid for 10 minutes.
+Each refresh gives a new refresh token. A second use of an old refresh token revokes the connection.
+The store keeps only SHA-256 hashes of codes and tokens.
+A redirect address is an HTTPS address, or an HTTP address on a loopback address with a free port.
+The only scope is `account`: all notes of the user. The scopes of agents come with the MCP endpoints (ADR-030).
+
+### Routes
 
 | Route | Answer |
 |---|---|
@@ -64,6 +112,14 @@ The routes of the base are:
 | `GET /v1/info` | The name, the version, the public address, the HTTP version, and the client address as the server sees it |
 | `GET /v1/live` | The live channel as a WebSocket: a hello message, then a ping at each heartbeat |
 | `GET /v1/live/events` | The live channel as server-sent events: a hello event, then a comment at each heartbeat |
+| `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
+| `GET /register`, `GET /login`, `GET /account` | The pages to make an account, to sign in, and to see the account |
+| `GET /.well-known/oauth-authorization-server` | The metadata of the authorization server (RFC 8414) |
+| `GET /.well-known/oauth-protected-resource` | The metadata of the resource (RFC 9728) |
+| `POST /oauth/register` | The registration of a client (RFC 7591). A client has no secret |
+| `GET /oauth/authorize` | The consent page of the authorization code flow |
+| `POST /oauth/token` | The tokens for a code or for a refresh token |
+| `POST /oauth/revoke` | The end of a connection by its client (RFC 7009) |
 
 ## Configuration
 
@@ -75,7 +131,8 @@ The environment wins.
 |---|---|---|---|
 | `listen` | `CHAOZ_SERVER_LISTEN` | `0.0.0.0:8443` | The address of the TCP and the UDP listener |
 | `data_dir` | `CHAOZ_SERVER_DATA_DIR` | `data` | The data directory |
-| `public_url` | `CHAOZ_SERVER_PUBLIC_URL` | `https://localhost:8443` | The address that clients use, at the proxy |
+| `public_url` | `CHAOZ_SERVER_PUBLIC_URL` | `https://localhost:8443` | The HTTPS address that clients use, at the proxy. Passkeys and tokens belong to it |
+| `registration` | `CHAOZ_SERVER_REGISTRATION` | `invite` | Who makes an account: `open`, `invite`, or `closed` |
 | `trusted_proxies` | `CHAOZ_SERVER_TRUSTED_PROXIES` | empty | The addresses or networks of the proxies, with commas in the variable |
 | `master_key_file` | `CHAOZ_SERVER_MASTER_KEY_FILE` | none | The file with the master key: 64 hexadecimal characters |
 | none | `CHAOZ_SERVER_MASTER_KEY` | none | The master key itself. It wins over the file |
@@ -86,6 +143,7 @@ The environment wins.
 | `live_heartbeat_seconds` | none | 15 | The seconds between two signs of life on the live channel |
 
 The server refuses to start with no master key, and with a master key file in the data directory.
+It also refuses a `public_url` that is not an HTTPS address.
 
 ## Examples
 
@@ -202,6 +260,22 @@ The test does not cover the ACME lines and the HTTP/3 lines of the public side.
 
    The answer shows your address as `client`, not the address of the proxy.
 
+### Make the first account
+
+    docker compose exec chaoz /chaoz-server invite new
+
+The command prints a link such as `https://chaoz.cyberdyne.example/register?invite=CODE`.
+Open the link in a browser and make the account. It is the administrator.
+Print one more link for each person who gets an account.
+
+### Help a user who cannot sign in
+
+    docker compose exec chaoz /chaoz-server account reset alice
+
+The command removes the password, the authenticator app, the passkeys, and the recovery codes of `alice`.
+It prints a link. Give the link to the user through a channel that you trust.
+The notes and the connections of the account stay.
+
 ### Rotate the master key
 
     docker compose stop chaoz
@@ -242,9 +316,15 @@ Keep the master key in a different place than the copy.
 - `trusted_proxies` must hold only the proxy. A wider network lets each host in it set the client address.
 - After `cert new`, the proxy refuses the server until it has the new `cert.pem`.
 - The UDP port of the proxy must be open for HTTP/3. A client with no UDP path uses HTTP/2.
-- The rate limit counts in memory. A restart of the server sets the counts to zero.
+- The rate limit counts in memory. A restart of the server sets the counts to zero. The delays of the sign-in are in the database and stay.
+- With `registration = "open"`, the first visitor is the administrator, and the registration page shows if a name is taken. Make the first account with `invite` first.
+- A person who knows the name of an account can make its owner wait, 15 minutes at most for each try. A passkey sign-in has no delay for a name.
+- With no `trusted_proxies`, all users behind the proxy have one address and one delay.
+- The passkey pages need a current browser. The tests use an authenticator in software, not a browser.
+- A user cannot change a password on the account page. Run `account reset` for the user.
+- A registration that waits for its TOTP code is in memory. A restart of the server ends it.
 - `backup` and `key rotate` open the database themselves. Stop the server first.
 
 ## See also
 
-`docs/principles.md`, ADR-026, ADR-027
+`docs/principles.md`, ADR-026, ADR-027, ADR-028
