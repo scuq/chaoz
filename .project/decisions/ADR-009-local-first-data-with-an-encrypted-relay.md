@@ -1,10 +1,10 @@
 ---
 id: ADR-009
 title: Local-first data with an encrypted relay server
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [sync, store]
-superseded_by:
+superseded_by: ADR-026
 files: [docs/principles.md]
 ---
 

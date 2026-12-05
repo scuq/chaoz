@@ -1,9 +1,9 @@
 ---
 id: I001
 title: Images in notes, with thumbnails in the note list
-status: open
+status: promoted
 tags: [app, core, store]
-promoted_to:
+promoted_to: F032
 ---
 
 ## Idea

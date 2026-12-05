@@ -1,13 +1,18 @@
 # Now
 
 Focus:
-- F028 Sync batches and encryption in the core
+- F029 Server base: HTTP/1.1, HTTP/2, and HTTP/3 on port 8443, ACME, and the encrypted store
 
 Next:
-- F029 Relay server: accounts, devices, encrypted batches, live push
-- F030 Pair a second device and sync in the background
-- F031 MCP tool server over stdio with undoable changes
-- F032 Ask AI: a help request on a note
+- F030 Accounts, sign-in, and OAuth for devices and agents
+- F028 Notes as units of sync in the core
+- F031 Sync of the app and the command-line tool with the server
+- F032 Images and attachments in notes
+- F034 Versions of a note: history, compare, and restore
+- F033 Share a note read-only or read-write
+- F035 MCP endpoints of the server for AI agents
+- F036 Ask AI: a help request on a note
+- F037 Local MCP interface of the client
 
 Blockers:
-- F033 Remote MCP for ChatGPT waits for the owner to choose an option of ADR-025.
+- ADR-027, ADR-028, ADR-029 are proposed: the owner accepts or changes them before F029.

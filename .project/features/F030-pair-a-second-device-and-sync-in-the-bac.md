@@ -1,20 +1,22 @@
 ---
 id: F030
-title: Pair a second device and sync in the background
+title: Accounts, sign-in, and OAuth for devices and agents
 status: planned
 phase: P03
-tags: [app, sync]
-decisions: [ADR-024]
+tags: [server, security]
+decisions: [ADR-028]
 files: []
 ---
 
 ## Goal
-A second Mac joins the account and the notes sync in the background with no action of the user (principle 8).
+A person registers when the operator permits it, signs in with two factors or a passkey, and gives devices and agents tokens that the person can revoke (ADR-028).
 
 ## Requirements
-- Settings › Sync: create an account on a server URL, show the recovery code once, show a pairing code; on the other device, enter the code.
-- The app uploads after changes and downloads on a live message, in the background, inside the budgets of principle 1.
-- The status line shows sync state only when it fails or waits long.
-- Remove this device; join again with the recovery code.
+- Registration: open, invite, or closed. The first account is the administrator. The server tool makes invites, locks an account, and resets a second factor.
+- Sign-in pages: passkey, or password (Argon2id) with TOTP. Recovery codes. No account with a password only.
+- OAuth 2.1: authorization code with PKCE, discovery metadata, registration of clients at run time, short access tokens, rotating refresh tokens, token hashes only in the store.
+- A page lists the devices and agent connections of the user, with Revoke.
+- Rate limits with a growing delay for each account and each address. No answer shows if an account exists.
+- Tests: each flow with a scripted client. A reused refresh token revokes the grant. A locked account gets no token. 20 wrong passwords slow the next try.
 
 ## Acceptance

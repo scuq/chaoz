@@ -1,20 +1,22 @@
 ---
 id: F032
-title: Ask AI: a help request on a note
+title: Images and attachments in notes
 status: planned
 phase: P03
-tags: [ai, app, core]
-decisions: [ADR-011, ADR-021]
+tags: [app, core, store, sync]
+decisions: [ADR-026, ADR-029]
 files: []
 ---
 
 ## Goal
-The user asks the AI for help on a note of either kind; an agent finds the open requests through the tools and answers them (ADR-011).
+A note holds images and files that the user pastes or drops. They sync with the note, so that a second device and an agent can read them (idea I001, ADR-030).
 
 ## Requirements
-- Note › Ask AI… (Option-Command-A) stores a short request on the note: a field with a stamp, synced like pin and archive (ADR-021).
-- The note list marks a note with an open request; the note shows the request and its answer above the text or the outline, with Cancel.
-- Tools: open_requests lists the open requests with their notes; finish_request writes the answer and the change sets it made.
-- The answer links to Undo AI Change of F031.
+- Paste or drop of an image or a file into a note makes an attachment in the core and a Markdown image or link in the text.
+- The editor shows images in the text. The note list shows up to three thumbnails (I001).
+- The core stores attachments as files next to the store, by content hash. Export writes them next to the Markdown file.
+- Attachments sync as parts with a size limit. A device can get a large original on first open.
+- The server keeps each attachment sealed (ADR-027) and gives it only to users and agents that can read its note.
+- Tests: paste, restart, and export of an image. Sync of a 20 MB file to a second store. No access for a user who cannot read the note.
 
 ## Acceptance

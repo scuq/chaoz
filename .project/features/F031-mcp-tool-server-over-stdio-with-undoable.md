@@ -1,21 +1,22 @@
 ---
 id: F031
-title: MCP tool server over stdio with undoable changes
+title: Sync of the app and the command-line tool with the server
 status: planned
 phase: P03
-tags: [ai, cli]
-decisions: [ADR-016, ADR-011]
+tags: [app, cli, sync]
+decisions: [ADR-026, ADR-028, ADR-029]
 files: []
 ---
 
 ## Goal
-`chaoz mcp` is an MCP tool server over stdio for Claude Desktop, Claude Code and other agents; its tools are the commands of the user, and the user can undo each change (ADR-016, ADR-011, principle 9).
+A user signs in on each device, and the notes sync in the background with no action (principle 8).
 
 ## Requirements
-- Tools: search, list notes, read a note (text or outline with item ids), create a note, change the text of a note or item, add, move, check and delete items, convert a note (ADR-023).
-- The tools live in the core so that F033 uses the same set.
-- Each tool call that changes data is one change set in the core; Edit › Undo AI Change in the app reverses the newest one, also after a restart.
-- A JSON configuration example for Claude Desktop and Claude Code in the README.
-- Tests: call each tool over stdio with JSON-RPC and check the store, then undo the change set.
+- Settings > Account: the server address and Sign In through the browser. The token stays in the Keychain. `chaoz login` does the same for the command-line tool.
+- The app uploads after changes and downloads on a message of the live channel, in the background, inside the budgets of principle 1.
+- A second Mac signs in and gets all notes. Both edit offline and online and get the same state.
+- The status line shows the sync state only when it fails or waits long.
+- Sign Out keeps or removes the local notes, as the user selects.
+- Test: two app stores and one test server. Edits on both sides with the network off, then on, give the same state on both.
 
 ## Acceptance

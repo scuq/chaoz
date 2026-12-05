@@ -1,7 +1,7 @@
 ---
 id: ADR-025
 title: Remote MCP for ChatGPT goes through the server to an online device of the owner
-status: proposed
+status: rejected
 date: 2026-12-05
 tags: [ai, server, sync]
 superseded_by:

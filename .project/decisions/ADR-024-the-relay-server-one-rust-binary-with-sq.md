@@ -1,7 +1,7 @@
 ---
 id: ADR-024
 title: The relay server: one Rust binary with SQLite, HTTPS and WebSocket, keys only on the devices
-status: proposed
+status: rejected
 date: 2026-12-05
 tags: [sync, server, core]
 superseded_by:

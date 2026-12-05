@@ -1,10 +1,10 @@
 ---
 id: ADR-011
 title: AI runs on the client through the agent tool of the user
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [ai]
-superseded_by:
+superseded_by: ADR-030
 files: [docs/principles.md]
 ---
 
