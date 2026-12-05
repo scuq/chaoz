@@ -12,11 +12,13 @@ mod hlc;
 mod id;
 pub mod keys;
 pub mod markdown;
+mod notes;
 mod search;
 mod store;
 
 pub use error::{Error, Result};
 pub use hlc::{Clock, MAX_AHEAD_MS, Stamp, wall_ms};
 pub use id::ItemId;
+pub use notes::{Flag, NoteFilter};
 pub use search::{Order, Search, SearchHit, SearchOptions};
 pub use store::{Item, MergeReport, MoveOp, Options, Position, State, Store, TextChange};

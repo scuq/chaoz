@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 /// Change this when the generated store changes, so that old stores are generated again.
-const GENERATOR: u32 = 4;
+const GENERATOR: u32 = 5;
 
 /// A vocabulary of 50,000 words with a Zipf distribution, as in natural text.
 struct Words {

@@ -86,6 +86,52 @@ impl From<TaskState> for core::State {
     }
 }
 
+/// A view of the notes for the sidebar (F024).
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum NoteFilter {
+    /// The notes that are not archived.
+    All,
+    Untagged,
+    /// Notes with an open task item or a "- [ ]" line.
+    Todo,
+    /// Notes changed at or after this wall time in milliseconds.
+    ChangedSince { ms: u64 },
+    Pinned,
+    Archived,
+    Trash,
+    /// Notes with this tag or a tag below it; case is ignored.
+    Tag { tag: String },
+}
+
+impl From<NoteFilter> for core::NoteFilter {
+    fn from(f: NoteFilter) -> Self {
+        match f {
+            NoteFilter::All => core::NoteFilter::All,
+            NoteFilter::Untagged => core::NoteFilter::Untagged,
+            NoteFilter::Todo => core::NoteFilter::Todo,
+            NoteFilter::ChangedSince { ms } => core::NoteFilter::ChangedSince(ms),
+            NoteFilter::Pinned => core::NoteFilter::Pinned,
+            NoteFilter::Archived => core::NoteFilter::Archived,
+            NoteFilter::Trash => core::NoteFilter::Trash,
+            NoteFilter::Tag { tag } => core::NoteFilter::Tag(tag),
+        }
+    }
+}
+
+/// A tag of the notes and the number of notes with it.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TagCount {
+    pub tag: String,
+    pub notes: u32,
+}
+
+/// The fields of a note that are on or off.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct NoteFlags {
+    pub pinned: bool,
+    pub archived: bool,
+}
+
 /// Where a create or a move puts an item.
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum Position {
@@ -390,6 +436,34 @@ impl ChaozStore {
     /// The notes with the most recent changes, also of their items; for the note list.
     pub fn recent_notes(&self, limit: u32) -> Result<Vec<String>> {
         Ok(self.lock().recent_notes(limit as usize)?.into_iter().map(|i| i.to_string()).collect())
+    }
+
+    /// The notes of a filter of the sidebar: pinned notes first, then the newest change first.
+    pub fn notes(&self, filter: NoteFilter, limit: u32) -> Result<Vec<String>> {
+        Ok(self.lock().notes(&filter.into(), limit as usize)?.into_iter().map(|i| i.to_string()).collect())
+    }
+
+    /// The tags of the notes that are not archived or in the trash, sorted by name.
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        Ok(self.lock().tags()?.into_iter().map(|(tag, notes)| TagCount { tag, notes }).collect())
+    }
+
+    pub fn flags(&self, id: String) -> Result<NoteFlags> {
+        let s = self.lock();
+        let i = self::id(&id)?;
+        Ok(NoteFlags { pinned: s.flag(i, core::Flag::Pinned)?.0, archived: s.flag(i, core::Flag::Archived)?.0 })
+    }
+
+    pub fn set_pinned(&self, id: String, on: bool) -> Result<()> {
+        self.lock().set_flag(self::id(&id)?, core::Flag::Pinned, on)?;
+        self.notify(vec![id]);
+        Ok(())
+    }
+
+    pub fn set_archived(&self, id: String, on: bool) -> Result<()> {
+        self.lock().set_flag(self::id(&id)?, core::Flag::Archived, on)?;
+        self.notify(vec![id]);
+        Ok(())
     }
 
     /// Call when the user is idle, for example after 2 seconds with no typing (ADR-013).

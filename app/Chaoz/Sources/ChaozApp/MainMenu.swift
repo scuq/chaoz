@@ -24,6 +24,12 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .shift]
         let delete = file.addItem(withTitle: "Move Note to Trash", action: #selector(AppDelegate.deleteNote(_:)), keyEquivalent: "\u{8}")
         delete.keyEquivalentModifierMask = [.command]
+        file.addItem(withTitle: "Put Back", action: #selector(AppDelegate.putBack(_:)), keyEquivalent: "")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Pin Note", action: #selector(AppDelegate.togglePinned(_:)), keyEquivalent: "p")
+            .keyEquivalentModifierMask = [.command, .control]
+        file.addItem(withTitle: "Archive Note", action: #selector(AppDelegate.toggleArchived(_:)), keyEquivalent: "a")
+            .keyEquivalentModifierMask = [.command, .control]
         file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(file, to: main)

@@ -2,7 +2,7 @@ import AppKit
 import ChaozCore
 import ChaozEditor
 
-/// The window: the list of notes on the left, the editor on the right. Each change is saved in
+/// The window: the sidebar with filters and tags, the list of notes, and the editor. Each change is saved in
 /// the background; there is no save command (principle 2).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var window: NSWindow!
     fileprivate let editor = TextKit2Editor()
     private let list = NoteList()
+    private let sidebar = Sidebar()
     private var current: String?
     private var idle: Timer?
     private var listRefresh: Timer?
@@ -48,13 +49,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         }
         list.onSelect = { [weak self] id in self?.show(id) }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
+        sidebar.onSelect = { [weak self] _ in
+            guard let self else { return }
+            self.list.clearSearch()
+            self.reloadList(query: "")
+        }
         editor.delegate = self
         apply(settings)
 
         let split = NSSplitViewController()
-        let side = NSSplitViewItem(sidebarWithViewController: list)
-        side.minimumThickness = 180
-        side.maximumThickness = 480
+        let side = NSSplitViewItem(sidebarWithViewController: sidebar)
+        side.minimumThickness = 150
+        side.maximumThickness = 320
+        let notes = NSSplitViewItem(contentListWithViewController: list)
+        notes.minimumThickness = 180
+        notes.maximumThickness = 480
         let main = NSViewController()
         let text = editor.view
         text.translatesAutoresizingMaskIntoConstraints = false
@@ -69,9 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         let content = NSSplitViewItem(viewController: main)
         content.minimumThickness = 280
         split.addSplitViewItem(side)
+        split.addSplitViewItem(notes)
         split.addSplitViewItem(content)
 
-        let initialSize = NSSize(width: 1000, height: 640)
+        let initialSize = NSSize(width: 1180, height: 680)
         window = NSWindow(contentRect: NSRect(origin: .zero, size: initialSize),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -94,11 +104,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             window.center()
         }
         window.setFrameAutosaveName("chaoz.main")
-        // The list column keeps the width the user gives it; the first start gives it 280 points.
-        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames chaoz.split") == nil {
-            split.splitView.setPosition(280, ofDividerAt: 0)
+        // The columns keep the widths the user gives them; the first start gives the sidebar 200
+        // points and the note list 280.
+        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames chaoz.columns") == nil {
+            split.splitView.setPosition(200, ofDividerAt: 0)
+            split.splitView.setPosition(480, ofDividerAt: 1)
         }
-        split.splitView.autosaveName = "chaoz.split"
+        split.splitView.autosaveName = "chaoz.columns"
         window.makeKeyAndOrderFront(nil)
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             keyObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
@@ -362,8 +374,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         let ids: [String]
         var snippets: [String: String] = [:]
         // The list shows notes only: a change or a match in an item of an outline shows its note.
+        sidebar.showTags(((try? store.tags()) ?? []).map(\.tag))
         if q.isEmpty {
-            ids = (try? store.recentNotes(limit: 500)) ?? []
+            ids = (try? store.notes(filter: sidebar.selected.filter(), limit: 500)) ?? []
         } else {
             let hits = (try? store.search(query: query, limit: 100, includeTrash: false)) ?? []
             var notes: [String] = []
@@ -441,6 +454,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         saveChanges()
         guard let id = queue.sync(execute: { try? store.create(position: .firstIn(parent: rootId()), text: "") }) else { return }
         list.clearSearch()
+        // A filter that would hide the new note goes back to All Notes.
+        if !sidebar.selected.showsNewNotes { sidebar.select(.all) }
         reloadList(query: "")
         show(id)
     }
@@ -478,6 +493,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         current = nil
         reloadList(query: list.query)
         if let next = list.ids.first { show(next) } else { newNote(nil) }
+    }
+
+    @objc func togglePinned(_ sender: Any?) {
+        guard let id = current, let f = try? store.flags(id: id) else { return }
+        queue.sync { _ = try? store.setPinned(id: id, on: !f.pinned) }
+        reloadList(query: list.query)
+    }
+
+    @objc func toggleArchived(_ sender: Any?) {
+        guard let id = current, let f = try? store.flags(id: id) else { return }
+        saveChanges()
+        queue.sync { _ = try? store.setArchived(id: id, on: !f.archived) }
+        reloadList(query: list.query)
+    }
+
+    /// Moves the note from the trash back to where it was.
+    @objc func putBack(_ sender: Any?) {
+        guard let id = current else { return }
+        queue.sync { _ = try? store.restore(id: id) }
+        reloadList(query: list.query)
     }
 
     @objc func bold(_ sender: Any?) { formatEditor?.perform(.bold) }
@@ -534,6 +569,18 @@ extension AppDelegate: NSMenuItemValidation {
         if item.action == #selector(toggleOutline(_:)) {
             item.state = outlineShowing ? .on : .off
             return current != nil
+        }
+        if item.action == #selector(togglePinned(_:)) || item.action == #selector(toggleArchived(_:)) {
+            guard let id = current, let f = try? store.flags(id: id), (try? store.inTrash(id: id)) == false else { return false }
+            if item.action == #selector(togglePinned(_:)) {
+                item.title = f.pinned ? "Unpin Note" : "Pin Note"
+            } else {
+                item.title = f.archived ? "Move Out of the Archive" : "Archive Note"
+            }
+            return true
+        }
+        if item.action == #selector(putBack(_:)) {
+            return current.flatMap { try? store.inTrash(id: $0) } == true
         }
         if item.action == #selector(backToOutline(_:)) {
             return current.flatMap { parentNote(of: $0) } != nil

@@ -1,0 +1,88 @@
+mod common;
+use chaoz_core::{Flag, ItemId, NoteFilter::*, Position::*, Stamp, State, Store, TextChange};
+use common::Dev;
+
+/// F024: the filters of the sidebar, the tag list, and the pin and archive fields.
+#[test]
+fn filters_give_the_notes_of_the_sidebar() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let a = s.create(LastIn(ItemId::ROOT), "A #work/chaoz").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let b = s.create(LastIn(ItemId::ROOT), "B #Work\n- [ ] call").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let c = s.create(LastIn(ItemId::ROOT), "C plain").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    // A tag and a task in an item of an outline count for its note.
+    let e = s.create(LastIn(ItemId::ROOT), "E outline").unwrap();
+    let child = s.create(LastIn(e), "item #idea").unwrap();
+    let task = s.create(LastIn(e), "task item").unwrap();
+    s.set_state(task, State::Open).unwrap();
+
+    assert_eq!(s.notes(&All, 10).unwrap(), [e, c, b, a]);
+    assert_eq!(s.notes(&Tag("work".into()), 10).unwrap(), [b, a]);
+    assert_eq!(s.notes(&Tag("work/chaoz".into()), 10).unwrap(), [a]);
+    assert_eq!(s.notes(&Tag("wor".into()), 10).unwrap(), []);
+    assert_eq!(s.notes(&Tag("idea".into()), 10).unwrap(), [e]);
+    assert_eq!(s.notes(&Untagged, 10).unwrap(), [c]);
+    assert_eq!(s.notes(&Todo, 10).unwrap(), [e, b]);
+    assert_eq!(s.notes(&ChangedSince(1_000_015), 10).unwrap(), [e, c]);
+    assert_eq!(s.tags().unwrap(), [("idea".to_string(), 1), ("Work".to_string(), 1), ("work/chaoz".to_string(), 1)]);
+
+    // A save changes the derived tags and tasks.
+    s.save_text(b, TextChange::Replace("B no tag\n- [x] call")).unwrap();
+    assert_eq!(s.notes(&Tag("work".into()), 10).unwrap(), [a]);
+    assert_eq!(s.notes(&Todo, 10).unwrap(), [e]);
+    s.set_state(task, State::Done).unwrap();
+    assert!(s.notes(&Todo, 10).unwrap().is_empty());
+    s.save_text(child, TextChange::Replace("item")).unwrap();
+    assert!(s.notes(&Tag("idea".into()), 10).unwrap().is_empty());
+
+    // Pinned notes come first; archived notes show only in the archive.
+    s.set_flag(c, Flag::Pinned, true).unwrap();
+    assert_eq!(s.notes(&All, 10).unwrap()[0], c);
+    assert_eq!(s.notes(&Pinned, 10).unwrap(), [c]);
+    s.set_flag(a, Flag::Archived, true).unwrap();
+    assert!(!s.notes(&All, 10).unwrap().contains(&a));
+    assert!(s.notes(&Tag("work".into()), 10).unwrap().is_empty());
+    assert_eq!(s.notes(&Archived, 10).unwrap(), [a]);
+    assert!(s.tags().unwrap().is_empty());
+
+    // The trash.
+    s.delete(e).unwrap();
+    assert_eq!(s.notes(&Trash, 10).unwrap(), [e]);
+    assert!(!s.notes(&All, 10).unwrap().contains(&e));
+}
+
+#[test]
+fn a_flag_merges_by_its_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let n = s.create(LastIn(ItemId::ROOT), "n").unwrap();
+    s.set_flag(n, Flag::Pinned, true).unwrap();
+    let (on, stamp) = s.flag(n, Flag::Pinned).unwrap();
+    assert!(on);
+    assert!(!s.merge_flag(n, Flag::Pinned, false, Stamp { ts: stamp.ts - 1, dev: 9 }).unwrap());
+    assert!(s.flag(n, Flag::Pinned).unwrap().0);
+    assert!(s.merge_flag(n, Flag::Pinned, false, Stamp { ts: stamp.ts + 1, dev: 9 }).unwrap());
+    assert!(!s.flag(n, Flag::Pinned).unwrap().0);
+    assert!(!s.flag(n, Flag::Archived).unwrap().0);
+}
+
+#[test]
+fn an_old_store_gets_its_tags_at_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let mut s = Store::open(&path).unwrap();
+    let n = s.create(LastIn(ItemId::ROOT), "old #tag\n- [ ] open").unwrap();
+    drop(s);
+    // As a store from before F024: no derived rows, no mark.
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("DELETE FROM tags; DELETE FROM open_tasks; DELETE FROM meta WHERE key='derived';").unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.notes(&Tag("tag".into()), 10).unwrap(), [n]);
+    assert_eq!(s.notes(&Todo, 10).unwrap(), [n]);
+}

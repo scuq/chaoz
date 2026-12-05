@@ -1,7 +1,7 @@
 //! The store: items, the tree with its move log, fields, and text in one SQLite file.
 
 use crate::hlc::{Clock, Hlc, Stamp, wall_ms};
-use crate::{Error, ItemId, Result, chunks, keys};
+use crate::{Error, ItemId, Result, chunks, keys, notes};
 use loro::{ExportMode, LoroDoc, UpdateOptions, VersionVector};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
@@ -155,7 +155,7 @@ struct Cached {
 /// One store of items in one SQLite file.
 pub struct Store {
     pub(crate) db: Connection,
-    hlc: Hlc,
+    pub(crate) hlc: Hlc,
     docs: HashMap<i64, Cached>,
     tick: u64,
     depth: u32,
@@ -204,6 +204,7 @@ impl Store {
              PRAGMA mmap_size=0; PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=67108864;",
         )?;
         db.execute_batch(SCHEMA)?;
+        db.execute_batch(notes::SCHEMA)?;
         // `maintain` merges the segments of the full-text index, not a save (principle 1). Only when
         // 16 segments collect on one level does a save merge them.
         // Written only once: a write at each open would show as a change in each other process.
@@ -228,15 +229,18 @@ impl Store {
                 // Below 2^63, so that SQLite and Rust sort device ids the same way.
                 let d = opts.device.unwrap_or_else(|| u64::from_le_bytes(ItemId::new().0[8..].try_into().unwrap())) >> 1;
                 let d = d.max(1);
-                db.execute("INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', 1)", [d as i64])?;
+                // A new store derives tags and open tasks on each save: no backfill (F024).
+                db.execute("INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', 1), ('derived', 1)", [d as i64])?;
                 d
             }
         };
+        notes::backfill(&db)?;
         for fixed in [ItemId::ROOT, ItemId::TRASH] {
             db.execute("INSERT OR IGNORE INTO items(id, created, changed) VALUES(?1, 0, 0)", [fixed])?;
         }
         let last: i64 = db.query_row(
-            "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items WHERE state_ts > 0), 0))",
+            "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items WHERE state_ts > 0), 0),
+                        coalesce((SELECT max(ts) FROM flags), 0))",
             [],
             |r| r.get(0),
         )?;
@@ -715,7 +719,7 @@ impl Store {
         Ok(())
     }
 
-    fn rowid(&self, id: ItemId) -> Result<i64> {
+    pub(crate) fn rowid(&self, id: ItemId) -> Result<i64> {
         self.db
             .prepare_cached("SELECT rowid FROM items WHERE id=?1")?
             .query_row([id], |r| r.get(0))
@@ -724,7 +728,7 @@ impl Store {
     }
 
     /// Adds an empty row for an item that a remote operation names before the store knows it.
-    fn ensure_row(&self, id: ItemId, wall: i64) -> Result<()> {
+    pub(crate) fn ensure_row(&self, id: ItemId, wall: i64) -> Result<()> {
         self.db
             .prepare_cached("INSERT OR IGNORE INTO items(id, created, changed) VALUES(?1, ?2, ?2)")?
             .execute(params![id, wall])?;
@@ -902,7 +906,9 @@ fn compact(db: &Connection, c: &mut Cached, rowid: i64) -> Result<()> {
 }
 
 /// Makes the chunks of an item equal to the chunks of its text. Only changed chunks are
-/// written and go through the full-text index. True if a chunk changed.
+/// written and go through the full-text index. If a changed chunk has a character of a tag, a
+/// task, or code, the tags and the open-task mark of the item are derived again (F024). True if
+/// a chunk changed.
 fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
     let old: Vec<(i64, i64, String)> = db
         .prepare_cached("SELECT rowid, start, text FROM chunks WHERE item=?1")?
@@ -913,6 +919,9 @@ fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
         by_text.entry(t.as_str()).or_default().push((*r, *s));
     }
     let mut changed = false;
+    // Tags and tasks change only with a changed chunk that has one of their characters.
+    let marks = |t: &str| t.contains(['#', '[', '`', '~']);
+    let mut derive = false;
     let mut insert = db.prepare_cached("INSERT INTO chunks(item, start, text) VALUES(?1, ?2, ?3)")?;
     let mut shift = db.prepare_cached("UPDATE chunks SET start=?1 WHERE rowid=?2")?;
     for (start, t) in chunks::split(text) {
@@ -928,13 +937,20 @@ fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
             None => {
                 insert.execute(params![rowid, start as i64, t])?;
                 changed = true;
+                derive |= marks(t);
             }
         }
     }
     let mut del = db.prepare_cached("DELETE FROM chunks WHERE rowid=?1")?;
-    for (r, _) in by_text.into_values().flatten() {
-        del.execute([r])?;
-        changed = true;
+    for (t, rows) in by_text {
+        for (r, _) in rows {
+            del.execute([r])?;
+            changed = true;
+            derive |= marks(t);
+        }
+    }
+    if derive {
+        notes::derive(db, rowid, text)?;
     }
     Ok(changed)
 }

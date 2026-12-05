@@ -41,3 +41,22 @@ import Testing
         #expect(list.dateText(lastYear, now: now).contains(String(cal.component(.year, from: lastYear))))
     }
 }
+
+/// F024: the tag tree of the sidebar.
+@MainActor
+@Suite struct SidebarTests {
+    @Test func tagsNestAtTheSlash() {
+        let roots = SidebarNode.tree(["idea", "work/chaoz", "Work/ops/net", "work"])
+        #expect(roots.map(\.title) == ["idea", "work"])
+        let work = roots[1]
+        #expect(work.entry == .tag("work"))
+        #expect(work.children.map(\.title) == ["chaoz", "ops"])
+        #expect(work.children[1].children.map(\.entry) == [.tag("Work/ops/net")])
+    }
+
+    @Test func todayStartsAtMidnight() {
+        let now = Date()
+        guard case .changedSince(let ms) = SidebarEntry.today.filter(now: now) else { Issue.record("no time"); return }
+        #expect(Double(ms) / 1000 == Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+    }
+}

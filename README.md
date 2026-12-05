@@ -54,6 +54,12 @@ Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new not
 with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
 when its window closes, so the keys work; click the icon in the Dock to show the window.
 
+The sidebar shows All Notes, Untagged, Todo (notes with an open task), Today, Pinned, Archive,
+and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
+the note list. View › Show or Hide the Sidebar (⌃⌘S) hides it. File › Pin Note (⌃⌘P)
+puts a note first in each list; File › Archive Note (⌃⌘A) moves it to the Archive; File › Put Back
+takes a note out of the Trash.
+
 The note list shows the title, two lines of the text without Markdown marks, and the date of the
 last change. Drag its edge to change its width; the app keeps it.
 

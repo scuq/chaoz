@@ -98,3 +98,98 @@ mod tests {
         assert_eq!(find(t, SpanKind::CodeBlock), ["```\nx\n```"]);
     }
 }
+
+/// True if the line opens or closes a fenced code block: up to three spaces, then ``` or ~~~.
+fn is_fence(line: &str) -> bool {
+    let t = line.trim_start_matches(' ');
+    line.len() - t.len() <= 3 && (t.starts_with("```") || t.starts_with("~~~"))
+}
+
+/// The #tags of a text, in the order of their first use, each once (case ignored). A tag starts
+/// with "#" at the start of a line or after a space, then a letter or digit, up to the next space;
+/// "/" nests tags, as in #area/project. Tags in code blocks and code spans do not count. The
+/// editor styler marks the same tags (F024).
+pub fn tags(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut fence = false;
+    for line in text.lines() {
+        if is_fence(line) {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let b = line.as_bytes();
+        let mut i = 0;
+        let mut code = false;
+        while i < b.len() {
+            match b[i] {
+                b'`' => code = !code,
+                b'\\' => i += 1,
+                b'#' if !code && (i == 0 || b[i - 1] == b' ' || b[i - 1] == b'\t') => {
+                    let rest = &line[i + 1..];
+                    if rest.chars().next().is_some_and(char::is_alphanumeric) {
+                        let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
+                        let tag = rest[..end].trim_end_matches(|c: char| ".,;:!?)]}\"'/".contains(c));
+                        if !tag.is_empty() && !out.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                            out.push(tag.to_string());
+                        }
+                        i += end;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// True if the text has an open task line, such as "- [ ] call", outside code blocks.
+pub fn has_open_task(text: &str) -> bool {
+    let mut fence = false;
+    for line in text.lines() {
+        if is_fence(line) {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let mut t = line.trim_start();
+        while let Some(r) = t.strip_prefix('>') {
+            t = r.trim_start();
+        }
+        let after = if let Some(r) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
+            Some(r)
+        } else {
+            let d = t.bytes().take_while(u8::is_ascii_digit).count();
+            (d > 0 && d <= 9).then(|| t[d..].strip_prefix(". ").or_else(|| t[d..].strip_prefix(") "))).flatten()
+        };
+        if after.is_some_and(|r| r.starts_with("[ ] ") || r == "[ ]") {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    #[test]
+    fn tags_are_found_outside_code() {
+        let t = "# Title #one\nText #two, and #Area/Project. Not a#tag, not # heading.\n\
+                 `#code` and #one again and #ONE\n```\n#fenced\n```\n#3d-print/";
+        assert_eq!(tags(t), vec!["one", "two", "Area/Project", "3d-print"]);
+    }
+
+    #[test]
+    fn open_tasks_are_found() {
+        assert!(has_open_task("x\n- [ ] call"));
+        assert!(has_open_task("> 1. [ ] quoted"));
+        assert!(!has_open_task("- [x] done\n```\n- [ ] in code\n```"));
+        assert!(!has_open_task("[ ] no list mark"));
+    }
+}
