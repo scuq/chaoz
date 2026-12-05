@@ -1,7 +1,7 @@
 ---
 id: F018
 title: Outline mode of a note in the main window
-status: planned
+status: done
 phase: P02
 tags: [app, outliner]
 decisions: [ADR-002, ADR-019, ADR-020]
@@ -22,3 +22,4 @@ The user switches a note between its text and its outline with one key, on the r
 - The switch takes less than 50 ms for a note with 1,000 children.
 
 ## Acceptance
+The owner checked in the app on 2026-12-05: View > Outline (Shift-Command-O) shows the outline of a note in the main window; the mode stays per note; Open as Note and Back to the Outline work. The test suite passes.
