@@ -144,6 +144,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     /// Shows the outline of a different note, all expanded, from the top. The views stay.
     func open(_ m: OutlineModel) {
         model = m
+        list.hoist = nil
         list.reset(root: m.container)
         view.scroll.contentView.scroll(to: .zero)
         view.scroll.reflectScrolledClipView(view.scroll.contentView)
@@ -158,7 +159,9 @@ final class Outliner: NSObject, NoteEditorDelegate {
         let caret = noteCaret ?? self.caret
         for n in fresh.byId.values where collapsed.contains(n.id) { n.expanded = false }
         if inlineNote { fresh.note.expanded = true }
+        let hoist = list.hoist?.id
         model = fresh
+        list.hoist = hoist.flatMap { fresh.byId[$0] }
         list.reset(root: fresh.container)
         if let id = focus, let n = fresh.byId[id] {
             if let caret { edit(n, at: caret) } else { navigate(n) }
@@ -472,6 +475,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
     /// A new empty item, with the cursor in it.
     @discardableResult
     func add(_ place: OutlineModel.AddPlace, to n: OutlineNode?) -> OutlineNode? {
+        // An item next to the branch in focus would not show: it becomes its child.
+        let place = n != nil && n === list.hoist ? .child : place
         if place == .child || n === note { n?.expanded = true }
         guard let new = try? model.add(place, to: n) else { return nil }
         list.rebuild()
@@ -570,16 +575,38 @@ final class Outliner: NSObject, NoteEditorDelegate {
                 walk(c, d + 1)
             }
         }
-        note.expanded = true
-        walk(note, 0)
+        let top = list.hoist ?? note
+        top.expanded = true
+        walk(top, 0)
         list.rebuild()
     }
 
     func expandAll() {
         func walk(_ n: OutlineNode) { for c in n.children { c.expanded = true; walk(c) } }
-        note.expanded = true
-        walk(note)
+        let top = list.hoist ?? note
+        top.expanded = true
+        walk(top)
         list.rebuild()
+    }
+
+    // MARK: Focus on a branch (F014)
+
+    /// Only the selected item and its items show, with the path to it over the items.
+    func focusBranch() {
+        guard !inlineNote, let n = currentNode, n !== note, n !== list.hoist else { return }
+        n.expanded = true
+        list.hoist = n
+        list.rebuild()
+        navigate(n.children.first ?? n)
+        list.scrollTo(row: 0)
+    }
+
+    /// One level back: the parent of the branch is in focus, or the whole note.
+    func focusParent() {
+        guard let h = list.hoist else { return }
+        list.hoist = h.parent === note ? nil : h.parent
+        list.rebuild()
+        navigate(h)
     }
 
     // MARK: Menu commands, through OutlineView in the responder chain
@@ -648,6 +675,11 @@ final class Outliner: NSObject, NoteEditorDelegate {
         case 51, 117: // Delete, Forward Delete
             guard mods.isEmpty else { return false }
             timed("delete") { trash(nodes) }
+            return true
+        case 123, 124 where mods == .shift: // Shift-Left, Shift-Right: focus out of, into a branch
+            timed(e.keyCode == 124 ? "focus on the branch" : "focus on the parent") {
+                e.keyCode == 124 ? focusBranch() : focusParent()
+            }
             return true
         case 53: // Escape: the letters so far go
             guard !pendingKeys.isEmpty else { return false }
@@ -766,6 +798,8 @@ final class OutlineView: NSView {
     @objc func moveItemToTop(_ sender: Any?) { outliner?.command("move to the top") { n, c in if let n { outliner?.moveToEdge(n, down: false, caret: c) } } }
     @objc func moveItemToEnd(_ sender: Any?) { outliner?.command("move to the end") { n, c in if let n { outliner?.moveToEdge(n, down: true, caret: c) } } }
     @objc func openAsNote(_ sender: Any?) { outliner?.openAsNote() }
+    @objc func focusBranch(_ sender: Any?) { outliner?.timed("focus on the branch") { outliner?.focusBranch() } }
+    @objc func focusParent(_ sender: Any?) { outliner?.timed("focus on the parent") { outliner?.focusParent() } }
     @objc func linesToItems(_ sender: Any?) { outliner?.linesToItems() }
 }
 

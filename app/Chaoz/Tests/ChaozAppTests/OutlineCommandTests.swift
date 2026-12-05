@@ -280,4 +280,25 @@ import Testing
         try keys("o")
         #expect(c.adding != nil, "o adds an item below and edits it")
     }
+
+    /// F014: the focus on a branch, and back to the parent.
+    @Test func focusOnABranch() throws {
+        _ = NSApplication.shared
+        let (m, store, dir) = try outline()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (c, window) = hostOutliner(m)
+        defer { c.close(); window.close() }
+        c.navigate(node(m, "a"))
+        try press(c, "", 124, .shift)
+        #expect(c.list.rows.map(\.text) == ["a", "a1", "a2"])
+        #expect(c.list.selectedNodes.map(\.text) == ["a1"])
+        try press(c, "1", 18)
+        #expect(c.list.rows.map(\.text) == ["a", "a1", "a2"], "the depth counts from the branch")
+        c.navigate(node(m, "a"))
+        c.startAdding(.below, to: node(m, "a"))
+        #expect(try store.children(parent: node(m, "a").id).count == 3, "an item next to the branch becomes its child")
+        try press(c, "", 123, .shift)
+        #expect(c.list.hoist == nil && c.list.count == 8)
+        #expect(c.list.selectedNodes.map(\.text) == ["a"])
+    }
 }

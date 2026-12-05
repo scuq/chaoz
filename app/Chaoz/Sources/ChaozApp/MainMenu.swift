@@ -112,6 +112,10 @@ enum MainMenu {
         outline.addItem(withTitle: "Done or Open (Space)", action: #selector(OutlineView.toggleDoneItems(_:)), keyEquivalent: "")
         outline.addItem(withTitle: "Hide Done Items", action: #selector(OutlineView.toggleHideDone(_:)), keyEquivalent: "")
         outline.addItem(.separator())
+        // F014: the branch in focus.
+        outline.addItem(withTitle: "Focus on the Branch (Shift-Right, f f)", action: #selector(OutlineView.focusBranch(_:)), keyEquivalent: "")
+        outline.addItem(withTitle: "Focus on the Parent (Shift-Left, f u)", action: #selector(OutlineView.focusParent(_:)), keyEquivalent: "")
+        outline.addItem(.separator())
         outline.addItem(withTitle: "Indent (Tab)", action: #selector(OutlineView.indentItems(_:)), keyEquivalent: "")
         outline.addItem(withTitle: "Outdent (Shift-Tab)", action: #selector(OutlineView.outdentItems(_:)), keyEquivalent: "")
         outline.addItem(.separator())

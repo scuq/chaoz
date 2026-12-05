@@ -17,6 +17,8 @@ final class RowList: NSView {
     /// its children.
     var parts: (() -> [OutlineNode]?)?
     private var hasParts = false
+    /// The branch in focus (F014): only it and its items show, in the outline view.
+    var hoist: OutlineNode?
     var proseLineWidth: Int?
     var itemMenu: ((Int) -> NSMenu?)?
     private let edgeInset = 4.0
@@ -105,7 +107,13 @@ final class RowList: NSView {
             }
         }
         hasParts = false
-        if inlineNote, let parts = parts?() {
+        if let h = hoist, inlineNote || !isInTree(h) { hoist = nil }
+        outlineLabel.stringValue = hoist.map(breadcrumb) ?? "Outline"
+        if let h = hoist {
+            rows.append(h)
+            depths.append(0)
+            if h.expanded { walk(h, 1) }
+        } else if inlineNote, let parts = parts?() {
             hasParts = true
             for p in parts {
                 if p.proseStart != nil { rows.append(p); depths.append(0); continue }
@@ -129,7 +137,7 @@ final class RowList: NSView {
         let n = rows[i]
         if let h = n.height { return h }
         if let e = n.estimate { return e }
-        let isTitle = n.parent === root
+        let isTitle = n.parent === root || n === hoist
         let scale = isTitle ? RowCell.titleScale : 1
         let checkWidth = n.state != .none && !(inlineNote && i == 0) ? RowCell.checkWidth : 0
         let width = max(60, rowWidth(depths[i]) - RowCell.textX - checkWidth - 8)
@@ -181,6 +189,28 @@ final class RowList: NSView {
 
     private func rowWidth(_ depth: Int) -> Double {
         max(min(120, columnWidth), columnWidth - Double(depth) * indent)
+    }
+
+    /// True while the item is in the tree of the root, not in the trash or merged away.
+    private func isInTree(_ n: OutlineNode) -> Bool {
+        var x = n
+        while let p = x.parent {
+            guard p.children.contains(where: { $0 === x }) else { return false }
+            if p === root { return true }
+            x = p
+        }
+        return false
+    }
+
+    /// The path to the branch in focus, from the note: "Note › Topic › Item".
+    private func breadcrumb(_ n: OutlineNode) -> String {
+        var names: [String] = []
+        var x: OutlineNode? = n.parent
+        while let p = x, p !== root {
+            names.insert(NotePreview.title(p.text), at: 0)
+            x = p.parent
+        }
+        return names.joined(separator: " › ")
     }
 
     /// A row of the note text in the note view: no selection and no item commands.
@@ -263,7 +293,7 @@ final class RowList: NSView {
                 var settings = reading
                 // The list centers the column; the note text has no width of its own.
                 settings.lineWidth = nil
-                cell.setReading(settings, isTitle: n.parent === root)
+                cell.setReading(settings, isTitle: n.parent === root || n === hoist)
                 cell.bind(n)
                 cell.frame = rect(of: i)
                 cell.show(selected: selection.contains(i), children: !n.children.isEmpty, expanded: n.expanded)

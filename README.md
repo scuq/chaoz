@@ -122,6 +122,7 @@ shows the first letter while it waits for the second; Escape drops it.
 | Make a task, or a plain item again | t t |
 | Collapse, expand the item; collapse all, expand all | z c, z o; z M, z R |
 | Hide or show done items | z d |
+| Focus on the branch; back to the parent | ⇧→, f f; ⇧←, f u |
 | Open the item as a note | g o |
 
 In the edit, Return ends the edit. In an item that Return added, Return adds the next item; Return
@@ -133,6 +134,8 @@ search in an item of an outline opens that outline, with the match selected. Out
 Items makes an item of each line of the note text after the first; the indentation gives the
 hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
+Outline › Focus on the Branch (⇧→) shows only the selected item and its items, with the path to it
+over them; Focus on the Parent (⇧←) goes back one level. The depth keys 1–9 count from the branch.
 
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.

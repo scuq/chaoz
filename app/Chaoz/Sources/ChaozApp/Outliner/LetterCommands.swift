@@ -1,7 +1,7 @@
 import Foundation
 
 /// The letter commands of the command mode (F013): the keys of vi, and families of two letters.
-/// The first letter names the family: d delete, y copy, m move, z fold, g go.
+/// The first letter names the family: d delete, y copy, m move, z fold, f focus, g go.
 enum LetterCommand: String, CaseIterable {
     case down = "j", up = "k", extendDown = "J", extendUp = "K"
     case collapseOrParent = "h", expand = "l"
@@ -11,6 +11,7 @@ enum LetterCommand: String, CaseIterable {
     case trash = "dd", copy = "yy", indent = ">>", outdent = "<<", task = "tt"
     case moveDown = "mj", moveUp = "mk", moveToTop = "mt", moveToEnd = "mb"
     case collapse = "zc", expandBranch = "zo", collapseAll = "zM", expandAll = "zR", hideDone = "zd"
+    case focusBranch = "ff", focusParent = "fu"
 
     static let byKeys = Dictionary(uniqueKeysWithValues: allCases.map { ($0.rawValue, $0) })
 
@@ -67,6 +68,8 @@ extension Outliner {
         case .collapseAll: collapse(toDepth: 1)
         case .expandAll: expandAll()
         case .hideDone: hidesDone.toggle()
+        case .focusBranch: focusBranch()
+        case .focusParent: focusParent()
         }
     }
 }
