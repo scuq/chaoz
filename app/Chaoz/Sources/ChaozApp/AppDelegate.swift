@@ -355,7 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if outlineShowing {
             modes.set(id, outline: false)
             if let outliner = visibleOutliner, !outliner.note.children.isEmpty {
-                showOutline(inline: true, at: outliner.currentNode === outliner.note ? outliner.caret ?? 0 : 0)
+                showOutline(inline: true, at: outliner.noteCaret ?? 0)
             } else {
                 hideOutline()
                 if let item = try? store.get(id: id) { editor.open(item.text, at: 0) }
@@ -365,7 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             modes.set(id, outline: true)
             let outline = visibleOutliner
             let selected = outline?.currentNode
-            showOutline(focus: selected === outline?.note ? nil : selected?.id)
+            let prose = selected.map { $0 === outline?.note || outline?.isProse($0) == true } ?? true
+            showOutline(focus: prose ? nil : selected?.id)
         }
     }
 
@@ -562,6 +563,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func bulletList(_ sender: Any?) { formatEditor?.perform(.bulletList) }
     @objc func table(_ sender: Any?) { formatEditor?.perform(.table) }
 
+    /// Insert Outline (F021, ADR-022): a named outline after the line of the cursor. A note with
+    /// no items opens in the note view with the outline.
+    @objc func insertOutline(_ sender: Any?) {
+        guard let id = current else { return }
+        if let o = visibleOutliner {
+            if o.inlineNote { o.insertOutline() }
+            return
+        }
+        let caret = editor.selection.location
+        saveChanges()
+        queue.sync {}
+        guard let model = try? OutlineModel(store: store, note: id),
+              let g = try? model.insertOutline(in: nil, at: caret) else { return }
+        showOutline(inline: true)
+        if let o = visibleOutliner, let n = o.model.byId[g.id] { o.beginNaming(n) }
+        scheduleListRefresh()
+    }
+
     @objc func goBack(_ sender: Any?) { if let id = history.back(valid: noteExists) { show(id) } }
     @objc func goForward(_ sender: Any?) { if let id = history.forward(valid: noteExists) { show(id) } }
 
@@ -576,7 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         guard let window, let fr = window.firstResponder as? NSView else { return (lastMode, false) }
         if let o = visibleOutliner, fr.isDescendant(of: o.view) {
             if let cell = fr.superview as? RowCell {
-                return (o.inlineNote && cell.node === o.note ? .note : .outlineEdit, true)
+                return (cell.node.map(o.isProse) == true ? .note : .outlineEdit, true)
             }
             return (.outlineCommand, true)
         }
@@ -612,10 +631,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
     /// In the outline, Task and Done / Open change the task state of the items (F016).
     @objc func task(_ sender: Any?) {
-        if let o = visibleOutliner, !o.inlineNote || o.currentNode !== o.note { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
+        if let o = visibleOutliner, o.currentNode.map(o.isProse) != true { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
     }
     @objc func toggleDone(_ sender: Any?) {
-        if let o = visibleOutliner, !o.inlineNote || o.currentNode !== o.note { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
+        if let o = visibleOutliner, o.currentNode.map(o.isProse) != true { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
     }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
         change { $0.hidesMarkdown.toggle() }
@@ -669,6 +688,7 @@ extension AppDelegate: NSMenuItemValidation {
             }
             return true
         }
+        if item.action == #selector(insertOutline(_:)) { return current != nil && !outlineShowing }
         if item.action == #selector(goBack(_:)) { return history.canGoBack }
         if item.action == #selector(goForward(_:)) { return history.canGoForward }
         if item.action == #selector(putBack(_:)) {

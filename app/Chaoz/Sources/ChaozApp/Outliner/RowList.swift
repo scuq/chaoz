@@ -13,13 +13,17 @@ final class RowList: NSView {
     private(set) var root: OutlineNode
     let indent = 16.0
     var inlineNote = false
+    /// The rows of the note view in the order of the note text (F021); nil gives the note, then
+    /// its children.
+    var parts: (() -> [OutlineNode]?)?
+    private var hasParts = false
     var proseLineWidth: Int?
     var itemMenu: ((Int) -> NSMenu?)?
     private let edgeInset = 4.0
     private let outlineLabel = NSTextField(labelWithString: "Outline")
     /// The label over the items. Its commands are in the Outline and View menus (F025).
     private var outlineLabelHeight: Double {
-        if inlineNote { return 32 }
+        if inlineNote { return hasParts ? 0 : 32 }
         return rows.count > 1 ? 24 : 0
     }
     /// The left and right space of the rows. With a line width, the note text and the items are
@@ -100,7 +104,19 @@ final class RowList: NSView {
                 if c.expanded { walk(c, depth + 1) }
             }
         }
-        walk(root, 0)
+        hasParts = false
+        if inlineNote, let parts = parts?() {
+            hasParts = true
+            for p in parts {
+                if p.proseStart != nil { rows.append(p); depths.append(0); continue }
+                if hidesDone, p.state == .done { continue }
+                rows.append(p)
+                depths.append(1)
+                if p.expanded { walk(p, 2) }
+            }
+        } else {
+            walk(root, 0)
+        }
         index.removeAll(keepingCapacity: true)
         for (i, n) in rows.enumerated() { index[ObjectIdentifier(n)] = i }
         tops = [Double](repeating: 0, count: rows.count + 1)
@@ -165,6 +181,12 @@ final class RowList: NSView {
 
     private func rowWidth(_ depth: Int) -> Double {
         max(min(120, columnWidth), columnWidth - Double(depth) * indent)
+    }
+
+    /// A row of the note text in the note view: no selection and no item commands.
+    func isProse(_ i: Int) -> Bool {
+        guard inlineNote, rows.indices.contains(i) else { return false }
+        return rows[i].proseStart != nil || rows[i] === root.children.first
     }
 
     func rect(of row: Int) -> NSRect {
@@ -237,7 +259,7 @@ final class RowList: NSView {
             for i in first...last {
                 let n = rows[i], key = ObjectIdentifier(n)
                 let cell = shown.removeValue(forKey: key) ?? reuse()
-                cell.editsProse = inlineNote && i == 0
+                cell.editsProse = isProse(i)
                 var settings = reading
                 // The list centers the column; the note text has no width of its own.
                 settings.lineWidth = nil
@@ -298,9 +320,10 @@ final class RowList: NSView {
     // MARK: Navigation mode
 
     func select(_ rows: IndexSet, anchor a: Int? = nil) {
-        selection = rows
-        if let a { anchor = a } else if let f = rows.first { anchor = f }
-        if let f = rows.first { scrollTo(row: f) }
+        let picked = rows.filteredIndexSet { !isProse($0) }
+        selection = picked
+        if let a { anchor = a } else if let f = picked.first { anchor = f }
+        if let f = picked.first { scrollTo(row: f) }
         needsLayout = true
     }
 
@@ -311,21 +334,24 @@ final class RowList: NSView {
         let shift = e.modifierFlags.contains(.shift)
         let current = selection.last ?? 0
         switch Int(e.keyCode) {
-        case 125, 126: // Down, Up
-            let first = inlineNote && rows.count > 1 ? 1 : 0
-            let next = max(first, min(rows.count - 1, current + (e.keyCode == 125 ? 1 : -1)))
+        case 125, 126: // Down, Up: the next item, past the note text
+            let step = e.keyCode == 125 ? 1 : -1
+            var next = current + step
+            while isProse(next) { next += step }
+            if !rows.indices.contains(next) { next = current }
+            if isProse(next) { return }
             if shift {
                 select(IndexSet(integersIn: min(anchor, next)...max(anchor, next)), anchor: anchor)
             } else {
                 select([next])
             }
         case 123: // Left: collapse, or to the parent
-            guard !inlineNote || current != 0, let n = node(at: current) else { return }
+            guard !isProse(current), let n = node(at: current) else { return }
             if n.expanded, !n.children.isEmpty {
                 n.expanded = false
                 rebuild()
                 select([current])
-            } else if let p = n.parent, let r = row(of: p), !inlineNote || r > 0 {
+            } else if let p = n.parent, let r = row(of: p), !isProse(r) {
                 select([r])
             }
         case 124: // Right: expand

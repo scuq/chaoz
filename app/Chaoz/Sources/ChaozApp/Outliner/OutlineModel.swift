@@ -16,6 +16,10 @@ final class OutlineNode {
     var expanded = true
     /// Not a task, an open task, or a done task (F016).
     var state: TaskState
+    /// A part of the note text in the note view (F021): where it starts in the note text, and
+    /// where a line break must come before the first edit (NoteParts). Nil for an item.
+    var proseStart: Int?
+    var proseFix: Int?
 
     init(id: String, text: String, state: TaskState = .none) {
         self.id = id
@@ -54,6 +58,10 @@ final class OutlineModel {
     /// Holds the note as its only child, for the list of rows; not an item of the store.
     let container = OutlineNode(id: "", text: "")
     private(set) var byId: [String: OutlineNode] = [:]
+    /// The parts of the prose of the note view, in the order of the text (F021).
+    private(set) var proseNodes: [OutlineNode] = []
+    /// Top-level children that a command deleted, merged or indented: their markers go.
+    private var lostGroups = Set<String>()
 
     /// Loads the note and all items below it with one call of the core.
     init(store: ChaozStore, note id: String) throws {
@@ -78,6 +86,7 @@ final class OutlineModel {
     func indent(_ n: OutlineNode) throws -> (from: OutlinePlace, to: OutlinePlace)? {
         guard n !== note, let p = n.previousSibling, let old = n.parent else { return nil }
         try store.moveItem(id: n.id, position: .lastIn(parent: p.id))
+        if old === note { lostGroups.insert(n.id) }
         let from = OutlinePlace(parent: old, index: n.index)
         old.children.remove(at: from.index)
         p.children.append(n)
@@ -182,6 +191,7 @@ final class OutlineModel {
     /// Returns where the item was, and the length of the target text before the merge.
     func merge(_ n: OutlineNode, into target: OutlineNode) throws -> (removed: OutlinePlace, caret: Int) {
         let caret = (target.text as NSString).length
+        if n.parent === note { lostGroups.insert(n.id) }
         if !n.text.isEmpty {
             try store.saveText(id: target.id, change: .splice(at: UInt32(caret), delete: 0, insert: n.text))
         }
@@ -260,6 +270,7 @@ final class OutlineModel {
     func remove(_ n: OutlineNode) throws {
         guard n !== note, let p = n.parent else { return }
         try store.delete(id: n.id)
+        if p === note { lostGroups.insert(n.id) }
         p.children.remove(at: n.index)
         func forget(_ x: OutlineNode) { byId[x.id] = nil; x.children.forEach(forget) }
         forget(n)
@@ -271,6 +282,125 @@ final class OutlineModel {
             try store.saveText(id: n.id, change: .splice(at: UInt32(c.at), delete: UInt32(c.delete), insert: c.insert))
         }
         n.text = text
+    }
+
+    // MARK: Outlines between paragraphs (F021, ADR-022)
+
+    /// The rows of the note view in the order of the text: a node for each part of the prose, the
+    /// top-level children at their markers, then the children with no marker. Nil if the text has
+    /// no marker. The nodes of the prose stay the same objects, so that an editor keeps its cursor.
+    func parts() -> [OutlineNode]? {
+        guard let split = NoteParts.split(note.text) else { proseNodes = []; return nil }
+        let s = note.text as NSString
+        var top: [String: OutlineNode] = [:]
+        for c in note.children { top[c.id] = c }
+        var out: [OutlineNode] = [], used = Set<String>(), k = 0
+        for part in split {
+            switch part {
+            case .prose(let start, let length, let fix):
+                let node: OutlineNode
+                if k < proseNodes.count {
+                    node = proseNodes[k]
+                } else {
+                    node = OutlineNode(id: note.id, text: "")
+                    node.parent = container
+                    proseNodes.append(node)
+                }
+                k += 1
+                let text = s.substring(with: NSRange(location: min(start, s.length), length: length))
+                if node.text != text { node.text = text; node.height = nil; node.estimate = nil }
+                node.proseStart = start
+                node.proseFix = fix
+                out.append(node)
+            case .outline(let id):
+                if let g = top[id], used.insert(id).inserted { out.append(g) }
+            }
+        }
+        proseNodes.removeLast(proseNodes.count - k)
+        return out + note.children.filter { !used.contains($0.id) }
+    }
+
+    /// The text of a part of the prose changed: the splices go into the note text at the start of
+    /// the part, and the parts after it move.
+    func saveProse(_ part: OutlineNode, _ changes: [TextSplice], text: String) throws {
+        guard let start = part.proseStart, !changes.isEmpty else { part.text = text; return }
+        try applyFix(part)
+        let s = NSMutableString(string: note.text)
+        var delta = 0
+        for c in changes {
+            try store.saveText(id: note.id, change: .splice(at: UInt32(start + c.at), delete: UInt32(c.delete), insert: c.insert))
+            s.replaceCharacters(in: NSRange(location: start + c.at, length: c.delete), with: c.insert)
+            delta += (c.insert as NSString).length - c.delete
+        }
+        note.text = s as String
+        part.text = text
+        for p in proseNodes where p !== part && (p.proseStart ?? 0) > start { p.proseStart! += delta }
+    }
+
+    /// An empty part next to a marker gets its line break before its first text.
+    private func applyFix(_ part: OutlineNode) throws {
+        guard let fix = part.proseFix else { return }
+        try store.saveText(id: note.id, change: .splice(at: UInt32(fix), delete: 0, insert: "\n"))
+        let s = NSMutableString(string: note.text)
+        s.insert("\n", at: fix)
+        note.text = s as String
+        part.proseFix = nil
+        for p in proseNodes where p !== part && (p.proseStart ?? 0) > fix { p.proseStart! += 1 }
+    }
+
+    /// Insert Outline: a new top-level child named Outline, and its marker after the line of
+    /// `local` in the part (the whole note text if nil). The child stands after the children with
+    /// a marker above the place, so the outline view has the order of the text. In a note with
+    /// items and no marker yet, the items move into the new outline: they become a named outline,
+    /// and text can follow them.
+    func insertOutline(in part: OutlineNode?, at local: Int) throws -> OutlineNode {
+        let part = part?.proseStart == nil ? nil : part
+        let adopt = NoteParts.split(note.text) == nil ? note.children : []
+        if let part { try applyFix(part) }
+        let s = note.text as NSString
+        let base = part?.proseStart ?? 0
+        let end = part.map { base + ($0.text as NSString).length } ?? s.length
+        let from = max(base, min(base + local, end))
+        let nl = s.range(of: "\n", options: [], range: NSRange(location: from, length: end - from)).location
+        let at = nl == NSNotFound ? end : nl
+        let above = Set(NoteParts.ids(s.substring(to: at)))
+        let after = note.children.last { above.contains($0.id) }
+        let id = try store.create(position: after.map { .after(sibling: $0.id) } ?? .firstIn(parent: note.id), text: "Outline")
+        let g = OutlineNode(id: id, text: "Outline")
+        byId[id] = g
+        g.parent = note
+        note.children.insert(g, at: after.map { $0.index + 1 } ?? 0)
+        for c in adopt {
+            try store.moveItem(id: c.id, position: .lastIn(parent: id))
+            note.children.remove(at: c.index)
+            c.parent = g
+            g.children.append(c)
+        }
+        let insert = "\n" + NoteParts.marker(id)
+        try store.saveText(id: note.id, change: .splice(at: UInt32(at), delete: 0, insert: insert))
+        note.text = s.replacingCharacters(in: NSRange(location: at, length: 0), with: insert)
+        note.height = nil
+        note.estimate = nil
+        return g
+    }
+
+    /// Removes the markers of the top-level children that a command deleted, merged or indented.
+    /// True if the note text changed.
+    func pruneMarkers() throws -> Bool {
+        guard !lostGroups.isEmpty else { return false }
+        let ids = lostGroups
+        lostGroups = []
+        let ranges = NoteParts.markerRanges(note.text, ids: ids)
+        guard !ranges.isEmpty else { return false }
+        let s = NSMutableString(string: note.text)
+        for r in ranges.reversed() {
+            try store.saveText(id: note.id, change: .splice(at: UInt32(r.location), delete: UInt32(r.length), insert: ""))
+            s.deleteCharacters(in: r)
+        }
+        note.text = s as String
+        note.height = nil
+        note.estimate = nil
+        return true
     }
 
     /// Markdown with two spaces of indentation for each level, for the copy of a selection of items.

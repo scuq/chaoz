@@ -7,7 +7,7 @@ enum NotePreview {
     static func lines(_ text: String) -> [Substring] {
         text.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && NoteParts.id(inLine: $0) == nil }
             .map { Substring($0) }
     }
 

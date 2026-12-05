@@ -64,6 +64,9 @@ enum MainMenu {
         format.addItem(withTitle: "Bulleted List", action: #selector(AppDelegate.bulletList(_:)), keyEquivalent: "8")
             .keyEquivalentModifierMask = [.command, .shift]
         format.addItem(withTitle: "Table", action: #selector(AppDelegate.table(_:)), keyEquivalent: "")
+        // F021: a named outline between paragraphs.
+        format.addItem(withTitle: "Insert Outline", action: #selector(AppDelegate.insertOutline(_:)), keyEquivalent: "o")
+            .keyEquivalentModifierMask = [.command, .option]
         add(format, to: main)
 
         let view = NSMenu(title: "View")
