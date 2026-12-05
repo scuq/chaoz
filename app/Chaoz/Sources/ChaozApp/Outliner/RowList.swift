@@ -413,6 +413,16 @@ final class RowList: NSView {
 
     @objc func copy(_ sender: Any?) { onCopy?() }
 
+    /// Undo of the commands of the command mode (F015); the text of a row has the undo of its editor.
+    var onUndo: (() -> Void)?
+    var undoName: (() -> String?)?
+    @objc func undo(_ sender: Any?) { onUndo?() }
+
+    /// Command-A in the command mode: all items.
+    override func selectAll(_ sender: Any?) {
+        select(IndexSet(integersIn: 0..<rows.count), anchor: 0)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let p = convert(event.locationInWindow, from: nil)
         let row = row(atY: p.y)
@@ -440,6 +450,15 @@ final class RowList: NSView {
     func toggle(_ n: OutlineNode) {
         n.expanded.toggle()
         rebuild()
+    }
+}
+
+extension RowList: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(undo(_:)) else { return true }
+        let name = undoName?()
+        item.title = name.map { "Undo " + $0 } ?? "Undo"
+        return name != nil
     }
 }
 

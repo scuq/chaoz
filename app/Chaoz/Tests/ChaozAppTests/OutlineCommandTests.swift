@@ -301,4 +301,33 @@ import Testing
         #expect(c.list.hoist == nil && c.list.count == 8)
         #expect(c.list.selectedNodes.map(\.text) == ["a"])
     }
+
+    /// F015: all items, duplicate, and the undo of the commands.
+    @Test func duplicateDeleteAndUndo() throws {
+        _ = NSApplication.shared
+        let (m, store, dir) = try outline()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (c, window) = hostOutliner(m)
+        defer { c.close(); window.close() }
+        c.navigate(node(m, "a"))
+        c.list.selectAll(nil)
+        #expect(c.list.selectedNodes.count == 7)
+
+        c.navigate(c.model.byId.values.first { $0.text == "a" }!)
+        c.duplicate(c.list.selectedNodes)
+        #expect(try tree(store) == "a(a1 a2) a(a1 a2) b(b1) c")
+        c.undo()
+        #expect(try tree(store) == "a(a1 a2) b(b1) c")
+
+        let b = c.model.byId.values.first { $0.text == "b" }!
+        c.indent([b], caret: nil)
+        #expect(try tree(store) == "a(a1 a2 b(b1)) c")
+        c.trash(c.list.selectedNodes)
+        #expect(try tree(store) == "a(a1 a2) c")
+        c.undo()
+        #expect(try tree(store) == "a(a1 a2 b(b1)) c")
+        c.undo()
+        #expect(try tree(store) == "a(a1 a2) b(b1) c")
+        #expect(c.list.selectedNodes.map(\.text) == ["b"], "the item stays selected")
+    }
 }

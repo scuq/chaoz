@@ -99,7 +99,10 @@ Press ⇧⌘O again to return to the note.
 | Indent, outdent | Tab, ⇧Tab |
 | Move up, down (also into the parent above or below) | ⇧⌘↑, ⇧⌘↓ |
 | Move to the top, the end of the level | ⌥⇧⌘↑, ⌥⇧⌘↓ |
-| Move to the trash (no undo yet) | Delete |
+| Move to the trash | Delete |
+| Select all items | ⌘A |
+| Duplicate the items with their branches | ⌘D, y p |
+| Undo the last command | ⌘Z, u |
 | Make a task, or a plain item again | ⇧⌘T |
 | Mark done, or open again | Space, ⌘↩, a click on the box |
 | Copy as Markdown | ⌘C |

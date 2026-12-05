@@ -64,6 +64,9 @@ final class Outliner: NSObject, NoteEditorDelegate {
     var pendingKeys = "" { didSet { if pendingKeys != oldValue { onPending?() } } }
     var pendingSince: Date?
     var onPending: (() -> Void)?
+    /// The undo of the commands (F015): a name for the menu, and the steps back in the store.
+    /// A step gives the ids of the items to select after it; none keeps the selection.
+    private var undoStack: [(name: String, run: () -> [String])] = []
     private var dragRow = -1
     private var draggingItems = false
 
@@ -89,6 +92,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
         list.onShow = { cell in cell.node?.height = cell.textHeight() }
         list.onKey = { [unowned self] e in self.navigationKey(e) }
         list.onCopy = { [unowned self] in self.copyItems() }
+        list.onUndo = { [unowned self] in self.undo() }
+        list.undoName = { [unowned self] in self.undoStack.last?.name }
         list.onDoubleClick = { [unowned self] row, e in self.editAtClick(row: row, e) }
         list.itemMenu = { [weak self] row in self?.contextMenu(for: row) }
         list.hidesDone = UserDefaults.standard.bool(forKey: Self.hidesDoneKey)
@@ -144,6 +149,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     /// Shows the outline of a different note, all expanded, from the top. The views stay.
     func open(_ m: OutlineModel) {
         model = m
+        undoStack = []
         list.hoist = nil
         list.reset(root: m.container)
         view.scroll.contentView.scroll(to: .zero)
@@ -398,6 +404,49 @@ final class Outliner: NSObject, NoteEditorDelegate {
     func startAdding(_ place: OutlineModel.AddPlace, to n: OutlineNode?) {
         let new = add(place, to: n)
         adding = new
+        if let id = new?.id { pushUndo("Add") { [store = model.store] in try? store.delete(id: id); return [] } }
+    }
+
+    // MARK: Undo (F015)
+
+    /// Keeps a step back; at most 100.
+    func pushUndo(_ name: String, _ run: @escaping () -> [String]) {
+        undoStack.append((name, run))
+        if undoStack.count > 100 { undoStack.removeFirst() }
+    }
+
+    /// The last command goes back in the store; the outline reads the store again.
+    func undo() {
+        guard let step = undoStack.popLast() else { return }
+        timed("undo") {
+            let touched = step.run()
+            let keep = touched.isEmpty ? list.selectedNodes.map(\.id) : touched
+            reload()
+            let rows = keep.compactMap { model.byId[$0] }.compactMap { list.row(of: $0) }
+            if !rows.isEmpty { list.select(IndexSet(rows)) }
+            onChange?()
+        }
+    }
+
+    /// The places of the items in the store, to move them back: parent and item above.
+    private func undoPlaces(_ name: String, _ nodes: [OutlineNode]) {
+        let places = nodes.compactMap { n in n.parent.map { (n.id, $0.id, n.previousSibling?.id) } }
+        pushUndo(name) { [store = model.store] in
+            for (id, parent, above) in places {
+                try? store.moveItem(id: id, position: above.map { .after(sibling: $0) } ?? .firstIn(parent: parent))
+            }
+            return places.map(\.0)
+        }
+    }
+
+    /// Duplicate (Command-D): a copy of the selected items with their branches, below each.
+    func duplicate(_ nodes: [OutlineNode]) {
+        guard let made = try? model.duplicate(nodes), !made.isEmpty else { return }
+        list.rebuild()
+        changed()
+        list.select(IndexSet(made.compactMap { list.row(of: $0) }))
+        let ids = made.map(\.id)
+        pushUndo("Duplicate") { [store = model.store] in for id in ids { try? store.delete(id: id) }; return [] }
     }
 
     /// An empty item that Return added goes away; the item above it is selected.
@@ -443,6 +492,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     private func setState(_ nodes: [OutlineNode], _ state: TaskState) {
+        let old = nodes.map { ($0.id, $0.state) }
+        pushUndo("Task State") { [store = model.store] in for (id, s) in old { try? store.setState(id: id, state: s) }; return old.map(\.0) }
         let editing = caret
         for n in nodes {
             try? model.setState(n, state)
@@ -464,6 +515,8 @@ final class Outliner: NSObject, NoteEditorDelegate {
     func trash(_ nodes: [OutlineNode]) {
         let nodes = nodes.filter { $0 !== note }
         guard let first = nodes.first, let r = list.row(of: first) else { return }
+        let ids = nodes.map(\.id)
+        pushUndo("Delete") { [store = model.store] in for id in ids.reversed() { try? store.restore(id: id) }; return ids }
         for n in nodes where n.parent != nil { try? model.remove(n) }
         list.rebuild()
         changed()
@@ -509,6 +562,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func indent(_ nodes: [OutlineNode], caret: Int?) {
+        undoPlaces("Indent", nodes)
         for n in nodes {
             n.previousSibling?.expanded = true
             _ = try? model.indent(n)
@@ -520,6 +574,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func outdent(_ nodes: [OutlineNode], caret: Int?) {
+        undoPlaces("Outdent", nodes)
         for n in nodes.reversed() {
             _ = try? model.outdent(n)
             n.estimate = nil
@@ -530,6 +585,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func move(_ n: OutlineNode, down: Bool, caret: Int?) {
+        undoPlaces("Move", [n])
         guard (try? model.move(n, down: down)) != nil else { return }
         list.rebuild()
         changed()
@@ -538,6 +594,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
 
     /// One step up or down, also into the parent above or below.
     func step(_ n: OutlineNode, down: Bool, caret: Int?) {
+        undoPlaces("Move", [n])
         guard (try? model.step(n, down: down)) == true else { return }
         n.parent?.expanded = true
         list.rebuild()
@@ -546,6 +603,7 @@ final class Outliner: NSObject, NoteEditorDelegate {
     }
 
     func moveToEdge(_ n: OutlineNode, down: Bool, caret: Int?) {
+        undoPlaces("Move", [n])
         guard (try? model.moveToEdge(n, down: down)) == true else { return }
         list.rebuild()
         changed()
@@ -798,6 +856,12 @@ final class OutlineView: NSView {
     @objc func moveItemToTop(_ sender: Any?) { outliner?.command("move to the top") { n, c in if let n { outliner?.moveToEdge(n, down: false, caret: c) } } }
     @objc func moveItemToEnd(_ sender: Any?) { outliner?.command("move to the end") { n, c in if let n { outliner?.moveToEdge(n, down: true, caret: c) } } }
     @objc func openAsNote(_ sender: Any?) { outliner?.openAsNote() }
+    @objc func duplicateItems(_ sender: Any?) {
+        guard let o = outliner else { return }
+        let nodes = o.commandNodes
+        o.command("duplicate") { _, _ in o.duplicate(nodes) }
+    }
+
     @objc func focusBranch(_ sender: Any?) { outliner?.timed("focus on the branch") { outliner?.focusBranch() } }
     @objc func focusParent(_ sender: Any?) { outliner?.timed("focus on the parent") { outliner?.focusParent() } }
     @objc func linesToItems(_ sender: Any?) { outliner?.linesToItems() }

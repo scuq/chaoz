@@ -124,6 +124,7 @@ enum MainMenu {
         key("Move to the Top of the Level", #selector(OutlineView.moveItemToTop(_:)), up, [.command, .shift, .option])
         key("Move to the End of the Level", #selector(OutlineView.moveItemToEnd(_:)), down, [.command, .shift, .option])
         outline.addItem(.separator())
+        key("Duplicate", #selector(OutlineView.duplicateItems(_:)), "d", [.command])
         key("Open as Note", #selector(OutlineView.openAsNote(_:)), "o", [.command])
         outline.addItem(withTitle: "Lines to Items", action: #selector(OutlineView.linesToItems(_:)), keyEquivalent: "")
         add(outline, to: main)

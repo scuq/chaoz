@@ -266,6 +266,36 @@ final class OutlineModel {
         n.state = state
     }
 
+    /// Duplicate (F015): a copy of each item with its branch, after the item. An item inside
+    /// another item of the list goes with that one. Gives the copies.
+    func duplicate(_ nodes: [OutlineNode]) throws -> [OutlineNode] {
+        let picked = Set(nodes.map(ObjectIdentifier.init))
+        func inPicked(_ n: OutlineNode) -> Bool {
+            var p = n.parent
+            while let q = p { if picked.contains(ObjectIdentifier(q)) { return true }; p = q.parent }
+            return false
+        }
+        var made: [OutlineNode] = []
+        for n in nodes where n !== note && n.parent != nil && !inPicked(n) {
+            made.append(try copy(n, to: .after(sibling: n.id), parent: n.parent!, index: n.index + 1))
+        }
+        return made
+    }
+
+    private func copy(_ n: OutlineNode, to position: Position, parent: OutlineNode, index: Int) throws -> OutlineNode {
+        let id = try store.create(position: position, text: n.text)
+        if n.state != .none { try store.setState(id: id, state: n.state) }
+        let c = OutlineNode(id: id, text: n.text, state: n.state)
+        c.expanded = n.expanded
+        byId[id] = c
+        c.parent = parent
+        parent.children.insert(c, at: index)
+        for (i, k) in n.children.enumerated() {
+            _ = try copy(k, to: .lastIn(parent: id), parent: c, index: i)
+        }
+        return c
+    }
+
     /// The item and its branch go to the trash. Never the note.
     func remove(_ n: OutlineNode) throws {
         guard n !== note, let p = n.parent else { return }
