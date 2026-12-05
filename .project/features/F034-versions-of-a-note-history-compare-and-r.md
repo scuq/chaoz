@@ -18,5 +18,6 @@ The user sees who changed a note and when, and brings an old version back, also 
 - The server keeps all versions for 30 days and then one for each day. The operator sets the limits.
 - A member with the role read sees the history. Only a member with the role write restores.
 - Tests: restore after text edits, after moves of items, and after an agent change set. A restore on one device while a second device edits offline merges with no lost edit.
+- The versions of a note are in the store of its owner (ADR-031).
 
 ## Acceptance

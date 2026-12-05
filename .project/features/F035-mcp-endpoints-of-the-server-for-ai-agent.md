@@ -18,5 +18,6 @@ A user makes an MCP endpoint on the server, and an agent of Claude or ChatGPT wo
 - Each call that changes a note is one change set with a version before and after it, with the endpoint as the author (F034).
 - The audit log shows each call: the time, the endpoint, the tool, and the note. The app shows the log.
 - Tests: an MCP client over each HTTP version. A call out of scope fails. A read-only endpoint cannot write. Then a test with a Claude connector and a ChatGPT connector against a test server.
+- An endpoint with shared notes in its scope works on the store of each owner (ADR-031). The server limits the stores and the time of one search.
 
 ## Acceptance
