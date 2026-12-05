@@ -1,7 +1,7 @@
 # Now
 
 Focus:
-- F029 Server base: HTTP/1.1, HTTP/2, and HTTP/3 on port 8443, ACME, and the encrypted store
+- F029 Server base: HTTP/1.1, HTTP/2, and HTTP/3 on port 8443 behind a reverse proxy, and the encrypted store
 
 Next:
 - F030 Accounts, sign-in, and OAuth for devices and agents
@@ -15,4 +15,4 @@ Next:
 - F037 Local MCP interface of the client
 
 Blockers:
-- ADR-027, ADR-028, ADR-029 are proposed: the owner accepts or changes them before F029.
+- ADR-028 and ADR-029 are proposed: the owner accepts or changes them before F030 and F028.
