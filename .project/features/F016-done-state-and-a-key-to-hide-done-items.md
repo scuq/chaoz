@@ -1,7 +1,7 @@
 ---
 id: F016
 title: Done state and a key to hide done items
-status: planned
+status: done
 phase: P02
 tags: [outliner]
 decisions: [ADR-004, ADR-019, ADR-020]
@@ -19,3 +19,4 @@ Each item can be a task with an open or done state, and done items can hide.
 - The title row (the note) is not a task.
 
 ## Acceptance
+The owner checked in the app on 2026-12-05: Shift-Command-T makes an item a task and a plain item again; Space and a click on the box toggle done; a done item shows a filled Blood Red box and dim text; Outline > Hide Done Items hides done branches and stays after a restart. The test suite passes.
