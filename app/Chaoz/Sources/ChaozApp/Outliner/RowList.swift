@@ -17,12 +17,9 @@ final class RowList: NSView {
     var itemMenu: ((Int) -> NSMenu?)?
     private let edgeInset = 4.0
     private let outlineLabel = NSTextField(labelWithString: "Outline")
-    private let outlineHeader = NSStackView()
-    let focusOutlineButton = NSButton(title: "Focus Outline", target: nil, action: nil)
-    private var outlineHeaderWidth = 0.0
-    let addGroupButton = NSButton(title: "Add Group", target: nil, action: nil)
+    /// The label over the items. Its commands are in the Outline and View menus (F025).
     private var outlineLabelHeight: Double {
-        if inlineNote || focusOutlineButton.target != nil { return 32 }
+        if inlineNote { return 32 }
         return rows.count > 1 ? 24 : 0
     }
     private var columnWidth: Double { max(0, bounds.width - edgeInset * 2) }
@@ -56,15 +53,7 @@ final class RowList: NSView {
         super.init(frame: .zero)
         outlineLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         outlineLabel.textColor = Noir.secondaryText
-        outlineHeader.spacing = 6
-        outlineHeader.alignment = .centerY
-        outlineHeader.addArrangedSubview(outlineLabel)
-        for button in [addGroupButton, focusOutlineButton] {
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            outlineHeader.addArrangedSubview(button)
-        }
-        addSubview(outlineHeader)
+        addSubview(outlineLabel)
         rebuild()
     }
 
@@ -129,7 +118,7 @@ final class RowList: NSView {
 
     private func sumHeights(from start: Int) {
         guard !rows.isEmpty else {
-            outlineHeader.isHidden = true
+            outlineLabel.isHidden = true
             tops = [0]
             resize()
             return
@@ -139,22 +128,13 @@ final class RowList: NSView {
             tops[i + 1] = tops[i] + height(i) + (i == 0 ? outlineLabelHeight : 0)
         }
         let labelHeight = outlineLabelHeight
-        outlineHeader.isHidden = labelHeight == 0
+        outlineLabel.isHidden = labelHeight == 0
         resize()
         if labelHeight > 0 {
-            let title = inlineNote ? "Focus Outline" : "Back to Note"
-            let hideFocus = focusOutlineButton.target == nil
-            if outlineHeaderWidth == 0 || focusOutlineButton.title != title ||
-                focusOutlineButton.isHidden != hideFocus || addGroupButton.isHidden != !inlineNote {
-                focusOutlineButton.title = title
-                focusOutlineButton.isHidden = hideFocus
-                addGroupButton.isHidden = !inlineNote
-                outlineHeaderWidth = outlineHeader.fittingSize.width
-            }
             let x = edgeInset + (inlineNote ? 4 : indent)
-            outlineHeader.frame = NSRect(x: x, y: tops[1] - labelHeight,
-                                         width: min(outlineHeaderWidth, max(0, bounds.width - x)),
-                                         height: labelHeight)
+            let h = outlineLabel.fittingSize.height
+            outlineLabel.frame = NSRect(x: x, y: tops[1] - (labelHeight + h) / 2,
+                                        width: max(0, bounds.width - x), height: h)
         }
         if inlineNote { needsDisplay = true }
     }

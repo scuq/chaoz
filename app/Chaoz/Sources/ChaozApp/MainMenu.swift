@@ -61,6 +61,9 @@ enum MainMenu {
         let task = format.addItem(withTitle: "Task", action: #selector(AppDelegate.task(_:)), keyEquivalent: "t")
         task.keyEquivalentModifierMask = [.command, .shift]
         format.addItem(withTitle: "Done / Open", action: #selector(AppDelegate.toggleDone(_:)), keyEquivalent: "\r")
+        format.addItem(withTitle: "Bulleted List", action: #selector(AppDelegate.bulletList(_:)), keyEquivalent: "8")
+            .keyEquivalentModifierMask = [.command, .shift]
+        format.addItem(withTitle: "Table", action: #selector(AppDelegate.table(_:)), keyEquivalent: "")
         add(format, to: main)
 
         let view = NSMenu(title: "View")
@@ -72,6 +75,14 @@ enum MainMenu {
         view.addItem(withTitle: "Focus Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
             .keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Back to the Outline", action: #selector(AppDelegate.backToOutline(_:)), keyEquivalent: "[")
+        view.addItem(.separator())
+        let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!), right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        view.addItem(withTitle: "Back", action: #selector(AppDelegate.goBack(_:)), keyEquivalent: left)
+            .keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Forward", action: #selector(AppDelegate.goForward(_:)), keyEquivalent: right)
+            .keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Note Info", action: #selector(AppDelegate.showInfo(_:)), keyEquivalent: "i")
+            .keyEquivalentModifierMask = [.command, .shift]
         view.addItem(.separator())
         view.addItem(withTitle: "Bigger Text", action: #selector(AppDelegate.bigger(_:)), keyEquivalent: "+")
         view.addItem(withTitle: "Smaller Text", action: #selector(AppDelegate.smaller(_:)), keyEquivalent: "-")
@@ -87,6 +98,7 @@ enum MainMenu {
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
         // The add keys are Return keys of the command mode (ADR-020), not menu keys: while the
         // user types, Return belongs to the text.
+        outline.addItem(withTitle: "Add Group", action: #selector(OutlineView.addGroup(_:)), keyEquivalent: "")
         outline.addItem(withTitle: "Add Item Below (Return)", action: #selector(OutlineView.addItemBelow(_:)), keyEquivalent: "")
         outline.addItem(withTitle: "Add Item Above (Option-Return)", action: #selector(OutlineView.addItemAbove(_:)), keyEquivalent: "")
         outline.addItem(withTitle: "Add Child (Shift-Return)", action: #selector(OutlineView.addChild(_:)), keyEquivalent: "")

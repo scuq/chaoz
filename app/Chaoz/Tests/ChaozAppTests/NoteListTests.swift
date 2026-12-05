@@ -60,3 +60,24 @@ import Testing
         #expect(Double(ms) / 1000 == Calendar.current.startOfDay(for: now).timeIntervalSince1970)
     }
 }
+
+/// F025: Back and Forward, and the counts of Note Info.
+@MainActor
+@Suite struct ToolbarTests {
+    @Test func historyGoesBackAndForward() {
+        var h = NoteHistory()
+        for id in ["a", "b", "b", "c"] { h.visit(id) }
+        #expect(h.ids == ["a", "b", "c"] && !h.canGoForward)
+        #expect(h.back(valid: { _ in true }) == "b")
+        #expect(h.back(valid: { $0 != "a" }) == nil, "a deleted note is skipped")
+        #expect(h.forward(valid: { _ in true }) == "c")
+        _ = h.back(valid: { _ in true })
+        h.visit("d")
+        #expect(h.ids == ["a", "b", "d"], "a visit after Back drops the notes ahead")
+    }
+
+    @Test func infoCountsWordsCharactersAndLines() {
+        let c = NoteInfo.counts("# Title\nTwo words, and **more**.")
+        #expect(c.words == 5 && c.lines == 2 && c.characters == 32)
+    }
+}

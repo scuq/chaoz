@@ -22,6 +22,7 @@ public enum MarkdownCommands {
         case .toggleDone: return lines(s, selection, toggleDone)
         case .quote: return lines(s, selection, quote)
         case .bulletList: return lines(s, selection, bullet)
+        case .table: return table(s, selection)
         case .undo, .redo: return nil
         }
     }
@@ -44,6 +45,21 @@ public enum MarkdownCommands {
         }
         return CommandEdit(range: r, replacement: m + inner + m,
                            selection: EditorSelection(location: r.location + ml, length: r.length))
+    }
+
+    /// A table of two columns: on the line of the cursor if it is empty, else under it after an
+    /// empty line. The first header cell is selected, to type over it.
+    static func table(_ s: NSString, _ sel: EditorSelection) -> CommandEdit {
+        let t = "| Column | Column |\n|---|---|\n|  |  |\n"
+        let line = s.lineRange(for: NSRange(location: min(sel.location + sel.length, s.length), length: 0))
+        let body = s.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines)
+        if body.isEmpty {
+            return CommandEdit(range: line, replacement: t, selection: EditorSelection(location: line.location + 2, length: 6))
+        }
+        let end = NSMaxRange(line)
+        let prefix = s.substring(with: line).hasSuffix("\n") ? "\n" : "\n\n"
+        return CommandEdit(range: NSRange(location: end, length: 0), replacement: prefix + t,
+                           selection: EditorSelection(location: end + (prefix as NSString).length + 2, length: 6))
     }
 
     /// "[selection]()" with the cursor between the parentheses, or "[]()" with it in the brackets.

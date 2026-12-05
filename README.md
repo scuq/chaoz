@@ -54,6 +54,10 @@ Control-Option-Space or F4 (fn-F4 on a keyboard with media keys) opens a new not
 with the cursor in it. Change or remove the keys in Settings (Command-,). The app keeps running
 when its window closes, so the keys work; click the icon in the Dock to show the window.
 
+The toolbar over the editor has Back and Forward through the visited notes (⌃⌘← and ⌃⌘→), a
+Format menu (headings, task, bulleted list, table, bold, italic, code, link), and Note Info (⇧⌘I)
+with the counts of words, characters, and lines and the dates of the note.
+
 The sidebar shows All Notes, Untagged, Todo (notes with an open task), Today, Pinned, Archive,
 and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
 the note list. View › Show or Hide the Sidebar (⌃⌘S) hides it. File › Pin Note (⌃⌘P)
@@ -71,10 +75,10 @@ cursor shows its Markdown.
 Notes with outline items show the prose and outline in one scroll view.
 Click a checkbox to change the task state.
 Right-click an item for its commands.
-**Add Group** adds a top-level item that can hold child items.
-**Focus Outline** (⇧⌘O) opens the keyboard view in command mode.
+Outline › **Add Group** adds a top-level item that can hold child items.
+View › **Focus Outline** (⇧⌘O) opens the keyboard view in command mode.
 In command mode, a click selects a row and keys run commands (ADR-020).
-Use **Back to Note** or ⇧⌘O to return to the note.
+Press ⇧⌘O again to return to the note.
 
 | Command mode | Key |
 |---|---|

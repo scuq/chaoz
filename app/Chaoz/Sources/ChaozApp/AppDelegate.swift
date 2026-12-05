@@ -13,6 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     fileprivate let editor = TextKit2Editor()
     private let list = NoteList()
     private let sidebar = Sidebar()
+    private var split: NSSplitViewController!
+    /// The visited notes, for Back and Forward (F025).
+    private var history = NoteHistory()
+    private var infoPopover: NSPopover?
     private var current: String?
     private var idle: Timer?
     private var listRefresh: Timer?
@@ -57,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         editor.delegate = self
         apply(settings)
 
-        let split = NSSplitViewController()
+        split = NSSplitViewController()
         let side = NSSplitViewItem(sidebarWithViewController: sidebar)
         side.minimumThickness = 150
         side.maximumThickness = 320
@@ -91,6 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         window.isReleasedWhenClosed = false
         window.backgroundColor = Noir.background
         window.titlebarAppearsTransparent = true
+        let toolbar = NSToolbar(identifier: "chaoz.main")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         // The content view controller sets the window to the size of its view. So the view gets
         // its size first, and the window lays out once. A saved frame below the minimum does not count.
         split.view.setFrameSize(initialSize)
@@ -228,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// Opens the note, at a match if `length` is not 0, with the match selected.
     private func show(_ id: String, at position: Int = 0, length: Int = 0) {
         guard id != current || length > 0 else { return }
+        defer { if let c = current { history.visit(c) } }
         saveChanges()
         // A match in an item of an outline opens the outline, with the match in the row of the item.
         if length > 0, !modes.isOutline(id),
@@ -280,8 +291,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 o = Outliner(model: model, theme: editor.theme, reading: settings.reading)
                 o.onChange = { [weak self] in self?.scheduleListRefresh() }
                 o.onOpenNote = { [weak self] id in self?.openAsNote(id) }
-                o.list.focusOutlineButton.target = self
-                o.list.focusOutlineButton.action = #selector(toggleOutline(_:))
                 o.view.frame = area.bounds
                 o.view.autoresizingMask = [.width, .height]
                 area.addSubview(o.view)
@@ -520,6 +529,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func code(_ sender: Any?) { formatEditor?.perform(.code) }
     @objc func link(_ sender: Any?) { formatEditor?.perform(.link) }
     @objc func heading(_ sender: NSMenuItem) { formatEditor?.perform(.heading(sender.tag)) }
+    @objc func bulletList(_ sender: Any?) { formatEditor?.perform(.bulletList) }
+    @objc func table(_ sender: Any?) { formatEditor?.perform(.table) }
+
+    @objc func goBack(_ sender: Any?) { if let id = history.back(valid: noteExists) { show(id) } }
+    @objc func goForward(_ sender: Any?) { if let id = history.forward(valid: noteExists) { show(id) } }
+
+    @objc func navigate(_ sender: NSToolbarItemGroup) {
+        if sender.selectedIndex == 0 { goBack(sender) } else { goForward(sender) }
+    }
+
+    private func noteExists(_ id: String) -> Bool { (try? store.get(id: id)) != nil }
+
+    /// The counts and dates of the note, in a popover under the info button.
+    @objc func showInfo(_ sender: Any?) {
+        if let p = infoPopover, p.isShown { p.close(); return }
+        guard let id = current, let item = try? store.get(id: id) else { return }
+        saveChanges()
+        let text = visibleOutliner == nil ? editor.text : item.text
+        let p = NSPopover()
+        p.behavior = .transient
+        p.contentViewController = NoteInfo(text: text,
+                                           created: Date(timeIntervalSince1970: Double(item.createdMs) / 1000),
+                                           changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
+        if let tb = window.toolbar?.items.first(where: { $0.itemIdentifier == .info }) {
+            p.show(relativeTo: tb)
+        } else if let v = window.contentView {
+            p.show(relativeTo: NSRect(x: v.bounds.maxX - 40, y: v.bounds.maxY - 10, width: 1, height: 1), of: v, preferredEdge: .minY)
+        }
+        infoPopover = p
+    }
     /// In the outline, Task and Done / Open change the task state of the items (F016).
     @objc func task(_ sender: Any?) {
         if let o = visibleOutliner, !o.inlineNote || o.currentNode !== o.note { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
@@ -579,6 +618,8 @@ extension AppDelegate: NSMenuItemValidation {
             }
             return true
         }
+        if item.action == #selector(goBack(_:)) { return history.canGoBack }
+        if item.action == #selector(goForward(_:)) { return history.canGoForward }
         if item.action == #selector(putBack(_:)) {
             return current.flatMap { try? store.inTrash(id: $0) } == true
         }
@@ -618,5 +659,159 @@ struct NoteModes {
     mutating func set(_ id: String, outline on: Bool) {
         if on { outline.insert(id) } else { outline.remove(id) }
         defaults.set(Array(outline).sorted(), forKey: Self.key)
+    }
+}
+
+// MARK: Toolbar (F025)
+
+extension NSToolbarItem.Identifier {
+    static let listSeparator = NSToolbarItem.Identifier("chaoz.listSeparator")
+    static let navigation = NSToolbarItem.Identifier("chaoz.navigation")
+    static let format = NSToolbarItem.Identifier("chaoz.format")
+    static let info = NSToolbarItem.Identifier("chaoz.info")
+}
+
+extension AppDelegate: NSToolbarDelegate {
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.sidebarTrackingSeparator, .listSeparator, .navigation, .flexibleSpace, .format, .info]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch id {
+        case .listSeparator:
+            // The items after it sit over the editor, right of the note list.
+            return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 1)
+        case .navigation:
+            let images = ["chevron.left", "chevron.right"].map { NSImage(systemSymbolName: $0, accessibilityDescription: nil)! }
+            let group = NSToolbarItemGroup(itemIdentifier: id, images: images, selectionMode: .momentary,
+                                           labels: ["Back", "Forward"], target: self, action: #selector(navigate(_:)))
+            group.toolTip = "Back and Forward through the visited notes (Control-Command-Arrow)"
+            return group
+        case .format:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.image = NSImage(systemSymbolName: "textformat", accessibilityDescription: "Format")
+            item.label = "Format"
+            item.toolTip = "Format the text"
+            item.showsIndicator = true
+            let menu = NSMenu()
+            for n in 1...3 { menu.addItem(withTitle: "Heading \(n)", action: #selector(heading(_:)), keyEquivalent: "").tag = n }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Task", action: #selector(task(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Bulleted List", action: #selector(bulletList(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Table", action: #selector(table(_:)), keyEquivalent: "")
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Bold", action: #selector(bold(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Italic", action: #selector(italic(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Code", action: #selector(code(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Link", action: #selector(link(_:)), keyEquivalent: "")
+            item.menu = menu
+            return item
+        case .info:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: "Note Info")
+            item.label = "Info"
+            item.toolTip = "Counts and dates of the note (Shift-Command-I)"
+            item.target = self
+            item.action = #selector(showInfo(_:))
+            return item
+        default:
+            return nil
+        }
+    }
+}
+
+/// The visited notes, for Back and Forward. A visit after Back drops the notes ahead of it.
+struct NoteHistory {
+    private(set) var ids: [String] = []
+    private(set) var index = -1
+    static let limit = 100
+
+    var canGoBack: Bool { index > 0 }
+    var canGoForward: Bool { index + 1 < ids.count }
+
+    mutating func visit(_ id: String) {
+        guard index < 0 || ids[index] != id else { return }
+        ids.removeSubrange((index + 1)...)
+        ids.append(id)
+        if ids.count > Self.limit { ids.removeFirst(ids.count - Self.limit) }
+        index = ids.count - 1
+    }
+
+    /// The previous note that still exists; the index moves to it.
+    mutating func back(valid: (String) -> Bool) -> String? {
+        var i = index - 1
+        while i >= 0 && !valid(ids[i]) { i -= 1 }
+        guard i >= 0 else { return nil }
+        index = i
+        return ids[i]
+    }
+
+    mutating func forward(valid: (String) -> Bool) -> String? {
+        var i = index + 1
+        while i < ids.count && !valid(ids[i]) { i += 1 }
+        guard i < ids.count else { return nil }
+        index = i
+        return ids[i]
+    }
+}
+
+/// The counts and dates of a note.
+final class NoteInfo: NSViewController {
+    let text: String, created: Date, changed: Date
+
+    init(text: String, created: Date, changed: Date) {
+        self.text = text
+        self.created = created
+        self.changed = changed
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    static func counts(_ text: String) -> (words: Int, characters: Int, lines: Int) {
+        var words = 0
+        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
+        let lines = text.isEmpty ? 0 : text.split(separator: "\n", omittingEmptySubsequences: false).count
+        return (words, text.count, lines)
+    }
+
+    override func loadView() {
+        let c = Self.counts(text)
+        let dates = DateFormatter()
+        dates.dateStyle = .medium
+        dates.timeStyle = .short
+        let numbers = NumberFormatter()
+        numbers.numberStyle = .decimal
+        func n(_ v: Int) -> String { numbers.string(from: v as NSNumber) ?? "\(v)" }
+        let rows: [(String, String)] = [
+            ("Words", n(c.words)), ("Characters", n(c.characters)), ("Lines", n(c.lines)),
+            ("Created", dates.string(from: created)), ("Changed", dates.string(from: changed)),
+        ]
+        let grid = NSGridView(views: rows.map { k, v in
+            let key = NSTextField(labelWithString: k)
+            key.textColor = Noir.secondaryText
+            key.font = .systemFont(ofSize: 12)
+            let value = NSTextField(labelWithString: v)
+            value.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            return [key, value]
+        })
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowSpacing = 6
+        grid.columnSpacing = 12
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let v = NSView()
+        v.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: v.topAnchor, constant: 14),
+            grid.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -14),
+            grid.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16),
+            grid.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -16),
+        ])
+        view = v
     }
 }

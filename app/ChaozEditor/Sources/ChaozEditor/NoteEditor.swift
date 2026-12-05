@@ -48,6 +48,8 @@ public enum EditorCommand: Equatable, Sendable {
     /// Changes an open task to done and a done task to open.
     case toggleDone
     case quote, bulletList
+    /// A table of two columns under the line of the cursor, with the first header cell selected.
+    case table
     case undo, redo
 }
 

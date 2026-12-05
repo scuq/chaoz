@@ -75,8 +75,6 @@ final class Outliner: NSObject, NoteEditorDelegate {
         view = OutlineView()
         super.init()
         view.outliner = self
-        list.addGroupButton.target = view
-        list.addGroupButton.action = #selector(OutlineView.addGroup(_:))
         list.proseLineWidth = reading.lineWidth
         list.reading = r
 

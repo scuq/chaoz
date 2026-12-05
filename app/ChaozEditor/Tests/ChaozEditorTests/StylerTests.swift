@@ -58,6 +58,9 @@ import Testing
         #expect(run(.code, "x", 1) == "x``")
         #expect(run(.heading(2), "# t", 0) == "## t")
         #expect(run(.heading(0), "### t", 0) == "t")
+        // F025: a table under the line, or on an empty line.
+        #expect(run(.table, "text", 2) == "text\n\n| Column | Column |\n|---|---|\n|  |  |\n")
+        #expect(run(.table, "a\n\nb", 2) == "a\n| Column | Column |\n|---|---|\n|  |  |\nb")
         #expect(run(.task, "  - item", 0) == "  - [ ] item")
         #expect(run(.task, "- [x] item", 0) == "item")
         #expect(run(.bulletList, "a\nb\n", 0, 3) == "- a\n- b\n")
