@@ -1,0 +1,521 @@
+{
+ "chrome": {
+  "version": "151.0.7922.174",
+  "info": {
+   "chars": 704460,
+   "words": 100904,
+   "longAt": 351424,
+   "normalAt": 365553
+  },
+  "hide_off": {
+   "open at the start": {
+    "parse": 0,
+    "created": 2.2049999833106995,
+    "first_frame": 10.719999998807907,
+    "first_frame_max": 11.629999995231628,
+    "second_frame": 16.63000002503395,
+    "styled": 118.44499999284744,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3.3299999833106995,
+    "first_frame": 10.300000011920929,
+    "first_frame_max": 10.840000003576279,
+    "second_frame": 16.569999992847443,
+    "styled": 138.83500000834465,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 1.4900000095367432,
+    "first_frame": 10.144999980926514,
+    "first_frame_max": 10.504999995231628,
+    "second_frame": 16.544999986886978,
+    "styled": 146.46499997377396,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 15.21000000834465,
+    "created": 17.444999992847443,
+    "first_frame": 19.055000007152557,
+    "first_frame_max": 19.30000001192093,
+    "second_frame": 19.139999985694885,
+    "styled": 19.139999985694885,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 25.92500001192093,
+    "created": 26.844999998807907,
+    "first_frame": 28.25499999523163,
+    "first_frame_max": 28.46500000357628,
+    "second_frame": 33.29499998688698,
+    "styled": 33.29499998688698,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.280000001192093,
+    "work_p99": 2.979999989271164,
+    "work_max": 5.180000007152557,
+    "frame_median": 7.705000013113022,
+    "frame_p99": 8.88500002026558,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 2.6149999797344208,
+    "work_p99": 3.544999986886978,
+    "work_max": 3.7849999964237213,
+    "frame_median": 7.755000025033951,
+    "frame_p99": 9.069999992847443,
+    "n": 300
+   },
+   "down": {
+    "work_median": 0.5349999964237213,
+    "work_p99": 2.2950000166893005,
+    "work_max": 2.824999988079071,
+    "frame_median": 7.635000020265579,
+    "frame_p99": 9.004999995231628,
+    "n": 200
+   },
+   "enter": {
+    "work_median": 3.8899999856948853,
+    "work_p99": 6.955000013113022,
+    "work_max": 10.129999995231628,
+    "frame_median": 7.825000017881393,
+    "frame_p99": 9.0450000166893,
+    "n": 100
+   }
+  },
+  "hide_on": {
+   "open at the start": {
+    "parse": 0,
+    "created": 3.0049999952316284,
+    "first_frame": 11.004999995231628,
+    "first_frame_max": 12.659999996423721,
+    "second_frame": 16.5799999833107,
+    "styled": 120.20500001311302,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3.5550000071525574,
+    "first_frame": 10.24499997496605,
+    "first_frame_max": 11.299999982118607,
+    "second_frame": 16.694999992847443,
+    "styled": 135.85499998927116,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 1.7600000202655792,
+    "first_frame": 10.519999980926514,
+    "first_frame_max": 11.340000003576279,
+    "second_frame": 16.980000019073486,
+    "styled": 145.97999998927116,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 15.030000001192093,
+    "created": 17.439999997615814,
+    "first_frame": 18.780000001192093,
+    "first_frame_max": 20.015000015497208,
+    "second_frame": 18.850000023841858,
+    "styled": 18.850000023841858,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 25.669999986886978,
+    "created": 26.90999999642372,
+    "first_frame": 28.525000005960464,
+    "first_frame_max": 29.12999999523163,
+    "second_frame": 33.314999997615814,
+    "styled": 33.314999997615814,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.3499999940395355,
+    "work_p99": 2.9149999916553497,
+    "work_max": 5.060000002384186,
+    "frame_median": 7.75,
+    "frame_p99": 8.980000019073486,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 3.449999988079071,
+    "work_p99": 4.424999982118607,
+    "work_max": 5.284999996423721,
+    "frame_median": 7.800000011920929,
+    "frame_p99": 8.965000003576279,
+    "n": 300
+   },
+   "down": {
+    "work_median": 0.6649999916553497,
+    "work_p99": 2.3350000083446503,
+    "work_max": 5.895000010728836,
+    "frame_median": 7.7049999833106995,
+    "frame_p99": 9.030000001192093,
+    "n": 200
+   },
+   "enter": {
+    "work_median": 4.144999980926514,
+    "work_p99": 5.764999985694885,
+    "work_max": 6.625,
+    "frame_median": 7.875,
+    "frame_p99": 14.259999990463257,
+    "n": 100
+   }
+  },
+  "checks": {
+   "hidden_ranges_on_screen": 92,
+   "text_same": true,
+   "down_x_drift_px": 6.171875,
+   "down_lines": 49
+  }
+ },
+ "firefox": {
+  "version": "159.0",
+  "info": {
+   "chars": 704460,
+   "words": 100904,
+   "longAt": 351424,
+   "normalAt": 365553
+  },
+  "hide_off": {
+   "open at the start": {
+    "parse": 0,
+    "created": 4.340000000000032,
+    "first_frame": 11.460000000000036,
+    "first_frame_max": 13.019999999999982,
+    "second_frame": 17.040000000000077,
+    "styled": 110.07999999999993,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3.7199999999998,
+    "first_frame": 10.179999999999836,
+    "first_frame_max": 10.539999999999964,
+    "second_frame": 16.799999999999955,
+    "styled": 244.6199999999999,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 2.5799999999999272,
+    "first_frame": 10.479999999999563,
+    "first_frame_max": 11.320000000000164,
+    "second_frame": 16.800000000000182,
+    "styled": 366.9200000000001,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 22.11999999999989,
+    "created": 24.23999999999978,
+    "first_frame": 25.799999999999272,
+    "first_frame_max": 28.520000000000437,
+    "second_frame": 26.079999999999927,
+    "styled": 26.079999999999927,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 36.539999999999964,
+    "created": 37.9399999999996,
+    "first_frame": 39.69999999999982,
+    "first_frame_max": 43.039999999999964,
+    "second_frame": 41.85999999999967,
+    "styled": 41.85999999999967,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.119999999999891,
+    "work_p99": 4.239999999999782,
+    "work_max": 13.94000000000051,
+    "frame_median": 3.0799999999999272,
+    "frame_p99": 7.759999999999309,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 2.319999999999709,
+    "work_p99": 4.260000000000218,
+    "work_max": 7.760000000000218,
+    "frame_median": 3.2000000000007276,
+    "frame_p99": 7.5600000000004,
+    "n": 300
+   },
+   "down": {
+    "work_median": 0.5400000000008731,
+    "work_p99": 2.680000000000291,
+    "work_max": 3.039999999999054,
+    "frame_median": 7.240000000001601,
+    "frame_p99": 8.600000000000364,
+    "n": 200
+   },
+   "enter": {
+    "work_median": 4.200000000000728,
+    "work_p99": 6.039999999999054,
+    "work_max": 8.459999999999127,
+    "frame_median": 7.520000000000437,
+    "frame_p99": 8.700000000000728,
+    "n": 100
+   }
+  },
+  "hide_on": {
+   "open at the start": {
+    "parse": 0,
+    "created": 3.4200000000000728,
+    "first_frame": 11.020000000000437,
+    "first_frame_max": 11.659999999999854,
+    "second_frame": 16.899999999999636,
+    "styled": 109.95999999999913,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3.6599999999998545,
+    "first_frame": 10.079999999999927,
+    "first_frame_max": 10.920000000000073,
+    "second_frame": 16.920000000000073,
+    "styled": 242.38000000000102,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 2.460000000000946,
+    "first_frame": 10.539999999999054,
+    "first_frame_max": 10.720000000001164,
+    "second_frame": 16.780000000000655,
+    "styled": 361.02000000000044,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 20.959999999999127,
+    "created": 22.919999999998254,
+    "first_frame": 24.2400000000016,
+    "first_frame_max": 29.039999999997235,
+    "second_frame": 25.140000000003056,
+    "styled": 25.140000000003056,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 36.47999999999956,
+    "created": 38,
+    "first_frame": 39.52000000000044,
+    "first_frame_max": 43.779999999998836,
+    "second_frame": 42.7400000000016,
+    "styled": 42.7400000000016,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.139999999999418,
+    "work_p99": 5.5,
+    "work_max": 7.260000000002037,
+    "frame_median": 3.2600000000020373,
+    "frame_p99": 7.919999999998254,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 2.319999999999709,
+    "work_p99": 5.239999999997963,
+    "work_max": 6.520000000000437,
+    "frame_median": 3.1599999999998545,
+    "frame_p99": 7.579999999998108,
+    "n": 300
+   },
+   "down": {
+    "work_median": 0.7000000000007276,
+    "work_p99": 2.860000000000582,
+    "work_max": 7.259999999998399,
+    "frame_median": 7.380000000001019,
+    "frame_p99": 8.56000000000131,
+    "n": 200
+   },
+   "enter": {
+    "work_median": 4.240000000001601,
+    "work_p99": 6.579999999998108,
+    "work_max": 7.220000000001164,
+    "frame_median": 7.540000000000873,
+    "frame_p99": 8.779999999998836,
+    "n": 100
+   }
+  },
+  "checks": {
+   "hidden_ranges_on_screen": 92,
+   "text_same": true,
+   "down_x_drift_px": 6.2833251953125,
+   "down_lines": 48
+  }
+ },
+ "webkit": {
+  "version": "27.2",
+  "info": {
+   "chars": 704460,
+   "words": 100904,
+   "longAt": 351424,
+   "normalAt": 365553
+  },
+  "hide_off": {
+   "open at the start": {
+    "parse": 0,
+    "created": 4.139999999999873,
+    "first_frame": 21.960000000000036,
+    "first_frame_max": 23.24000000000001,
+    "second_frame": 33.51999999999998,
+    "styled": 517.6999999999998,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3,
+    "first_frame": 13.920000000000073,
+    "first_frame_max": 18.099999999999454,
+    "second_frame": 27.520000000000437,
+    "styled": 536.5799999999999,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 2.0599999999994907,
+    "first_frame": 9.699999999998909,
+    "first_frame_max": 16,
+    "second_frame": 23.279999999998836,
+    "styled": 549.3999999999996,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 16.340000000000146,
+    "created": 18.099999999998545,
+    "first_frame": 20.31999999999971,
+    "first_frame_max": 21.899999999999636,
+    "second_frame": 33.399999999999636,
+    "styled": 33.399999999999636,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 25.81999999999971,
+    "created": 27.139999999999418,
+    "first_frame": 29.30000000000109,
+    "first_frame_max": 29.69999999999891,
+    "second_frame": 33.5,
+    "styled": 33.5,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.859999999996944,
+    "work_p99": 3.680000000000291,
+    "work_max": 6.5,
+    "frame_median": 16.020000000000437,
+    "frame_p99": 17.1200000000008,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 3.8400000000001455,
+    "work_p99": 4.180000000000291,
+    "work_max": 5.379999999997381,
+    "frame_median": 16.020000000000437,
+    "frame_p99": 17.139999999999418,
+    "n": 300
+   },
+   "down": {
+    "work_median": 1.360000000000582,
+    "work_p99": 4,
+    "work_max": 4.56000000000131,
+    "frame_median": 15.819999999999709,
+    "frame_p99": 17.799999999999272,
+    "n": 200
+   },
+   "enter": {
+    "work_median": 5.020000000000437,
+    "work_p99": 5.680000000000291,
+    "work_max": 7.19999999999709,
+    "frame_median": 15.979999999999563,
+    "frame_p99": 17.340000000000146,
+    "n": 100
+   }
+  },
+  "hide_on": {
+   "open at the start": {
+    "parse": 0,
+    "created": 4.580000000001746,
+    "first_frame": 21.840000000000146,
+    "first_frame_max": 23.239999999997963,
+    "second_frame": 32.52000000000044,
+    "styled": 517.9599999999991,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3.100000000002183,
+    "first_frame": 9.940000000002328,
+    "first_frame_max": 15.720000000001164,
+    "second_frame": 25.0199999999968,
+    "styled": 540.1599999999962,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 2.0599999999976717,
+    "first_frame": 12.30000000000291,
+    "first_frame_max": 15.580000000001746,
+    "second_frame": 26.30000000000291,
+    "styled": 546.7799999999988,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 16.660000000003492,
+    "created": 18.80000000000291,
+    "first_frame": 21.099999999998545,
+    "first_frame_max": 21.739999999997963,
+    "second_frame": 33.76000000000204,
+    "styled": 33.76000000000204,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 25.439999999995052,
+    "created": 27.159999999996217,
+    "first_frame": 29.639999999999418,
+    "first_frame_max": 30.380000000004657,
+    "second_frame": 34.220000000001164,
+    "styled": 34.220000000001164,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.780000000006112,
+    "work_p99": 3.7400000000052387,
+    "work_max": 6.639999999999418,
+    "frame_median": 15.979999999995925,
+    "frame_p99": 17.580000000001746,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 3.780000000006112,
+    "work_p99": 4.180000000000291,
+    "work_max": 4.900000000001455,
+    "frame_median": 16.020000000004075,
+    "frame_p99": 17.140000000006694,
+    "n": 300
+   },
+   "down": {
+    "work_median": 1.639999999999418,
+    "work_p99": 3.719999999993888,
+    "work_max": 10.819999999999709,
+    "frame_median": 15.87999999999738,
+    "frame_p99": 17.839999999996508,
+    "n": 200
+   },
+   "enter": {
+    "work_median": 5,
+    "work_p99": 6,
+    "work_max": 7.439999999995052,
+    "frame_median": 16,
+    "frame_p99": 17.10000000000582,
+    "n": 100
+   }
+  },
+  "checks": {
+   "hidden_ranges_on_screen": 92,
+   "text_same": true,
+   "down_x_drift_px": 72,
+   "down_lines": 49
+  }
+ }
+}

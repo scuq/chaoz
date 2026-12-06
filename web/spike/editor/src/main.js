@@ -1,10 +1,10 @@
 // Spike F047: CodeMirror 6 with Markdown styled while you type and with hidden Markdown
 // characters, on a note of 100,000 words. The page gives `window.spike` to the test runner.
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { EditorState, EditorSelection, RangeSetBuilder } from "@codemirror/state";
 import { EditorView, keymap, Decoration, ViewPlugin } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { syntaxTree, syntaxTreeAvailable, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
+import { syntaxTree, syntaxTreeAvailable, ensureSyntaxTree, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 
 // The same text on each run.
@@ -115,6 +115,45 @@ const hideMarkdown = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations, provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.decorations || Decoration.none) },
 );
 
+// Up and Down with hidden characters: the line that gets the cursor shows its characters, and
+// the text moves to the right below the cursor. A second step puts the cursor back at its x, as
+// the correction of ADR-014 does in the app.
+let goal = null;
+const vertical = (forward) => (view) => {
+  const sel = view.state.selection.main;
+  const at = view.coordsAtPos(sel.head);
+  if (!at) return false;
+  const x = goal && goal.head === sel.head ? goal.x : at.left;
+  const next = view.moveVertically(sel, forward);
+  view.dispatch({ selection: EditorSelection.create([next]), scrollIntoView: true, userEvent: "select" });
+  goal = { x, head: next.head };
+  view.requestMeasure({
+    read(v) {
+      const c = v.coordsAtPos(v.state.selection.main.head);
+      return c ? v.posAtCoords({ x, y: (c.top + c.bottom) / 2 }, false) : null;
+    },
+    write(pos, v) {
+      if (pos === null || pos === v.state.selection.main.head) return;
+      goal = { x, head: pos };
+      // The editor refuses a change inside its measure step: right after it, before the frame.
+      queueMicrotask(() => v.dispatch({ selection: { anchor: pos }, userEvent: "select" }));
+    },
+  });
+  return true;
+};
+const verticalKeys = keymap.of([
+  { key: "ArrowDown", run: vertical(true) },
+  { key: "ArrowUp", run: vertical(false) },
+]);
+
+// The theme of the editor: a rule in the page loses against the default theme.
+const theme = EditorView.theme({
+  "&": { height: "100%" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "system-ui, sans-serif", fontSize: "16px", lineHeight: "1.5" },
+  ".cm-content": { maxWidth: "720px", margin: "0 auto", padding: "24px 0", caretColor: "#fff" },
+});
+
 // After the browser made the next frame.
 const frame = () =>
   new Promise((ok) =>
@@ -156,17 +195,20 @@ window.spike = {
   info: () => ({ chars: data.text.length, words: data.text.split(/\s+/).length, longAt: data.longAt, normalAt: data.normalAt }),
 
   /// Opens the note at an offset. `at` 0 is the start.
-  async open({ hide, at }) {
+  /// `force` parses the text from its start to the screen before the first frame, so that the
+  /// first frame has the styles.
+  async open({ hide, at, force }) {
     view?.destroy();
     await frame();
     const t0 = performance.now();
-    view = new EditorView({
-      parent: document.getElementById("editor"),
-      state: EditorState.create({
+    let parse = 0;
+    let state = EditorState.create({
         doc: data.text,
         selection: { anchor: at },
         extensions: [
+          theme,
           history(),
+          hide ? verticalKeys : [],
           keymap.of([...defaultKeymap, ...historyKeymap]),
           EditorView.lineWrapping,
           markdown(),
@@ -174,7 +216,15 @@ window.spike = {
           hide ? hideMarkdown : [],
           measure,
         ],
-      }),
+    });
+    if (force) {
+      // Past the target, for the lines of the screen below it.
+      ensureSyntaxTree(state, Math.min(state.doc.length, at + 20_000), 10_000);
+      parse = performance.now() - t0;
+    }
+    view = new EditorView({
+      parent: document.getElementById("editor"),
+      state,
       scrollTo: at ? EditorView.scrollIntoView(at, { y: "center" }) : undefined,
     });
     view.focus();
@@ -182,24 +232,21 @@ window.spike = {
     const first = (await frame()) - t0;
     // The editor measures the lines and can correct the scroll position in a second frame.
     const second = (await frame()) - t0;
+    // The parser works in slices when the thread is idle: the styles of the screen can come later.
+    let styled = second;
+    while (!syntaxTreeAvailable(view.state, view.viewport.to) && styled < 10_000) styled = (await frame()) - t0;
     const box = view.scrollDOM.getBoundingClientRect();
     const c = view.coordsAtPos(at);
     const { from, to } = view.viewport;
     return {
       created,
+      parse,
       first,
       second,
       onScreen: !!c && c.top >= box.top && c.bottom <= box.bottom,
-      styled: syntaxTreeAvailable(view.state, to),
+      styled,
       linesDrawn: view.state.doc.lineAt(to).number - view.state.doc.lineAt(from).number + 1,
     };
-  },
-
-  /// The time until the syntax tree covers the end of the text.
-  async parsed() {
-    const t0 = performance.now();
-    while (!syntaxTreeAvailable(view.state, view.state.doc.length)) await new Promise((r) => setTimeout(r, 20));
-    return performance.now() - t0;
   },
 
   async cursor(pos) {
@@ -221,7 +268,9 @@ window.spike = {
   },
   state() {
     const head = view.state.selection.main.head;
-    return { length: view.state.doc.length, head, x: view.coordsAtPos(head)?.left, lineLength: view.state.doc.lineAt(head).length };
+    // At the end of a row of the screen, the row can be shorter than the x of the cursor.
+    const rowEnd = view.moveToLineBoundary(view.state.selection.main, true, true).head === head;
+    return { length: view.state.doc.length, head, x: view.coordsAtPos(head)?.left, rowEnd };
   },
   text: () => view.state.doc.toString(),
   original: () => data.text,

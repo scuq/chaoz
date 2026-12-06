@@ -25,6 +25,7 @@ for (const name of names) {
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.on("pageerror", (e) => console.error("  page error:", e.message));
+    page.on("console", (m) => m.type() === "error" && console.error("  console:", m.text()));
     await page.goto(`http://127.0.0.1:${port}/editor/`);
     await page.waitForFunction(() => window.spike);
     const info = await page.evaluate(() => spike.info());
@@ -52,18 +53,16 @@ for (const name of names) {
     for (const hide of [false, true]) {
       console.log(` hide Markdown characters: ${hide ? "on" : "off"}`);
       const c = (r[hide ? "hide_on" : "hide_off"] = {});
-      for (const [label, at] of [["open at the start", 0], ["open in the middle", middle], ["open at 90%", Math.floor(info.chars * 0.9)]]) {
+      const end = Math.floor(info.chars * 0.9);
+      for (const [label, at, force] of [["open at the start", 0], ["open in the middle", middle], ["open at 90%", end], ["open in the middle, parse first", middle, true], ["open at 90%, parse first", end, true]]) {
         const runs = [];
-        for (let i = 0; i < 7; i++) runs.push(await page.evaluate((o) => spike.open(o), { hide, at }));
+        for (let i = 0; i < 7; i++) runs.push(await page.evaluate((o) => spike.open(o), { hide, at, force }));
         const last = runs[runs.length - 1];
         const f = (k) => pct(runs.slice(1).map((x) => x[k]), 0.5);
         const worst = Math.max(...runs.slice(1).map((x) => x.first));
-        console.log(`  ${label.padEnd(44)} editor made ${ms(f("created"))} ms, first frame median ${ms(f("first"))} max ${ms(worst)} ms, second frame ${ms(f("second"))} ms, on screen ${runs.every((x) => x.onScreen)}, styled ${runs.every((x) => x.styled)}, ${last.linesDrawn} lines drawn`);
-        c[label] = { created: f("created"), first_frame: f("first"), first_frame_max: worst, second_frame: f("second"), onScreen: runs.every((x) => x.onScreen), styled: runs.every((x) => x.styled) };
+        console.log(`  ${label.padEnd(44)} ${force ? `parse ${ms(f("parse"))} ms, ` : ""}editor made ${ms(f("created"))} ms, first frame median ${ms(f("first"))} max ${ms(worst)} ms, second frame ${ms(f("second"))} ms, styles on the screen after ${ms(f("styled"))} ms, on screen ${runs.every((x) => x.onScreen)}, ${last.linesDrawn} lines drawn`);
+        c[label] = { parse: f("parse"), created: f("created"), first_frame: f("first"), first_frame_max: worst, second_frame: f("second"), styled: f("styled"), onScreen: runs.every((x) => x.onScreen) };
       }
-      await page.evaluate((o) => spike.open(o), { hide, at: 0 });
-      c.parse_all_ms = await page.evaluate(() => spike.parsed());
-      console.log(`  ${"syntax tree of the whole note".padEnd(44)} ${ms(c.parse_all_ms)} ms after the open, in the background`);
       await page.evaluate((o) => spike.open(o), { hide, at: info.normalAt + 100 });
       c.key_normal = await keys("a key in a normal paragraph", info.normalAt + 100, "x", 300);
       c.key_long = await keys("a key in the paragraph of 2,000 words", inLong, "x", 300);
@@ -72,9 +71,9 @@ for (const name of names) {
     }
 
     // With hidden characters: the text changes only by the typed keys, and Down keeps the x.
-    await page.evaluate((o) => spike.open(o), { hide: true, at: inLong });
+    await page.evaluate((o) => spike.open(o), { hide: true, at: 0 });
     const shown = await page.evaluate(() => [spike.hiddenCount(), spike.visibleText()]);
-    await page.evaluate((at) => spike.cursor(at), inLong);
+    await page.evaluate((o) => spike.open(o), { hide: true, at: inLong });
     for (let i = 0; i < 20; i++) await key("y");
     const same = await page.evaluate(
       ([at, n]) => {
@@ -91,15 +90,15 @@ for (const name of names) {
     for (let i = 0; i < 60; i++) {
       await key("ArrowDown");
       const s = await page.evaluate(() => spike.state());
-      // A line shorter than the column cannot keep the x.
-      if (s.lineLength > 60) {
+      // A row shorter than the column cannot keep the x.
+      if (!s.rowEnd) {
         drift = Math.max(drift, Math.abs(s.x - x0));
         lines++;
       }
     }
     r.checks = { hidden_ranges_on_screen: shown[0], text_same: same, down_x_drift_px: drift, down_lines: lines };
     console.log(` checks: ${shown[0]} hidden ranges on the screen, text changed only by the typed keys: ${same}, Down over ${lines} lines moved the x by ${drift.toFixed(1)} px at most`);
-    console.log(` first text on the screen: ${JSON.stringify(shown[1].slice(0, 120))}`);
+    console.log(` first text on the screen: ${JSON.stringify(shown[1].slice(0, 200))}`);
   } catch (e) {
     console.log(`FAILED: ${e.message.split("\n")[0]}`);
     all[name].error = e.message;
