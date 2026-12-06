@@ -153,7 +153,9 @@ const PAGE_HEADERS: [(header::HeaderName, &str); 6] = [
     ),
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     (header::X_FRAME_OPTIONS, "DENY"),
-    (header::REFERRER_POLICY, "no-referrer"),
+    // With no-referrer a browser sends "Origin: null" with each form, also to this site, and
+    // the origin check refuses the form. same-origin gives the origin only to this site.
+    (header::REFERRER_POLICY, "same-origin"),
 ];
 
 /// A page. `body` is HTML: each value in it must come through `esc`.
@@ -222,6 +224,13 @@ pub fn session(state: &AppState, headers: &HeaderMap) -> Result<Option<Session>>
 
 /// False if a different site sent the request. A browser gives the origin with each form.
 pub(crate) fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
+    // A current browser tells the relation of the page to the target. Only a page of this site
+    // or a direct request of the user (an address that the user typed) may send a form.
+    if let Some(site) = headers.get("sec-fetch-site") {
+        if !matches!(site.as_bytes(), b"same-origin" | b"none") {
+            return false;
+        }
+    }
     headers.get(header::ORIGIN).is_none_or(|o| o.as_bytes() == state.origin.as_bytes())
 }
 

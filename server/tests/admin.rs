@@ -299,3 +299,39 @@ async fn admin_has_its_own_rate_limit_and_list_of_networks() -> AnyResult<()> {
     server.stop().await;
     Ok(())
 }
+
+/// A browser sends the origin of the page and Sec-Fetch-Site with each form. With the
+/// referrer policy no-referrer it sent "Origin: null", and the server refused each form (F043).
+#[tokio::test]
+async fn forms_with_the_headers_of_a_browser_work() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), &MasterKey::generate()?, |_| {}).await;
+    let one_time = server.admin_password.clone().unwrap();
+    let http = browser(&server);
+    let page = http.get(url(&server, "/admin/login")).send().await?;
+    assert_eq!(page.headers()["referrer-policy"], "same-origin", "the browser sends the origin to this site");
+    let origin = server.state.origin.clone();
+    let post = |path: &str, origin: &str, site: &str| {
+        http.post(url(&server, path))
+            .header("origin", origin)
+            .header("sec-fetch-site", site)
+            .form(&[("password", one_time.as_str()), ("code", "")])
+    };
+    assert_eq!(post("/admin/login", "null", "same-origin").send().await?.status(), 403, "no origin is no proof");
+    assert_eq!(post("/admin/login", &origin, "cross-site").send().await?.status(), 403);
+    assert_eq!(post("/admin/login", &origin, "same-site").send().await?.status(), 403, "a different host of the same site");
+    let res = post("/admin/login", &origin, "same-origin").send().await?;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await?.contains("Set up the admin account"));
+    // The same check holds for the sign-in of the users.
+    let res = http
+        .post(url(&server, "/login"))
+        .header("origin", &origin)
+        .header("sec-fetch-site", "same-origin")
+        .form(&[("name", "nobody"), ("password", "x"), ("code", ""), ("next", "")])
+        .send()
+        .await?;
+    assert_eq!(res.status(), 401, "the form reaches the check of the password");
+    server.stop().await;
+    Ok(())
+}
