@@ -12,6 +12,7 @@ if [ "${1:-}" = "--bench" ]; then
 else
     ./build.sh
 fi
+node --test test/gate.test.mjs
 node test/e2e.mjs
 if [ "${1:-}" = "--bench" ]; then
     cd ../spike/bench

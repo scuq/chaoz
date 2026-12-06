@@ -33,6 +33,13 @@ The list shows the title, two lines of the text, and the date of each note.
 The text of a note shows as plain Markdown text.
 A second tab of the same browser shows a page that says the notes are open in a different tab.
 
+The client runs only with persistent storage (ADR-035).
+At each start it asks the browser with `navigator.storage.persist()`, before it opens the store.
+If the browser refuses, the client opens no store, starts no worker, and keeps no files.
+It shows one page that gives the reason and the steps to install the client in this browser, with a button to try again.
+`src/lib/gate.js` has the question and the steps for each browser.
+Safari and Chrome give persistent storage to no page in a tab and ask no question, so the user must install the client there. Firefox asks the user.
+
 The service worker `src/sw.js` keeps the files of the client, so that the client starts with no network.
 `public/manifest.webmanifest` lets the user install the client as a web app.
 
@@ -40,7 +47,6 @@ These functions are not in the client yet. They are features of phase 4:
 
 - Capture of notes
 - The editor
-- The check for persistent storage (ADR-035, F049)
 - The search
 - The sign-in and the sync
 - The use of a store in more than one tab (F050)
@@ -92,7 +98,8 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 ## Caveats
 
 - One tab or window of a browser can use the notes at a time. A second tab shows a page that says so (F050 solves this).
-- The client does not check for persistent storage yet. A browser can delete the storage of the site (ADR-035, F049).
+- In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
+- The answer of an installed web app is not measured yet in a browser (F049).
 - The list shows at most 500 notes.
 - The text of a note is plain text. The page does not render Markdown.
 

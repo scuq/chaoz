@@ -30,10 +30,27 @@ for (const name of names) {
   const problems = [];
   const watch = (page) => {
     page.on("pageerror", (e) => problems.push(`error: ${e.message}`));
-    page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
+    // The test server has no icon for the root of the site.
+    page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && problems.push(`console: ${m.text()}`));
   };
   // A file that the policy refuses.
   await ctx.addInitScript(() => addEventListener("securitypolicyviolation", (e) => console.error(`policy: ${e.violatedDirective} ${e.blockedURI}`)));
+  // The start gate (ADR-035): a browser that a test controls is no installed app, and most give
+  // it no persistent storage. The answer of the browser comes from this switch in the tests.
+  // "real" keeps the answer of the browser.
+  await ctx.addInitScript(() => {
+    // On the prototype: WebKit can give a new object for navigator.storage, and a change of
+    // one object would be lost.
+    const proto = StorageManager.prototype;
+    const real = { persist: proto.persist, persisted: proto.persisted };
+    const answer = (name) =>
+      async function () {
+        const mode = localStorage.getItem("test-persist") ?? "yes";
+        return mode === "real" ? real[name].call(this) : mode === "yes";
+      };
+    proto.persist = answer("persist");
+    proto.persisted = answer("persisted");
+  });
   const ready = async (page) => JSON.parse(await (await page.waitForSelector("html[data-ready]", { state: "attached", timeout: 30000 })).getAttribute("data-ready"));
   const titles = (page) => page.locator(".list li strong").allTextContents();
   const step = (text) => console.log(`  ok  ${text}`);
@@ -41,6 +58,39 @@ for (const name of names) {
   try {
     const page = await ctx.newPage();
     watch(page);
+
+    // The gate first, while the profile has no store.
+    // A file of the origin that starts no client, to set the switch.
+    await page.goto(app + "icon.svg");
+    await page.evaluate(() => localStorage.setItem("test-persist", "real"));
+    // A browser that asks the user gives no answer here: nobody answers the question.
+    const real = await page.evaluate(async () => [await navigator.storage.persisted(), await Promise.race([navigator.storage.persist(), new Promise((ok) => setTimeout(() => ok("no answer, the browser asks the user"), 3000))])]);
+    console.log(`  --  the answer of this browser to a page in a tab, with a test tool: persisted ${real[0]}, persist() ${real[1]}`);
+    await page.evaluate(() => localStorage.setItem("test-persist", "no"));
+    await page.goto(app);
+    await page.waitForSelector("main.gate");
+    assert.equal(await page.locator("main.gate h1").textContent(), "chaoz needs storage that stays");
+    assert.ok((await page.locator("main.gate li").count()) >= 1);
+    const used = await page.evaluate(async () => {
+      const names = [];
+      for await (const n of (await navigator.storage.getDirectory()).keys()) names.push(n);
+      return {
+        files: names,
+        workers: (await navigator.serviceWorker.getRegistrations()).length,
+        caches: (await caches.keys()).length,
+        core: performance.getEntriesByType("resource").filter((r) => /\.wasm|worker-/.test(r.name)).length,
+      };
+    });
+    assert.deepEqual(used, { files: [], workers: 0, caches: 0, core: 0 });
+    step(`with no persistent storage the client shows the gate (${await page.locator("main.gate h2").textContent()}), opens no store, loads no core, and keeps no files`);
+    await page.locator("main.gate button").click();
+    await page.waitForSelector('main.gate[data-refusals="2"]');
+    assert.equal(await page.locator("main.gate [role=status]").textContent(), "The browser still gives no storage that stays.");
+    await page.evaluate(() => localStorage.setItem("test-persist", "yes"));
+    await page.locator("main.gate button").click();
+    await ready(page);
+    step("Try again starts the client when the browser gives persistent storage");
+
     await page.goto(app + "?test");
     const first = await ready(page);
     assert.equal(await page.locator(".list .none").textContent(), "No notes");
@@ -134,6 +184,8 @@ for (const name of names) {
     failed++;
     console.log(`  FAILED  ${e.message.split("\n").slice(0, 6).join("\n          ")}`);
     for (const p of problems) console.log(`          ${p}`);
+    // What the page shows, to find the step that failed.
+    for (const p of ctx.pages()) console.log(`          page: ${JSON.stringify(await p.evaluate(() => document.body?.innerText.slice(0, 200)).catch(() => ""))}`);
   } finally {
     await ctx.close();
     server?.close();
