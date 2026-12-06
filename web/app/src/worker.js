@@ -28,7 +28,7 @@ try {
   core.open(STORE);
   postMessage({ ready: { version: core.version(), module_ms: loaded - started, files_ms: pool - loaded, open_ms: performance.now() - pool } });
 } catch (e) {
-  // A different tab of this browser holds the files of the store (F050 solves this).
+  // A worker of a different page still holds the files of the store: the page tries again.
   const text = String(e);
   postMessage({ fatal: text, busy: /access handle|NoModificationAllowed|InvalidState/.test(text) });
 }
@@ -39,6 +39,8 @@ onmessage = (e) => {
     // The page goes away: give the files of the store back. Safari keeps a page that the user
     // left, and a worker that lives on keeps the store closed for the next page (F046).
     core.close();
+    // The page waits for this before the next tab opens the store.
+    postMessage({ stopped: true });
     close();
     return;
   }

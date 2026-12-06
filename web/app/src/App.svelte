@@ -62,7 +62,11 @@
     // The service worker keeps the files of the client, so that it starts with no network.
     if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" });
     try {
-      const times = await start();
+      const times = await start({
+        // A different tab changed the store.
+        change: () => phase === "ready" && refresh(),
+        role: (r) => (document.documentElement.dataset.role = r),
+      });
       await refresh();
       phase = "ready";
       // The times of the start, for the tests and the benchmarks.
@@ -76,7 +80,7 @@
   onMount(() => {
     begin();
     // The tests reach the store through the page.
-    if (new URLSearchParams(location.search).has("test")) window.chaoz = { call, refresh };
+    if (new URLSearchParams(location.search).has("test")) window.chaoz = { call, refresh, rows: () => rows.map((r) => r.title) };
     const hide = () => stop();
     // A page that comes back from the page cache of the browser has no worker: load it again.
     const show = (e) => e.persisted && location.reload();
@@ -115,8 +119,8 @@
   </main>
 {:else if phase === "busy"}
   <main class="message">
-    <h1>chaoz is open in a different tab</h1>
-    <p>One tab or window of this browser can use the notes at a time. Close the other one, then load this page again.</p>
+    <h1>chaoz cannot open the notes</h1>
+    <p>A different page of this browser keeps the notes open and does not give them back. Close the other tabs and windows of chaoz, then load this page again.</p>
     <button onclick={() => location.reload()}>Load again</button>
   </main>
 {:else if phase === "error"}

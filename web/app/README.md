@@ -31,7 +31,11 @@ The page thread never touches the store: it sends each request to the worker.
 The pages in `src/` are the sidebar with the views and the tags, the note list, and the text of one note.
 The list shows the title, two lines of the text, and the date of each note.
 The text of a note shows as plain Markdown text.
-A second tab of the same browser shows a page that says the notes are open in a different tab.
+Several tabs and windows of one browser use the same store (F050).
+One worker of the browser can hold the store, so the tab that holds the Web Lock `chaoz-store` owns it and runs the worker.
+Each other tab sends its calls to that tab on a broadcast channel, and a change in one tab shows in each tab.
+The owner gives the store up when its page closes, and when its page hides while a visible tab waits: the worker closes the store, and the next tab opens it.
+`src/lib/store.js` has this.
 
 The client runs only with persistent storage (ADR-035).
 At each start it asks the browser with `navigator.storage.persist()`, before it opens the store.
@@ -49,7 +53,6 @@ These functions are not in the client yet. They are features of phase 4:
 - The editor
 - The search
 - The sign-in and the sync
-- The use of a store in more than one tab (F050)
 
 The store is empty at the first start, and the client has no function to add a note. Only the tests add notes.
 
@@ -97,7 +100,7 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 
 ## Caveats
 
-- One tab or window of a browser can use the notes at a time. A second tab shows a page that says so (F050 solves this).
+- A call that changes the store can fail in a tab that does not own the store, if the owner closes at that moment. The client does not send such a call again, because the owner may have done it.
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
 - The answer of an installed web app is not measured yet in a browser (F049).
 - The list shows at most 500 notes.

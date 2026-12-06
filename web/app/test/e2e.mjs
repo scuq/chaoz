@@ -105,9 +105,10 @@ for (const name of names) {
     await page.evaluate(() => chaoz.refresh());
     assert.deepEqual(await titles(page), ["Trip to Lisbon", "Groceries", "Reading list"]);
     assert.equal(await page.locator(".list li p").first().textContent(), "Flight on Friday at 07:40, hotel near the river. To pack Passport Charger and adapter See also Reading list. #travel #2027");
-    assert.equal(await page.locator(".list li.selected strong").textContent(), "Trip to Lisbon");
-    assert.equal(await page.locator(".note .text").textContent(), notes[2]);
-    step("the list shows the notes with title and preview, the newest first, and the text of the first note");
+    // The list shows each change at once, and the first note stays selected while notes come.
+    assert.equal(await page.locator(".list li.selected strong").textContent(), "Reading list");
+    assert.equal(await page.locator(".note .text").textContent(), notes[0]);
+    step("the list shows the notes with title and preview, the newest first, and the text of the selected note");
 
     await page.locator(".list li", { hasText: "Groceries" }).click();
     // The text comes from the worker, after the click.
@@ -140,13 +141,72 @@ for (const name of names) {
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(8, 8, 8)");
     step("the fonts of the app load, and the light and the dark theme have the colors of the app");
 
-    // A second tab: one worker of the origin can hold the store (F050 solves this).
-    const second = await ctx.newPage();
-    await second.goto(app);
-    await second.waitForSelector("main.message h1");
-    assert.equal(await second.locator("main.message h1").textContent(), "chaoz is open in a different tab");
+    // Three tabs on one store (F050): one tab owns the store, the others use it through that tab.
+    const role = (p, r) => p.waitForSelector(`html[data-role="${r}"]`, { state: "attached", timeout: 15000 });
+    const open = async () => {
+      const p = await ctx.newPage();
+      watch(p);
+      await p.goto(app + "?test");
+      await ready(p);
+      return p;
+    };
+    // The median and the p99 of 200 calls that read the list.
+    const calls = (p) =>
+      p.evaluate(async () => {
+        const t = [];
+        for (let i = 0; i < 200; i++) {
+          const s = performance.now();
+          await chaoz.call("notes", { limit: 50 });
+          t.push(performance.now() - s);
+        }
+        t.sort((x, y) => x - y);
+        return [t[100], t[198]];
+      });
+    const second = await open();
+    const third = await open();
+    await role(page, "owner");
+    await role(second, "other");
+    await role(third, "other");
+    assert.deepEqual(await titles(second), ["Trip to Lisbon", "Groceries", "Reading list"]);
+    const direct = await calls(page);
+    const through = await calls(second);
+    step(`a second and a third tab show the notes through the first tab: a call takes ${direct[0].toFixed(2)} ms (p99 ${direct[1].toFixed(2)}) in the tab with the store and ${through[0].toFixed(2)} ms (p99 ${through[1].toFixed(2)}) in an other tab`);
+
+    await second.evaluate(() => chaoz.call("create", "# From the second tab"));
+    for (const p of [page, second, third]) await p.waitForFunction(() => chaoz.rows()[0] === "From the second tab");
+    step("a change in one tab shows in each tab");
+
+    // The tab with the store hides: a visible tab takes the store.
+    let t = Date.now();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await role(second, "owner");
+    const hidden = Date.now() - t;
+    await role(page, "other");
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert.equal((await page.evaluate(() => chaoz.call("notes", { limit: 50 }))).length, 4);
+    step(`the tab with the store hides, and a visible tab has the store after ${hidden} ms`);
+
+    // The tab with the store closes while the other tabs read and write.
+    const reads = Promise.all([page, third].map((p) => p.evaluate(() => Promise.all(Array.from({ length: 200 }, () => chaoz.call("notes", { limit: 50 }).then((r) => r.length))))));
+    t = Date.now();
     await second.close();
-    step("a second tab says that the notes are open in a different tab");
+    assert.ok((await reads).flat().every((n) => n === 4));
+    const closed = Date.now() - t;
+    await third.evaluate(() => chaoz.call("create", "# After the change of the owner"));
+    for (const p of [page, third]) await p.waitForFunction(() => chaoz.rows()[0] === "After the change of the owner");
+    assert.deepEqual(await page.evaluate(() => chaoz.rows()), await third.evaluate(() => chaoz.rows()));
+    assert.equal((await page.evaluate(() => chaoz.rows())).length, 5);
+    step(`the tab with the store closes during 400 calls of the other tabs: no call is lost, they end after ${closed} ms, and both tabs show the same 5 notes`);
+    await third.close();
+    await role(page, "owner");
+    for (const title of ["From the second tab", "After the change of the owner"]) assert.ok((await titles(page)).includes(title));
+    step("the last tab has the store again");
 
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
@@ -164,7 +224,8 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    assert.deepEqual(await titles(page), ["Trip to Lisbon", "Groceries", "Reading list"]);
+    const all = ["After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 
     // With no server: the service worker has each file of the client.
@@ -175,7 +236,7 @@ for (const name of names) {
     server = null;
     await page.reload();
     const offline = await ready(page);
-    assert.deepEqual(await titles(page), ["Trip to Lisbon", "Groceries", "Reading list"]);
+    assert.deepEqual(await titles(page), all);
     step(`with no server the client starts from the ${files} files of the service worker, page ready after ${offline.page_ms.toFixed(0)} ms`);
 
     assert.deepEqual(problems, []);

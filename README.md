@@ -35,7 +35,7 @@ The web client is in [web/app/](web/app/) (phase 4, F048).
 It is a base: the server serves it under `/app`, and it runs the core as WebAssembly in a worker of the browser.
 It shows the views, the tags, the note list, and the text of one note as plain text.
 It has no editor, no capture, no search, no sync, and no sign-in yet. The next features of phase 4 add them.
-It runs only with persistent storage (ADR-035): in Safari and Chrome the user must install it as a web app first. One tab of the browser can use the notes at a time (F050).
+It runs only with persistent storage (ADR-035): in Safari and Chrome the user must install it as a web app first. Several tabs of one browser share the store (F050).
 [web/spike/](web/spike/) has the benchmark runners for the browsers and the spike of the editor.
 
 These parts have no test with real clients:
