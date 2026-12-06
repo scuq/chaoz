@@ -1,6 +1,8 @@
 <script>
   // The list of notes: the title in bold, two lines of the text, and the date of the change
   // (NoteList.swift of the app).
+  import { address } from "./lib/files.js";
+
   let { rows, selected, onselect, onmenu } = $props();
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -41,6 +43,16 @@
         <li id="note-{r.id}" role="option" aria-selected={r.id === selected} class:selected={r.id === selected} onclick={() => onselect(r.id)}>
           <strong>{r.title}</strong>
           <p>{r.detail}</p>
+          {#if r.images.length}
+            <!-- Up to three images of the note, as in the app (F032). -->
+            <div class="images">
+              {#each r.images as hash (hash)}
+                {#await address(hash) then src}
+                  <img {src} alt="" />
+                {/await}
+              {/each}
+            </div>
+          {/if}
           <time datetime={new Date(r.changed).toISOString()}>{dateText(r.changed)}</time>
         </li>
       {/each}
@@ -152,6 +164,20 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+
+  .images {
+    display: flex;
+    gap: 6px;
+    height: 44px;
+    margin-bottom: 8px;
+  }
+
+  .images img {
+    width: 44px;
+    height: 44px;
+    object-fit: cover;
+    border-radius: 4px;
   }
 
   time {

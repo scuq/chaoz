@@ -37,6 +37,10 @@ Each other tab sends its calls to that tab on a broadcast channel, and a change 
 The owner gives the store up when its page closes, and when its page hides while a visible tab waits: the worker closes the store, and the next tab opens it.
 `src/lib/store.js` has this.
 
+An attachment of a note is one file on OPFS in the directory `.chaoz-files`, with the hash of its bytes as its name (F051).
+The worker writes the file, and each tab reads it, so the list and the note show the images of a note with no network.
+`src/lib/files.js` has this. The images show above the text of the note until the editor shows them in the text.
+
 The client runs only with persistent storage (ADR-035).
 At each start it asks the browser with `navigator.storage.persist()`, before it opens the store.
 If the browser refuses, the client opens no store, starts no worker, and keeps no files.
@@ -49,10 +53,10 @@ The service worker `src/sw.js` keeps the files of the client, so that the client
 
 These functions are not in the client yet. They are features of phase 4:
 
-- Capture of notes
-- The editor
-- The search
-- The sign-in and the sync
+- Capture of notes (F053)
+- The editor (F053)
+- The search (F055)
+- The sign-in and the sync (F054)
 
 The store is empty at the first start, and the client has no function to add a note. Only the tests add notes.
 

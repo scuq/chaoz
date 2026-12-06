@@ -70,3 +70,14 @@ export function preview(text, limit = 240) {
   }
   return [...out].slice(0, limit).join("");
 }
+
+/// The hashes of the images of attachments in a text, up to `limit`.
+export function imageHashes(text, limit = 3) {
+  const out = [];
+  for (const m of text.matchAll(/!\[[^\]\n]*\]\(att:([0-9a-fA-F]{64})\)/g)) {
+    const hash = m[1].toLowerCase();
+    if (!out.includes(hash)) out.push(hash);
+    if (out.length >= limit) break;
+  }
+  return out;
+}

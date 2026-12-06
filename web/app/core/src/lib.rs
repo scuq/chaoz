@@ -4,8 +4,9 @@
 //! system (OPFS) through a pool of synchronous access handles, so the page thread never touches
 //! the store. One worker of the origin can hold the pool.
 
-use chaoz_core::{ItemId, NoteFilter, Options, Position, Store};
-use js_sys::{Array, Object, Reflect};
+use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Store};
+use js_sys::{Array, Object, Reflect, Uint8Array};
+use std::collections::HashSet;
 use rsqlite_vfs::VfsFilesManager;
 use sqlite_wasm_rs::WasmOsCallback;
 use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil, install};
@@ -24,6 +25,33 @@ extern "C" {
 thread_local! {
     pub(crate) static POOL: RefCell<Option<&'static OpfsSAHPoolUtil>> = const { RefCell::new(None) };
     pub(crate) static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+    /// The hashes of the attachments that have a file on OPFS, or wait in STAGED for it.
+    static KNOWN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// New attachments that the worker must write to OPFS.
+    static STAGED: RefCell<Vec<(String, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The attachments of the store in a browser (F051). The files are on OPFS, outside the file
+/// pool of SQLite, so that each tab can read them. A browser opens such a file only in steps
+/// that wait, which the core cannot do. So the core gives new bytes to the worker
+/// (`take_staged`), which writes the files before it answers the call, and the worker tells the
+/// core at its start which files are there (`known_attachments`). The page reads the files.
+struct StagedFiles;
+
+impl AttachmentFiles for StagedFiles {
+    fn has(&self, hash: &str) -> bool {
+        KNOWN.with(|k| k.borrow().contains(hash))
+    }
+
+    fn write(&self, hash: &str, bytes: &[u8]) -> chaoz_core::Result<()> {
+        STAGED.with(|s| s.borrow_mut().push((hash.to_string(), bytes.to_vec())));
+        KNOWN.with(|k| k.borrow_mut().insert(hash.to_string()));
+        Ok(())
+    }
+
+    fn read(&self, hash: &str) -> chaoz_core::Result<Option<Vec<u8>>> {
+        Ok(STAGED.with(|s| s.borrow().iter().find(|(h, _)| h == hash).map(|(_, b)| b.clone())))
+    }
 }
 
 pub(crate) fn err(e: impl std::fmt::Display) -> JsValue {
@@ -39,6 +67,7 @@ pub(crate) fn options() -> Options {
         clock: Some(Box::new(|| js_sys::Date::now() as u64)),
         // A worker has no threads, and the file system of the pool has no write-ahead log.
         no_checkpoint_thread: true,
+        attachment_files: Some(Box::new(StagedFiles)),
         ..Default::default()
     }
 }
@@ -152,4 +181,57 @@ pub fn text(item: &str) -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn create(text: &str) -> Result<String, JsValue> {
     with_store(|s| Ok(s.create(Position::LastIn(ItemId::ROOT), text)?.to_string()))
+}
+
+/// Tells the core which attachments have a file on OPFS: the worker calls this at its start.
+#[wasm_bindgen]
+pub fn known_attachments(hashes: Vec<String>) {
+    KNOWN.with(|k| *k.borrow_mut() = hashes.into_iter().collect());
+}
+
+/// Keeps the bytes as an attachment and gives its hash, size, and media type. The worker must
+/// write the bytes of `take_staged` to OPFS before it answers the call.
+#[wasm_bindgen]
+pub fn attach(bytes: &[u8]) -> Result<Object, JsValue> {
+    with_store(|s| {
+        let a = s.put_attachment(bytes)?;
+        let o = Object::new();
+        set(&o, "hash", a.hash);
+        set(&o, "size", a.size as f64);
+        set(&o, "mime", a.mime);
+        Ok(o)
+    })
+}
+
+/// The new attachments with no file yet: an array of [hash, bytes]. The core forgets them.
+#[wasm_bindgen]
+pub fn take_staged() -> Array {
+    let out = Array::new();
+    for (hash, bytes) in STAGED.with(|s| std::mem::take(&mut *s.borrow_mut())) {
+        out.push(&Array::of2(&hash.into(), &Uint8Array::from(bytes.as_slice())));
+    }
+    out
+}
+
+/// An attachment could not get its file: the core must not say that it has it.
+#[wasm_bindgen]
+pub fn forget_attachment(hash: &str) {
+    KNOWN.with(|k| k.borrow_mut().remove(hash));
+}
+
+/// The size and the media type of an attachment, if the store has its bytes.
+#[wasm_bindgen]
+pub fn attachment(hash: &str) -> Result<JsValue, JsValue> {
+    with_store(|s| {
+        Ok(match s.attachment(hash)? {
+            Some(a) => {
+                let o = Object::new();
+                set(&o, "hash", a.hash);
+                set(&o, "size", a.size as f64);
+                set(&o, "mime", a.mime);
+                o.into()
+            }
+            None => JsValue::UNDEFINED,
+        })
+    })
 }

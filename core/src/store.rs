@@ -160,6 +160,9 @@ pub struct Options {
     /// No thread of the store copies the write-ahead log: each commit that makes the log longer
     /// than 1,000 pages copies it. For a process with many open stores, such as the server.
     pub no_checkpoint_thread: bool,
+    /// Where the store keeps the bytes of its attachments. The default is the directory
+    /// `<store file>.files/` next to the store.
+    pub attachment_files: Option<Box<dyn crate::attach::AttachmentFiles>>,
 }
 
 /// The task state of an item.
@@ -263,6 +266,7 @@ pub struct Store {
     checkpointer: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
     /// The store file. The attachments are in a directory next to it.
     pub(crate) path: std::path::PathBuf,
+    pub(crate) files: Box<dyn crate::attach::AttachmentFiles>,
 }
 
 impl Drop for Store {
@@ -390,7 +394,19 @@ impl Store {
         } else {
             Some(start_checkpointer(path, opts.key.as_ref())?)
         };
-        Ok(Store { db, hlc: Hlc::new(dev, last, clock), docs: HashMap::new(), tick: 0, depth: 0, seen, checkpointer, path: path.to_path_buf() })
+        let mut store = Store {
+            db,
+            hlc: Hlc::new(dev, last, clock),
+            docs: HashMap::new(),
+            tick: 0,
+            depth: 0,
+            seen,
+            checkpointer,
+            path: path.to_path_buf(),
+            files: Box::new(crate::attach::DirectoryFiles::new("")),
+        };
+        store.files = opts.attachment_files.unwrap_or_else(|| Box::new(crate::attach::DirectoryFiles::new(store.attachment_dir())));
+        Ok(store)
     }
 
     /// The device id of this store.

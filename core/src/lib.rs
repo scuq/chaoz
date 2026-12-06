@@ -26,7 +26,7 @@ mod store;
 mod version;
 mod wire;
 
-pub use attach::{ATTACHMENT_SCHEME, Attachment, attachment_refs, sniff_mime, valid_attachment_hash};
+pub use attach::{ATTACHMENT_SCHEME, Attachment, AttachmentFiles, DirectoryFiles, attachment_refs, sniff_mime, valid_attachment_hash};
 pub use batch::{Batch, ImportReport, Source, StateOp, TakeBack, TextOp};
 pub use error::{Error, Result};
 pub use help::{HelpRequest, RequestState};

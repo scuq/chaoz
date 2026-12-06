@@ -107,18 +107,18 @@ for (const name of names) {
     assert.equal(await page.locator(".list li p").first().textContent(), "Flight on Friday at 07:40, hotel near the river. To pack Passport Charger and adapter See also Reading list. #travel #2027");
     // The list shows each change at once, and the first note stays selected while notes come.
     assert.equal(await page.locator(".list li.selected strong").textContent(), "Reading list");
-    assert.equal(await page.locator(".note .text").textContent(), notes[0]);
+    assert.equal(await page.locator(".note .body").textContent(), notes[0]);
     step("the list shows the notes with title and preview, the newest first, and the text of the selected note");
 
     await page.locator(".list li", { hasText: "Groceries" }).click();
     // The text comes from the worker, after the click.
-    await page.waitForFunction((t) => document.querySelector(".note .text")?.textContent === t, notes[1]);
+    await page.waitForFunction((t) => document.querySelector(".note .body")?.textContent === t, notes[1]);
     await page.locator(".list ul").focus();
     await page.keyboard.press("ArrowDown");
-    await page.waitForFunction((t) => document.querySelector(".note .text")?.textContent === t, notes[0]);
+    await page.waitForFunction((t) => document.querySelector(".note .body")?.textContent === t, notes[0]);
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
-    await page.waitForFunction((t) => document.querySelector(".note .text")?.textContent === t, notes[2]);
+    await page.waitForFunction((t) => document.querySelector(".note .body")?.textContent === t, notes[2]);
     step("a click and the keys Up and Down select a note");
 
     assert.deepEqual(await page.locator(".sidebar ul").nth(1).locator("button").allTextContents().then((t) => t.map((x) => x.replace("#", "").trim())), ["2027", "books", "home", "travel"]);
@@ -208,11 +208,48 @@ for (const name of names) {
     for (const title of ["From the second tab", "After the change of the owner"]) assert.ok((await titles(page)).includes(title));
     step("the last tab has the store again");
 
+    // Attachments (F051): a file on OPFS for each, and each tab shows the images of a note.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const other = await open();
+    const made = await other.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const a = await chaoz.call("attach", bytes);
+      const again = await chaoz.call("attach", bytes);
+      const id = await chaoz.call("create", `# A note with an image\n\nThe picture: ![dot.png](att:${a.hash}) and text after it.`);
+      return { a, again, id, known: await chaoz.call("attachment", a.hash), none: await chaoz.call("attachment", "0".repeat(64)) };
+    }, png);
+    assert.match(made.a.hash, /^[0-9a-f]{64}$/);
+    assert.deepEqual([made.a.size, made.a.mime], [70, "image/png"]);
+    assert.deepEqual(made.again, made.a);
+    assert.deepEqual(made.known, made.a);
+    assert.equal(made.none, undefined);
+    for (const p of [page, other]) {
+      await p.waitForFunction(() => chaoz.rows()[0] === "A note with an image");
+      const thumb = p.locator(".list li", { hasText: "A note with an image" }).locator(".images img");
+      await thumb.waitFor();
+      assert.equal(await thumb.evaluate((i) => i.decode().then(() => `${i.naturalWidth}x${i.naturalHeight}`)), "1x1");
+      await p.locator(".list li", { hasText: "A note with an image" }).click();
+      const image = p.locator(".note .images img");
+      await image.waitFor();
+      assert.equal(await image.evaluate((i) => i.decode().then(() => i.naturalWidth)), 1);
+    }
+    assert.equal(await page.locator(".list li", { hasText: "A note with an image" }).locator("p").textContent(), "The picture:  and text after it.");
+    const stored = await page.evaluate(async () => {
+      const names = [];
+      for await (const n of (await (await navigator.storage.getDirectory()).getDirectoryHandle(".chaoz-files")).keys()) names.push(n);
+      return names;
+    });
+    assert.deepEqual(stored, [made.a.hash]);
+    await other.close();
+    // Back to the list, for the narrow screen of the next step.
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    step("an attachment is one file with its hash as the name, the same bytes give the same attachment, and both tabs show the image in the list and in the note");
+
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
     assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".note").isVisible()));
     await page.locator(".list li", { hasText: "Groceries" }).click();
-    await page.waitForSelector(".note .text", { state: "visible" });
+    await page.waitForSelector(".note .body", { state: "visible" });
     assert.ok(!(await page.locator(".list").isVisible()));
     await page.locator(".note .back").click();
     await page.locator(".list .menu").click();
@@ -224,7 +261,7 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    const all = ["After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    const all = ["A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
     assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 
@@ -237,7 +274,12 @@ for (const name of names) {
     await page.reload();
     const offline = await ready(page);
     assert.deepEqual(await titles(page), all);
-    step(`with no server the client starts from the ${files} files of the service worker, page ready after ${offline.page_ms.toFixed(0)} ms`);
+    // The image comes from the file on OPFS, with no network.
+    const kept = page.locator(".list li", { hasText: "A note with an image" }).locator(".images img");
+    await kept.waitFor();
+    assert.equal(await kept.evaluate((i) => i.decode().then(() => i.naturalWidth)), 1);
+    assert.deepEqual(await page.evaluate((h) => chaoz.call("attachment", h), made.a.hash), made.a);
+    step(`with no server the client starts from the ${files} files of the service worker, page ready after ${offline.page_ms.toFixed(0)} ms, and shows the image`);
 
     assert.deepEqual(problems, []);
     step("no error and no file that the content security policy refuses");
