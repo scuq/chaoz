@@ -94,3 +94,32 @@ mod tests {
         assert!(file_name("", note).len() == 11);
     }
 }
+
+/// The file extension of a media type, for an exported attachment.
+fn extension(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/heic" => "heic",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        _ => "bin",
+    }
+}
+
+/// Copies the attachments of a Markdown text to `dir/attachments/` and gives the text with
+/// addresses relative to `dir` (F032). An attachment that the store does not have keeps its
+/// address `att:`.
+pub fn copy_attachments(s: &Store, md: &str, dir: &std::path::Path) -> Result<String, Box<dyn std::error::Error>> {
+    let mut out = md.to_string();
+    for hash in chaoz_core::attachment_refs(md) {
+        let (Some(src), Some(att)) = (s.attachment_path(&hash), s.attachment(&hash)?) else { continue };
+        let name = format!("attachments/{hash}.{}", extension(&att.mime));
+        std::fs::create_dir_all(dir.join("attachments"))?;
+        std::fs::copy(src, dir.join(&name))?;
+        out = out.replace(&format!("(att:{hash})"), &format!("({name})"));
+    }
+    Ok(out)
+}

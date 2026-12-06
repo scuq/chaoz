@@ -100,3 +100,28 @@ fn an_open_store_sees_a_change_of_the_tool_and_no_change_from_a_read() {
     assert_eq!(app.get(id).unwrap().text, "from the tool");
     assert_eq!(app.children(ItemId::ROOT).unwrap(), [id]);
 }
+
+/// F032: an image in a note stays after a restart, and the export writes it next to the Markdown file.
+#[test]
+fn the_export_writes_the_attachments_next_to_the_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("s.db");
+    let png = [&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..], &[7u8; 100][..]].concat();
+    let (note, hash) = {
+        let mut s = Store::open(&db).unwrap();
+        let att = s.put_attachment(&png).unwrap();
+        assert_eq!(att.mime, "image/png");
+        let text = format!("Screenshot\n\n![shot.png](att:{})\n", att.hash);
+        (s.create(chaoz_core::Position::LastIn(ItemId::ROOT), &text).unwrap(), att.hash)
+    };
+    // A restart: a new process opens the store.
+    let s = Store::open(&db).unwrap();
+    assert_eq!(std::fs::read(s.attachment_path(&hash).unwrap()).unwrap(), png);
+    assert_eq!(s.attachments_of(note).unwrap(), vec![hash.clone()]);
+    drop(s);
+    let out = dir.path().join("out");
+    let f = json(&db, &["export", "--dir", out.to_str().unwrap()]);
+    let md = std::fs::read_to_string(f[0]["path"].as_str().unwrap()).unwrap();
+    assert!(md.contains(&format!("![shot.png](attachments/{hash}.png)")), "{md}");
+    assert_eq!(std::fs::read(out.join(format!("attachments/{hash}.png"))).unwrap(), png);
+}

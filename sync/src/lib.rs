@@ -26,6 +26,11 @@ use std::time::{Duration, Instant};
 
 /// The largest answer of the server that the client reads: a batch of one note or a list.
 const MAX_ANSWER: u64 = 256 * 1024 * 1024;
+/// The bytes of one part of an attachment in one request.
+const PART: u64 = 4 * 1024 * 1024;
+/// A sync gets an attachment of this size or less at once. A larger one waits until the user
+/// opens its note (`fetch_attachment`).
+pub const FETCH_AT_ONCE: u64 = 16 * 1024 * 1024;
 /// The client gets a new access token this long before the old one ends.
 const TOKEN_MARGIN: Duration = Duration::from_secs(30);
 
@@ -128,6 +133,12 @@ pub struct Report {
     /// Why some changes wait: the server refused them for a reason that can go away, for
     /// example a limit. The client sends them again at the next sync.
     pub waiting: Vec<String>,
+    /// The attachments that the device sent.
+    pub attachments_sent: usize,
+    /// The attachments that the device got.
+    pub attachments_got: usize,
+    /// Large attachments of changed notes that the device does not have yet: the note and the hash.
+    pub attachments_missing: Vec<(ItemId, String)>,
 }
 
 /// The changes that `fetch` got from the server, for `apply`.
@@ -268,7 +279,10 @@ impl Client {
             }
             let (status, body) = self.call(Some(&batch.encode()), &format!("/v1/sync/notes/{note}"))?;
             match status {
-                200 => report.sent += 1,
+                200 => {
+                    report.sent += 1;
+                    report.attachments_sent += self.send_attachments(store, note)?;
+                }
                 400..=499 => {
                     let r: Refusal = serde_json::from_slice(&body).unwrap_or_default();
                     if matches!(r.error.as_str(), "no_right" | "foreign_item") {
@@ -348,12 +362,130 @@ impl Client {
         Ok(changed)
     }
 
-    /// Sends the changes of this device and gets the changes of the server.
+    /// Sends the changes of this device and gets the changes of the server, with the
+    /// attachments of the changed notes up to `FETCH_AT_ONCE`.
     pub fn sync(&self, store: &Mutex<Store>) -> Result<Report> {
         let mut report = self.push(store)?;
         let fetched = self.fetch(store)?;
         report.changed = self.apply(store, fetched)?;
+        let (got, missing) = self.get_attachments(store, &report.changed)?;
+        report.attachments_got = got;
+        report.attachments_missing = missing;
         Ok(report)
+    }
+
+    /// Sends the attachments of a note that the server does not have. Gives their number.
+    pub fn send_attachments(&self, store: &Mutex<Store>, note: ItemId) -> Result<usize> {
+        let hashes = lock(store).attachments_of(note)?;
+        let mut sent = 0;
+        for hash in hashes {
+            let path = {
+                let s = lock(store);
+                if s.attachment_sent(&self.origin, &hash)? {
+                    continue;
+                }
+                s.attachment_path(&hash)
+            };
+            // An attachment of a different device that this device did not get yet.
+            let Some(path) = path else { continue };
+            let (status, _, _) = self.attachment_call(None, &format!("/v1/sync/attachments/{hash}?note={note}&length=0"))?;
+            if status == 404 {
+                let bytes = std::fs::read(&path)?;
+                let total = bytes.len() as u64;
+                let mut offset = 0u64;
+                loop {
+                    let end = (offset + PART).min(total);
+                    let path = format!("/v1/sync/attachments/{hash}?note={note}&offset={offset}&total={total}");
+                    match self.attachment_call(Some(&bytes[offset as usize..end as usize]), &path)? {
+                        (200, _, _) => {}
+                        (status, _, body) => return Err(server_error(status, &body)),
+                    }
+                    offset = end;
+                    if offset >= total {
+                        break;
+                    }
+                }
+                sent += 1;
+            } else if status != 200 {
+                continue;
+            }
+            lock(store).mark_attachment_sent(&self.origin, &hash)?;
+        }
+        Ok(sent)
+    }
+
+    /// Gets the attachments of the notes that the device does not have, up to `FETCH_AT_ONCE`
+    /// each. Gives the number that it got, and the larger ones that wait.
+    pub fn get_attachments(&self, store: &Mutex<Store>, notes: &[ItemId]) -> Result<(usize, Vec<(ItemId, String)>)> {
+        let mut got = 0;
+        let mut missing = Vec::new();
+        for &note in notes {
+            let hashes = lock(store).attachments_of(note)?;
+            for hash in hashes {
+                if lock(store).attachment_path(&hash).is_some() {
+                    continue;
+                }
+                match self.fetch_attachment_limited(store, note, &hash, FETCH_AT_ONCE)? {
+                    Some(true) => got += 1,
+                    Some(false) => missing.push((note, hash)),
+                    None => {}
+                }
+            }
+        }
+        Ok((got, missing))
+    }
+
+    /// Gets one attachment of a note, of any size: for a large attachment when the user opens
+    /// its note. False if the server does not have it.
+    pub fn fetch_attachment(&self, store: &Mutex<Store>, note: ItemId, hash: &str) -> Result<bool> {
+        Ok(self.fetch_attachment_limited(store, note, hash, u64::MAX)? == Some(true))
+    }
+
+    /// Some(true) after the download, Some(false) for an attachment over the limit, None if the
+    /// server does not have it.
+    fn fetch_attachment_limited(&self, store: &Mutex<Store>, note: ItemId, hash: &str, limit: u64) -> Result<Option<bool>> {
+        let (status, total, _) = self.attachment_call(None, &format!("/v1/sync/attachments/{hash}?note={note}&length=0"))?;
+        if status != 200 {
+            return Ok(None);
+        }
+        if total > limit {
+            return Ok(Some(false));
+        }
+        let mut bytes = Vec::with_capacity(total as usize);
+        while (bytes.len() as u64) < total {
+            let path = format!("/v1/sync/attachments/{hash}?note={note}&offset={}&length={PART}", bytes.len());
+            match self.attachment_call(None, &path)? {
+                (200, _, part) if !part.is_empty() => bytes.extend_from_slice(&part),
+                (status, _, body) => return Err(server_error(status, &body)),
+            }
+        }
+        lock(store).put_attachment_checked(hash, &bytes)?;
+        lock(store).mark_attachment_sent(&self.origin, hash)?;
+        Ok(Some(true))
+    }
+
+    /// A request for an attachment: the status, the size of the whole attachment, and the body.
+    fn attachment_call(&self, put: Option<&[u8]>, path: &str) -> Result<(u16, u64, Vec<u8>)> {
+        for again in [true, false] {
+            let auth = format!("Bearer {}", self.token()?);
+            let url = format!("{}{path}", self.origin);
+            let mut res = match put {
+                Some(body) => self.agent.put(url).header("authorization", &auth).content_type("application/octet-stream").send(body)?,
+                None => self.agent.get(url).header("authorization", &auth).call()?,
+            };
+            let status = res.status().as_u16();
+            if status == 401 && again {
+                lock(&self.session).access = None;
+                continue;
+            }
+            if status == 401 {
+                return Err(Error::SignIn("the server refused the token".into()));
+            }
+            let total = res.headers().get("x-chaoz-total").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let body = res.body_mut().with_config().limit(MAX_ANSWER).read_to_vec()?;
+            return Ok((status, total, body));
+        }
+        unreachable!("the loop returns")
     }
 
     /// Listens to the live channel until `stop` is true, the time is over, or the connection

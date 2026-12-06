@@ -3,6 +3,21 @@ import Foundation
 /// The text of a note as the note list shows it: the title, and a preview of the text after it
 /// without the Markdown marks (F023).
 enum NotePreview {
+    /// The hashes of the images of attachments in a text, up to `limit` (F032).
+    static func imageHashes(_ text: String, limit: Int = 3) -> [String] {
+        var out: [String] = []
+        var rest = Substring(text)
+        while out.count < limit, let r = rest.range(of: "](att:") {
+            let before = rest[..<r.lowerBound]
+            let after = rest[r.upperBound...]
+            let hash = String(after.prefix(64))
+            let isImage = before.range(of: "![", options: .backwards).map { before[$0.upperBound...].contains("\n") == false } ?? false
+            if isImage, hash.count == 64, after.dropFirst(64).first == ")", !out.contains(hash) { out.append(hash) }
+            rest = after
+        }
+        return out
+    }
+
     /// The lines of the text that have content, trimmed.
     static func lines(_ text: String) -> [Substring] {
         text.split(separator: "\n", omittingEmptySubsequences: true)

@@ -59,6 +59,7 @@ impl Store {
         db.execute_batch(crate::accounts::SCHEMA)?;
         db.execute_batch(crate::oauth::SCHEMA)?;
         db.execute_batch(crate::sync::SCHEMA)?;
+        db.execute_batch(crate::attach::SCHEMA)?;
         Ok(Self { db: Mutex::new(db), dir: dir.to_path_buf() })
     }
 

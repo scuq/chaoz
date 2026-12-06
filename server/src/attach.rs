@@ -1,0 +1,219 @@
+//! Attachments of notes on the server (F032). Each attachment is a sealed blob (ADR-027) of the
+//! owner of the note that refers to it (ADR-031). A client sends it in parts and gets it in
+//! parts. A user gets an attachment only through a note that the user can read, and only if the
+//! text of the note refers to it.
+
+use crate::app::AppState;
+use crate::oauth::bearer;
+use crate::store::{Store, now_ms};
+use crate::sync::{Refusal, lock};
+use crate::{Error, Result};
+use axum::body::Body;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use chaoz_core::ItemId;
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::str::FromStr;
+use std::sync::Mutex;
+
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS attachments (
+    owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    hash TEXT NOT NULL,
+    blob TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL,
+    PRIMARY KEY (owner, hash)) WITHOUT ROWID;
+";
+
+/// The bytes of all uploads that wait for their last part, in memory. A part never touches the
+/// disk in plain text.
+const MAX_PENDING: usize = 512 * 1024 * 1024;
+/// The header with the size of the whole attachment.
+pub const TOTAL_HEADER: &str = "x-chaoz-total";
+
+/// The uploads that wait for more parts.
+#[derive(Default)]
+pub struct Uploads(Mutex<HashMap<(String, String), Vec<u8>>>);
+
+impl Store {
+    /// The blob and the size of an attachment of an owner.
+    pub fn attachment(&self, owner: &str, hash: &str) -> Result<Option<(String, u64)>> {
+        Ok(self
+            .db()
+            .query_row("SELECT blob, size FROM attachments WHERE owner = ?1 AND hash = ?2", params![owner, hash], |r| {
+                Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))
+            })
+            .optional()?)
+    }
+
+    /// The bytes of all attachments of an owner.
+    pub fn attachment_bytes(&self, owner: &str) -> Result<u64> {
+        Ok(self.db().query_row("SELECT coalesce(sum(size), 0) FROM attachments WHERE owner = ?1", [owner], |r| r.get::<_, i64>(0))? as u64)
+    }
+
+    fn add_attachment(&self, owner: &str, hash: &str, blob: &str, size: u64) -> Result<()> {
+        self.db().execute(
+            "INSERT OR IGNORE INTO attachments (owner, hash, blob, size, created_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![owner, hash, blob, size as i64, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Removes the attachments of an owner with their sealed files.
+    pub fn delete_attachments(&self, owner: &str) -> Result<usize> {
+        let blobs: Vec<String> = {
+            let db = self.db();
+            let mut q = db.prepare("SELECT blob FROM attachments WHERE owner = ?1")?;
+            q.query_map([owner], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        self.db().execute("DELETE FROM attachments WHERE owner = ?1", [owner])?;
+        for b in &blobs {
+            self.delete_blob(b)?;
+        }
+        Ok(blobs.len())
+    }
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/v1/sync/attachments/{hash}", get(download).put(upload))
+}
+
+#[derive(Deserialize)]
+struct Part {
+    note: String,
+    #[serde(default)]
+    offset: u64,
+    /// For an upload: the size of the whole attachment.
+    #[serde(default)]
+    total: u64,
+    /// For a download: the bytes to give. 0 gives only the header with the size.
+    length: Option<u64>,
+}
+
+fn refuse(status: StatusCode, code: &'static str, reason: impl Into<String>) -> Refusal {
+    Refusal { status, code, reason: reason.into() }
+}
+
+fn not_found() -> Refusal {
+    refuse(StatusCode::NOT_FOUND, "no_attachment", "no such attachment")
+}
+
+/// The owner of a note that the user can read, and the note. A note of a different user answers
+/// as no attachment.
+fn note_of(state: &AppState, user_id: &str, note: &str) -> std::result::Result<(String, ItemId), Refusal> {
+    let note = ItemId::from_str(note).map_err(|_| not_found())?;
+    match state.store.note_owner(note)? {
+        Some(owner) if crate::sync::can_read(state, user_id, note, &owner)? => Ok((owner, note)),
+        _ => Err(not_found()),
+    }
+}
+
+async fn download(State(state): State<AppState>, headers: HeaderMap, UrlPath(hash): UrlPath<String>, Query(q): Query<Part>) -> Response {
+    let b = match bearer(&state, &headers) {
+        Ok(b) => b,
+        Err(res) => return res,
+    };
+    let result = tokio::task::spawn_blocking(move || -> std::result::Result<(u64, Vec<u8>), Refusal> {
+        let (owner, note) = note_of(&state, &b.user.id, &q.note)?;
+        let (blob, size) = state.store.attachment(&owner, &hash)?.ok_or_else(not_found)?;
+        // The note must refer to the attachment: an id of a note gives no other attachment.
+        let store = state.stores.get(&owner)?;
+        if !lock(&store).attachments_of(note).map_err(Error::from)?.contains(&hash) {
+            return Err(not_found());
+        }
+        let length = q.length.unwrap_or(state.config.limits.part_bytes as u64).min(state.config.limits.part_bytes as u64);
+        if length == 0 {
+            return Ok((size, Vec::new()));
+        }
+        let bytes = state.store.get_blob(&blob)?.ok_or_else(not_found)?;
+        let start = (q.offset as usize).min(bytes.len());
+        let end = (start + length as usize).min(bytes.len());
+        Ok((size, bytes[start..end].to_vec()))
+    })
+    .await
+    .unwrap_or_else(|e| Err(Error::Store(e.to_string()).into()));
+    match result {
+        Ok((size, bytes)) => {
+            let mut res = bytes.into_response();
+            res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+            res.headers_mut().insert(TOTAL_HEADER, HeaderValue::from(size));
+            res
+        }
+        Err(r) => r.into_response(),
+    }
+}
+
+/// Takes one part of an attachment. The first part starts at offset 0, each next part at the
+/// end of the part before it. After the last part the server checks the hash and seals the bytes.
+async fn upload(State(state): State<AppState>, headers: HeaderMap, UrlPath(hash): UrlPath<String>, Query(q): Query<Part>, body: Body) -> Response {
+    let b = match bearer(&state, &headers) {
+        Ok(b) => b,
+        Err(res) => return res,
+    };
+    let limit = state.config.limits.part_bytes;
+    let part = match axum::body::to_bytes(body, limit).await {
+        Ok(p) => p,
+        Err(_) => return refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large", format!("a part has at most {limit} bytes")).into_response(),
+    };
+    let result = tokio::task::spawn_blocking(move || -> std::result::Result<u64, Refusal> {
+        if !chaoz_core::valid_attachment_hash(&hash) {
+            return Err(refuse(StatusCode::BAD_REQUEST, "damaged", "not the hash of an attachment"));
+        }
+        let note = ItemId::from_str(&q.note).map_err(|_| not_found())?;
+        let owner = state.store.note_owner(note)?.ok_or_else(not_found)?;
+        if !crate::sync::can_write(&state, &b.user.id, note, &owner)? {
+            return Err(refuse(StatusCode::FORBIDDEN, "no_right", "the user cannot write the note of the attachment"));
+        }
+        if state.store.attachment(&owner, &hash)?.is_some() {
+            return Ok(q.total);
+        }
+        let limits = &state.config.limits;
+        if q.total > limits.attachment_bytes {
+            return Err(refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large", format!("an attachment has at most {} bytes", limits.attachment_bytes)));
+        }
+        if state.stores.size(&owner)? + state.store.attachment_bytes(&owner)? + q.total > limits.store_bytes {
+            return Err(refuse(StatusCode::INSUFFICIENT_STORAGE, "limit_store", format!("the notes of an account have at most {} bytes", limits.store_bytes)));
+        }
+        let key = (owner.clone(), hash.clone());
+        let done = {
+            let mut uploads = state.uploads.0.lock().unwrap_or_else(|e| e.into_inner());
+            let pending: usize = uploads.values().map(Vec::len).sum();
+            let have = uploads.get(&key).map_or(0, Vec::len) as u64;
+            if q.offset != have {
+                return Err(refuse(StatusCode::CONFLICT, "offset", format!("the next part starts at {have}")));
+            }
+            if pending + part.len() > MAX_PENDING {
+                return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, "busy", "the server has too many uploads now"));
+            }
+            let buf = uploads.entry(key.clone()).or_default();
+            buf.extend_from_slice(&part);
+            if buf.len() as u64 > q.total {
+                uploads.remove(&key);
+                return Err(refuse(StatusCode::BAD_REQUEST, "damaged", "the parts are larger than the total"));
+            }
+            if buf.len() as u64 == q.total { uploads.remove(&key) } else { None }
+        };
+        let Some(bytes) = done else { return Ok(q.offset + part.len() as u64) };
+        let got: String = Sha256::digest(&bytes).iter().map(|x| format!("{x:02x}")).collect();
+        if got != hash {
+            return Err(refuse(StatusCode::BAD_REQUEST, "damaged", "the bytes do not have the hash"));
+        }
+        let blob = state.store.put_blob(&bytes)?;
+        state.store.add_attachment(&owner, &hash, &blob, bytes.len() as u64)?;
+        Ok(q.total)
+    })
+    .await
+    .unwrap_or_else(|e| Err(Error::Store(e.to_string()).into()));
+    match result {
+        Ok(have) => Json(json!({ "have": have })).into_response(),
+        Err(r) => r.into_response(),
+    }
+}

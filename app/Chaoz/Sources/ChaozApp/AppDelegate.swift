@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             return
         }
         list.onSelect = { [weak self] id in self?.show(id) }
+        list.thumbnail = { [weak self] hash in self?.attachmentImage(hash) }
+        editor.imageProvider = { [weak self] hash in self?.attachmentImage(hash) }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
         sidebar.onSelect = { [weak self] _ in
             guard let self else { return }
@@ -299,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             return
         }
         hideOutline()
+        sync.fetchMissingAttachments(of: id)
         editor.isEditable = !((try? store.isReadOnly(id: id)) ?? false)
         editor.open(item.text, at: position)
         if length > 0 { editor.selection = EditorSelection(location: position, length: length) }
@@ -441,7 +444,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         let rows: [NoteList.Row] = ids.compactMap { id in
             guard let item = try? store.get(id: id) else { return nil }
             return NoteList.Row(id: id, title: Self.title(item.text), detail: snippets[id] ?? NotePreview.preview(item.text),
-                                changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
+                                changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000),
+                                images: NotePreview.imageHashes(item.text))
         }
         list.show(rows, selected: current)
     }
@@ -889,6 +893,33 @@ final class NoteInfo: NSViewController {
             grid.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -16),
         ])
         view = v
+    }
+}
+
+// MARK: Attachments (F032)
+
+/// The images of the attachments, decoded once.
+private let images = NSCache<NSString, NSImage>()
+
+extension AppDelegate {
+    /// The image of an attachment, if this Mac has the file and it is an image.
+    func attachmentImage(_ hash: String) -> NSImage? {
+        if let i = images.object(forKey: hash as NSString) { return i }
+        guard let path = store?.attachmentPath(hash: hash), let i = NSImage(contentsOfFile: path) else { return nil }
+        images.setObject(i, forKey: hash as NSString)
+        return i
+    }
+
+    /// A pasted or dropped file becomes an attachment and a Markdown image or link.
+    func editor(_ editor: any NoteEditor, attach data: Data, name: String) -> String? {
+        guard let a = try? store.putAttachment(data: data) else { return nil }
+        let label = name.replacingOccurrences(of: "]", with: "").replacingOccurrences(of: "[", with: "")
+        return a.mime.hasPrefix("image/") ? "![\(label)](att:\(a.hash))" : "[\(label)](att:\(a.hash))"
+    }
+
+    func attachmentsArrived() {
+        editor.refreshImages()
+        reloadList(query: list.query)
     }
 }
 

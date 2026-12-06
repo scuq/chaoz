@@ -9,8 +9,12 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         /// The text after the title without Markdown marks, or the snippet of a search match.
         let detail: String
         let changed: Date
+        /// The hashes of up to three images of the note (F032).
+        var images: [String] = []
     }
 
+    /// The small image of an attachment, by its hash.
+    var thumbnail: ((String) -> NSImage?)?
     var onSelect: ((String) -> Void)?
     var onSearch: ((String) -> Void)?
     private(set) var ids: [String] = []
@@ -118,6 +122,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         cell.detail.stringValue = r.detail
         cell.detail.isHidden = r.detail.isEmpty
         cell.date.stringValue = dateText(r.changed)
+        cell.show(images: r.images.compactMap { thumbnail?($0) })
         return cell
     }
 
@@ -173,6 +178,23 @@ final class NoteCell: NSTableCellView {
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(wrappingLabelWithString: "")
     let date = NSTextField(labelWithString: "")
+    /// Up to three images of the note, at the bottom right.
+    let images = NSStackView()
+
+    func show(images list: [NSImage]) {
+        images.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for image in list.prefix(3) {
+            let v = NSImageView(image: image)
+            v.imageScaling = .scaleProportionallyUpOrDown
+            v.wantsLayer = true
+            v.layer?.cornerRadius = 3
+            v.layer?.masksToBounds = true
+            v.widthAnchor.constraint(equalToConstant: 26).isActive = true
+            v.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            images.addArrangedSubview(v)
+        }
+        images.isHidden = list.isEmpty
+    }
 
     init() {
         super.init(frame: .zero)
@@ -193,7 +215,12 @@ final class NoteCell: NSTableCellView {
             v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             addSubview(v)
         }
+        images.spacing = 4
+        images.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(images)
         NSLayoutConstraint.activate([
+            images.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            images.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
             title.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
             date.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),

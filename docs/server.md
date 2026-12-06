@@ -126,6 +126,11 @@ The server checks each batch before the merge:
 - The user has at most `limits.notes_per_account` notes, and the store has at most `limits.store_bytes` bytes.
 
 If one check fails, the server refuses the batch as a whole and changes nothing.
+
+An attachment is a sealed blob of the owner of its note, and the limit of the store of the owner counts it.
+A text refers to an attachment with the address `att:` and the SHA-256 of its bytes.
+A client sends an attachment in parts after the batch of its note, and gets it in parts.
+The server keeps the parts in memory until the last part, so no part is on the disk in plain text.
 The answer is JSON with the fields `error` and `reason`, and the audit log gets an entry with no content of a note.
 The client takes its changes back with `take_back` of the core.
 The personal batch can name only notes that the server has for the user, so a device sends its note batches first.
@@ -147,6 +152,8 @@ Each store has one lock, so a long merge of one user does not stop a different u
 | `GET /v1/sync/notes/ID?since=N` | The batch of one note with the changes after the version `N` |
 | `GET /v1/sync/notes/ID/snapshot` | The note as it is now, as a batch |
 | `POST /v1/sync/notes/ID` | Merges the batch of one note. The answer has the new version and the number of changes. A refusal has the status 400, 403, 413, 422, or 507 |
+| `PUT /v1/sync/attachments/HASH?note=ID&offset=N&total=N` | One part of an attachment of a note that the user can write. The first part has the offset 0. After the last part the server checks the SHA-256 and seals the bytes |
+| `GET /v1/sync/attachments/HASH?note=ID&offset=N&length=N` | A part of an attachment, with its size in the header `x-chaoz-total`. The length 0 gives only the header. The note must be readable for the user and must refer to the attachment |
 | `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
 | `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
@@ -180,6 +187,8 @@ The environment wins.
 | `limits.batch_bytes` | `CHAOZ_SERVER_BATCH_BYTES` | 16777216 | The largest batch of one note |
 | `limits.notes_per_account` | `CHAOZ_SERVER_NOTES_PER_ACCOUNT` | 100000 | The notes of one account |
 | `limits.store_bytes` | `CHAOZ_SERVER_STORE_BYTES` | 1073741824 | The size of the store of one account. A larger store takes no batch |
+| `limits.attachment_bytes` | `CHAOZ_SERVER_ATTACHMENT_BYTES` | 268435456 | The size of one attachment |
+| `limits.part_bytes` | none | 8388608 | The largest part of an attachment in one request |
 | `limits.open_stores` | `CHAOZ_SERVER_OPEN_STORES` | 64 | The stores of users that are open at one time |
 | `live_heartbeat_seconds` | none | 15 | The seconds between two signs of life on the live channel |
 

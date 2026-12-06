@@ -258,6 +258,8 @@ pub struct Store {
     tick: u64,
     depth: u32,
     checkpointer: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
+    /// The store file. The attachments are in a directory next to it.
+    pub(crate) path: std::path::PathBuf,
 }
 
 impl Drop for Store {
@@ -324,6 +326,7 @@ impl Store {
         db.execute_batch(SCHEMA)?;
         db.execute_batch(notes::SCHEMA)?;
         db.execute_batch(crate::peer::SCHEMA)?;
+        db.execute_batch(crate::attach::SCHEMA)?;
         migrate(&db)?;
         // Written only if an index is missing: a write at each open shows as a change in each
         // other process.
@@ -386,7 +389,7 @@ impl Store {
         } else {
             Some(start_checkpointer(path, opts.key.as_ref())?)
         };
-        Ok(Store { db, hlc: Hlc::new(dev, last as u64, clock), docs: HashMap::new(), tick: 0, depth: 0, checkpointer })
+        Ok(Store { db, hlc: Hlc::new(dev, last as u64, clock), docs: HashMap::new(), tick: 0, depth: 0, checkpointer, path: path.to_path_buf() })
     }
 
     /// The device id of this store.

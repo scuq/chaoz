@@ -102,6 +102,15 @@ import Testing
     }
 }
 
+/// F032: the list shows up to three images of a note.
+@Suite struct ImageListTests {
+    @Test func theListTakesTheFirstThreeImagesOnly() {
+        let h = (0..<5).map { String(repeating: String($0), count: 64) }
+        let text = "Shots\n![a](att:\(h[0]))\n[file](att:\(h[1]))\n![b](att:\(h[2])) ![c](att:\(h[3]))\n![d](att:\(h[4]))\n![a](att:\(h[0]))"
+        #expect(NotePreview.imageHashes(text) == [h[0], h[2], h[3]], "a link to a file is not an image")
+    }
+}
+
 /// F031: a note that the server refused is read-only in the store, and the editor does not take keys.
 @MainActor
 @Suite struct ReadOnlyNoteTests {

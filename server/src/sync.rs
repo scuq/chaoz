@@ -82,6 +82,11 @@ impl Store {
     pub fn delete_user(&self, name: &str) -> Result<Option<String>> {
         let db = self.db();
         let id: Option<String> = db.query_row("SELECT id FROM users WHERE name = ?1", [name], |r| r.get(0)).optional()?;
+        drop(db);
+        if let Some(id) = &id {
+            self.delete_attachments(id)?;
+        }
+        let db = self.db();
         if let Some(id) = &id {
             db.execute("DELETE FROM users WHERE id = ?1", [id])?;
             db.execute("DELETE FROM auth_codes WHERE user_id = ?1", [id])?;
@@ -368,6 +373,16 @@ fn batch_response(bytes: Vec<u8>) -> Response {
     res
 }
 
+/// True if the user can read the note of the owner. Until F033 only the owner reads a note.
+pub fn can_read(_state: &AppState, user_id: &str, _note: ItemId, owner: &str) -> std::result::Result<bool, Refusal> {
+    Ok(owner == user_id)
+}
+
+/// True if the user can write the note of the owner.
+pub fn can_write(_state: &AppState, user_id: &str, _note: ItemId, owner: &str) -> std::result::Result<bool, Refusal> {
+    Ok(owner == user_id)
+}
+
 /// The user of a note that the user can read. A note of a different user answers as a note that
 /// does not exist, so that an id tells nothing.
 fn readable(state: &AppState, user: &User, note: ItemId) -> std::result::Result<(), Refusal> {
@@ -518,7 +533,7 @@ pub fn accept(state: &AppState, user: &User, note: ItemId, batch: &Batch) -> std
     if !new.is_empty() && state.store.note_count(&user.id)? + new.len() as u64 > limits.notes_per_account {
         return Err(refuse(StatusCode::FORBIDDEN, "limit_notes", format!("an account has at most {} notes", limits.notes_per_account)));
     }
-    if state.stores.size(&user.id)? > limits.store_bytes {
+    if state.stores.size(&user.id)? + state.store.attachment_bytes(&user.id)? > limits.store_bytes {
         return Err(refuse(StatusCode::INSUFFICIENT_STORAGE, "limit_store", format!("the notes of an account have at most {} bytes", limits.store_bytes)));
     }
 

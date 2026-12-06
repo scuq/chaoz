@@ -185,6 +185,10 @@ chaoz logout                          # the notes stay; `--remove-notes` removes
 The sign-in of the tool is a separate connection from the sign-in of the app.
 Both sync the same store.
 If the server refuses a change because the user cannot write the note, the device takes the change back and shows the note as read-only.
+Paste or drop an image or a file into a note: the store keeps it once, by its SHA-256, in the folder `chaoz.db.files` next to the store.
+The text gets `![name](att:HASH)` for an image and `[name](att:HASH)` for a file. The editor shows each image under its line, and the note list shows up to three.
+Attachments sync after the batch of their note. A device gets each attachment of up to 16 MB at once, and a larger one when the user opens its note.
+`chaoz export --dir` copies the attachments to `attachments/` next to the Markdown files.
 `CHAOZ_VAULT_FILE` keeps the sign-in in a file in place of the keychain, and `CHAOZ_CA_FILE` adds a trusted certificate authority in PEM form.
 
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.

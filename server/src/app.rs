@@ -45,6 +45,8 @@ pub struct AppState {
     pub stores: Arc<crate::sync::UserStores>,
     /// The changes that the live channel tells.
     pub hub: tokio::sync::broadcast::Sender<crate::sync::Changed>,
+    /// The attachments that wait for more parts.
+    pub uploads: Arc<crate::attach::Uploads>,
     limiter: Arc<Limiter>,
     /// The port of the HTTP/3 listener, for the Alt-Svc header.
     port: u16,
@@ -62,7 +64,7 @@ impl AppState {
         let webauthn = webauthn_rs::WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name("chaoz").build()).map_err(|e| bad(e.to_string()))?;
         let limiter = Arc::new(Limiter::new(config.limits.requests_per_minute));
         let origin = url.origin().ascii_serialization();
-        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), stores, hub: crate::sync::hub(), limiter, port })
+        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), stores, hub: crate::sync::hub(), uploads: Arc::default(), limiter, port })
     }
 }
 
@@ -75,6 +77,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::web::routes())
         .merge(crate::oauth::routes())
         .merge(crate::sync::routes())
+        .merge(crate::attach::routes())
         .layer(tower_http::limit::RequestBodyLimitLayer::new(state.config.limits.body_bytes))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

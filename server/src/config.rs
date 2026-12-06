@@ -63,6 +63,10 @@ pub struct Limits {
     pub store_bytes: u64,
     /// The stores of users that stay open at one time.
     pub open_stores: usize,
+    /// The largest attachment, in bytes.
+    pub attachment_bytes: u64,
+    /// The largest part of an attachment in one request, in bytes.
+    pub part_bytes: usize,
 }
 
 impl Default for Limits {
@@ -74,6 +78,8 @@ impl Default for Limits {
             notes_per_account: 100_000,
             store_bytes: 1 << 30,
             open_stores: 64,
+            attachment_bytes: 256 * 1024 * 1024,
+            part_bytes: 8 * 1024 * 1024,
         }
     }
 }
@@ -157,6 +163,9 @@ impl Config {
         }
         if let Some(v) = get("CHAOZ_SERVER_OPEN_STORES") {
             self.limits.open_stores = v.parse().map_err(|e| bad("CHAOZ_SERVER_OPEN_STORES", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_ATTACHMENT_BYTES") {
+            self.limits.attachment_bytes = v.parse().map_err(|e| bad("CHAOZ_SERVER_ATTACHMENT_BYTES", e))?;
         }
         if let Some(v) = get("CHAOZ_SERVER_REGISTRATION") {
             self.registration = match v.as_str() {

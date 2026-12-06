@@ -149,12 +149,16 @@ public protocol NoteEditorDelegate: AnyObject {
     func editor(_ editor: any NoteEditor, leaveAt edge: EditorEdge, x: Double) -> Bool
     /// Return true if the owner handled the key; false keeps the default behaviour.
     func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool
+    /// The user pasted or dropped a file. Return the Markdown that refers to it, for example
+    /// `![name](att:HASH)`, or nil to refuse it (F032).
+    func editor(_ editor: any NoteEditor, attach data: Data, name: String) -> String?
 }
 
 public extension NoteEditorDelegate {
     func editorTextDidChange(_ editor: any NoteEditor) {}
     func editor(_ editor: any NoteEditor, leaveAt edge: EditorEdge, x: Double) -> Bool { false }
     func editor(_ editor: any NoteEditor, didPress key: EditorKey) -> Bool { false }
+    func editor(_ editor: any NoteEditor, attach data: Data, name: String) -> String? { nil }
 }
 
 /// A Markdown editor for one text.

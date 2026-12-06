@@ -293,6 +293,7 @@ fn run(cli: &Cli) -> Res<()> {
                 if let Some(d) = dir {
                     std::fs::create_dir_all(d)?;
                     let path = d.join(export::file_name(&s.get(r)?.text, r));
+                    let md = export::copy_attachments(s, &md, d)?;
                     std::fs::write(&path, &md)?;
                     out.push(json!({ "id": r.to_string(), "path": path.to_string_lossy() }));
                     if !cli.json {

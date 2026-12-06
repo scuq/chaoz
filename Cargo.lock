@@ -623,6 +623,7 @@ dependencies = [
  "pulldown-cmark",
  "rand 0.9.5",
  "rusqlite",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",

@@ -11,6 +11,8 @@ protocol SyncHost: AnyObject {
     func syncApplied(changed: [String])
     /// The text of the sync in the status line changed.
     func syncStatusChanged()
+    /// Attachments arrived from the server: the images can show now.
+    func attachmentsArrived()
 }
 
 /// The sync with the server in the background (F031, principle 8). The network work runs on a
@@ -103,6 +105,12 @@ final class SyncController {
             do {
                 let changed = try client.apply(store: store, fetched: fetched)
                 if !changed.isEmpty || !report.refused.isEmpty { host?.syncApplied(changed: changed + report.refused) }
+                if !changed.isEmpty {
+                    work.async {
+                        let got = (try? client.getAttachments(store: store, notes: changed)) ?? 0
+                        if got > 0 { DispatchQueue.main.async { self.host?.attachmentsArrived() } }
+                    }
+                }
                 if let w = report.waiting.first { fail("Sync waits: \(w)") } else { problem = nil; problemSince = nil }
             } catch {
                 fail("Sync failed: \(error.localizedDescription)")
@@ -124,6 +132,19 @@ final class SyncController {
         if problemSince == nil { problemSince = Date() }
         problem = text
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietSeconds + 0.5) { [weak self] in self?.host?.syncStatusChanged() }
+    }
+
+    /// Gets the attachments of a note that this Mac does not have, of any size, when the user
+    /// opens the note (F032).
+    func fetchMissingAttachments(of note: String) {
+        guard let client, let store = host?.syncStore else { return }
+        let missing = ((try? store.attachmentsOf(note: note)) ?? []).filter { store.attachmentPath(hash: $0) == nil }
+        guard !missing.isEmpty else { return }
+        work.async {
+            var got = false
+            for hash in missing { got = ((try? client.fetchAttachment(store: store, note: note, hash: hash)) ?? false) || got }
+            if got { DispatchQueue.main.async { self.host?.attachmentsArrived() } }
+        }
     }
 
     /// Waits on the live channel on a thread of its own, and syncs at each change.

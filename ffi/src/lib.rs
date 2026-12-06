@@ -534,6 +534,31 @@ impl ChaozStore {
     pub fn is_read_only(&self, id: String) -> Result<bool> {
         Ok(self.lock().is_read_only(self::id(&id)?)?)
     }
+
+    /// Keeps the bytes of a pasted or dropped file as an attachment (F032).
+    pub fn put_attachment(&self, data: Vec<u8>) -> Result<AttachmentInfo> {
+        let a = self.lock().put_attachment(&data)?;
+        Ok(AttachmentInfo { hash: a.hash, size: a.size, mime: a.mime })
+    }
+
+    /// The file of an attachment, if this device has it.
+    pub fn attachment_path(&self, hash: String) -> Option<String> {
+        self.lock().attachment_path(&hash).map(|p| p.to_string_lossy().to_string())
+    }
+
+    /// The hashes of the attachments of a note and its items.
+    pub fn attachments_of(&self, note: String) -> Result<Vec<String>> {
+        Ok(self.lock().attachments_of(id(&note)?)?)
+    }
+}
+
+/// One attachment of the store.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AttachmentInfo {
+    /// The SHA-256 of the bytes: the address `att:<hash>` in a text refers to it.
+    pub hash: String,
+    pub size: u64,
+    pub mime: String,
 }
 
 /// What one push did.
@@ -647,6 +672,18 @@ impl SyncClient {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         })?;
         Ok(heard)
+    }
+
+    /// Gets the attachments of the notes that this device does not have, up to 16 MB each.
+    /// Gives their number.
+    pub fn get_attachments(&self, store: Arc<ChaozStore>, notes: Vec<String>) -> Result<u32> {
+        let notes = notes.iter().map(|n| id(n)).collect::<Result<Vec<_>>>()?;
+        Ok(self.client.get_attachments(&store.store, &notes)?.0 as u32)
+    }
+
+    /// Gets one attachment of any size, for a note that the user opens.
+    pub fn fetch_attachment(&self, store: Arc<ChaozStore>, note: String, hash: String) -> Result<bool> {
+        Ok(self.client.fetch_attachment(&store.store, id(&note)?, &hash)?)
     }
 
     /// Ends the connection and removes the sign-in from the keychain. With `remove_notes`, the

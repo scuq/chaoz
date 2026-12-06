@@ -9,6 +9,7 @@
 //!   note as a batch. Pin, archive, and the place in the list are personal data with a batch of
 //!   their own. A batch has a compact binary form for the wire.
 
+mod attach;
 mod batch;
 mod chunks;
 mod error;
@@ -22,6 +23,7 @@ mod search;
 mod store;
 mod wire;
 
+pub use attach::{ATTACHMENT_SCHEME, Attachment, attachment_refs, sniff_mime, valid_attachment_hash};
 pub use batch::{Batch, ImportReport, Source, StateOp, TakeBack, TextOp};
 pub use error::{Error, Result};
 pub use hlc::{Clock, MAX_AHEAD_MS, Stamp, wall_ms};

@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, params};
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS peers(name TEXT PRIMARY KEY, sent INTEGER NOT NULL, got INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS read_only(note BLOB PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS sent_attachments(peer TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(peer, hash)) WITHOUT ROWID;
 ";
 
 /// The versions of the sync with one server.
@@ -40,7 +41,18 @@ impl Store {
     /// Forgets a server, after a sign-out: the next sign-in sends and gets each change again.
     pub fn forget_peer(&mut self, name: &str) -> Result<()> {
         self.db.prepare_cached("DELETE FROM peers WHERE name=?1")?.execute([name])?;
+        self.db.prepare_cached("DELETE FROM sent_attachments WHERE peer=?1")?.execute([name])?;
         self.db.execute("DELETE FROM read_only", [])?;
+        Ok(())
+    }
+
+    /// True if the server has the attachment.
+    pub fn attachment_sent(&self, peer: &str, hash: &str) -> Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM sent_attachments WHERE peer=?1 AND hash=?2")?.query_row([peer, hash], |_| Ok(())).optional()?.is_some())
+    }
+
+    pub fn mark_attachment_sent(&mut self, peer: &str, hash: &str) -> Result<()> {
+        self.db.prepare_cached("INSERT OR IGNORE INTO sent_attachments(peer, hash) VALUES(?1, ?2)")?.execute([peer, hash])?;
         Ok(())
     }
 

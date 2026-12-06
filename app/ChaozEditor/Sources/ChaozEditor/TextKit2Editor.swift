@@ -35,6 +35,9 @@ public final class TextKit2Editor: NSObject, NoteEditor {
     /// True once a line that starts with "|" was laid out: before that, edits and moves of the
     /// cursor skip the table checks, which cost time in a long paragraph.
     private var seenTable = false
+    /// The image of an attachment by its hash (F032). A line that is only `![name](att:HASH)`
+    /// shows the image under it.
+    public var imageProvider: ((String) -> NSImage?)? { didSet { restyle(from: 0) } }
 
     /// - Parameter scrolls: false for a small editor that grows with its text, such as a row of
     ///   the outliner; its owner scrolls.
@@ -43,14 +46,14 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         self.reading = reading
         sheet = StyleSheet(theme: theme, reading: reading)
         if scrolls {
-            let sv = NSTextView.scrollableTextView()
+            let sv = FileTextView.scrollableTextView()
             sv.hasVerticalScroller = true
             sv.autohidesScrollers = true
             textView = sv.documentView as! NSTextView
             scrollView = sv
             view = sv
         } else {
-            let tv = NSTextView(usingTextLayoutManager: true)
+            let tv = FileTextView(usingTextLayoutManager: true)
             tv.isVerticallyResizable = true
             tv.isHorizontallyResizable = false
             tv.textContainer?.widthTracksTextView = true
@@ -60,6 +63,8 @@ public final class TextKit2Editor: NSObject, NoteEditor {
         }
         super.init()
         precondition(textView.textLayoutManager != nil, "the editor needs TextKit 2")
+        (textView as? FileTextView)?.onFiles = { [weak self] files in self?.insertFiles(files) ?? false }
+        textView.registerForDraggedTypes(textView.registeredDraggedTypes + [.png, .tiff, .fileURL])
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -200,6 +205,22 @@ public final class TextKit2Editor: NSObject, NoteEditor {
 
     // MARK: Styles
 
+    /// Shows the images again, for example after an attachment arrived.
+    public func refreshImages() { restyle(from: 0) }
+
+    /// Turns pasted or dropped files into Markdown through the delegate, at the cursor.
+    private func insertFiles(_ files: [(Data, String)]) -> Bool {
+        guard let delegate else { return false }
+        let parts = files.compactMap { delegate.editor(self, attach: $0.0, name: $0.1) }
+        guard !parts.isEmpty else { return false }
+        let range = textView.selectedRange()
+        let s = textView.string as NSString
+        // An image is a line of its own.
+        let before = range.location > 0 && s.character(at: range.location - 1) != 10 ? "\n" : ""
+        textView.insertText(before + parts.joined(separator: "\n") + "\n", replacementRange: range)
+        return true
+    }
+
     private func applyLook() {
         sheet = StyleSheet(theme: theme, reading: reading)
         tableWidths = [:]
@@ -266,11 +287,31 @@ public final class TextKit2Editor: NSObject, NoteEditor {
             seenTable = true
             decorateTable(out, s, line, pipes: pipes, cursor: cursor)
         }
+        if !cursor || !reading.hidesMarkdown, let image = imageLine(s, line), out.length > 0 {
+            let width = max(40, textView.bounds.width - 2 * textView.textContainerInset.width - 8)
+            let scale = min(1, width / max(1, image.size.width), ImageMark.maxHeight / max(1, image.size.height))
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            let para = ((out.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            para.paragraphSpacing += size.height + 8
+            out.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: out.length))
+            out.addAttribute(ImageMark.key, value: ImageMark(image: image, size: size), range: NSRange(location: 0, length: 1))
+            out.addAttribute(DecoratedFragment.marker, value: true, range: NSRange(location: 0, length: 1))
+        }
         // The mark tells the layout delegate to make a DecoratedFragment, without a scan of the text.
         if (tags || out.attribute(TableRowMark.key, at: 0, effectiveRange: nil) != nil) && out.length > 0 {
             out.addAttribute(DecoratedFragment.marker, value: true, range: NSRange(location: 0, length: 1))
         }
         return NSTextParagraph(attributedString: out)
+    }
+
+    /// The image of a line that is only an image of an attachment.
+    private func imageLine(_ s: NSString, _ line: NSRange) -> NSImage? {
+        guard let provider = imageProvider, line.length > 70, line.length < 400 else { return nil }
+        let text = s.substring(with: line).trimmingCharacters(in: .whitespaces)
+        guard text.hasPrefix("!["), text.hasSuffix(")"), let open = text.range(of: "](att:") else { return nil }
+        let hash = String(text[open.upperBound..<text.index(before: text.endIndex)])
+        guard hash.count == 64 else { return nil }
+        return provider(hash)
     }
 
     /// The styled text of one line, the positions of the pipes of a table row in it, and whether
@@ -848,6 +889,15 @@ final class DecoratedFragment: NSTextLayoutFragment {
 
     override func draw(at point: CGPoint, in ctx: CGContext) {
         guard let a = text else { return super.draw(at: point, in: ctx) }
+        if let mark = a.attribute(ImageMark.key, at: 0, effectiveRange: nil) as? ImageMark, let last = textLineFragments.last {
+            let x = point.x + (textLineFragments.first?.typographicBounds.minX ?? 0)
+            let y = point.y + last.typographicBounds.maxY + 4
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            mark.image.draw(in: NSRect(x: x, y: y, width: mark.size.width, height: mark.size.height), from: .zero,
+                            operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         let row = a.length > 0 ? a.attribute(TableRowMark.key, at: 0, effectiveRange: nil) as? TableRowMark : nil
         if let row, row.header, let (l, r) = edges(row, point) {
             ctx.setFillColor(row.fill.cgColor)
@@ -925,5 +975,67 @@ final class DecoratedFragment: NSTextLayoutFragment {
                 ctx.fillPath()
             }
         }
+    }
+}
+
+/// The image of an attachment under its line (F032).
+final class ImageMark: NSObject {
+    static let key = NSAttributedString.Key("chaoz.image")
+    /// The highest image in the text, in points.
+    static let maxHeight: CGFloat = 320
+    let image: NSImage
+    let size: NSSize
+
+    init(image: NSImage, size: NSSize) {
+        self.image = image
+        self.size = size
+    }
+}
+
+/// The text view of the editor. A paste or a drop of images or files gives them to the editor,
+/// which asks its delegate for the Markdown of each (F032). Text pastes as before.
+final class FileTextView: NSTextView {
+    var onFiles: (([(Data, String)]) -> Bool)?
+
+    /// The files or the image on a pasteboard, or nil if it has text or nothing else.
+    static func files(_ pb: NSPasteboard) -> [(Data, String)]? {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            let files = urls.compactMap { u in (try? Data(contentsOf: u)).map { ($0, u.lastPathComponent) } }
+            return files.isEmpty ? nil : files
+        }
+        if pb.string(forType: .string) != nil { return nil }
+        if let png = pb.data(forType: .png) { return [(png, "image.png")] }
+        if let tiff = pb.data(forType: .tiff), let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            return [(png, "image.png")]
+        }
+        return nil
+    }
+
+    override func paste(_ sender: Any?) {
+        if isEditable, let files = Self.files(.general), onFiles?(files) == true { return }
+        super.paste(sender)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if isEditable, Self.files(sender.draggingPasteboard) != nil { return .copy }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if isEditable, Self.files(sender.draggingPasteboard) != nil {
+            let at = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            setSelectedRange(NSRange(location: at, length: 0))
+            return .copy
+        }
+        return super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if isEditable, let files = Self.files(sender.draggingPasteboard) {
+            let at = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            setSelectedRange(NSRange(location: at, length: 0))
+            return onFiles?(files) ?? false
+        }
+        return super.performDragOperation(sender)
     }
 }

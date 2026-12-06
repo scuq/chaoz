@@ -194,3 +194,54 @@ async fn two_devices_sign_in_and_get_the_same_notes() {
     drop(s);
     server.stop().await;
 }
+
+/// F032: a file of 20 MB goes to a second device in parts. A user who cannot read the note does not get it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_attachment_syncs_and_no_other_user_gets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    account(&server, "alice");
+    account(&server, "bob");
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let (laptop, _) = sign_in(&server, "alice", "Laptop", step).await;
+    let (phone, _) = sign_in(&server, "alice", "Phone", step + 1).await;
+    let (bob, _) = sign_in(&server, "bob", "Laptop", step).await;
+    let (laptop, phone, bob) = (Arc::new(laptop), Arc::new(phone), Arc::new(bob));
+    let open = |name: &str| Arc::new(Mutex::new(Store::open(dir.path().join(name)).unwrap()));
+    let (l, p, b) = (open("laptop.db"), open("phone.db"), open("bob.db"));
+
+    let big: Vec<u8> = (0..20 * 1024 * 1024u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let small = [&[0x89, b'P', b'N', b'G'][..], &[1u8; 5000][..]].concat();
+    let (note, big_hash, small_hash) = {
+        let mut s = l.lock().unwrap();
+        let a = s.put_attachment(&big).unwrap();
+        let c = s.put_attachment(&small).unwrap();
+        let text = format!("Files\n\n[video.bin](att:{})\n\n![shot.png](att:{})\n", a.hash, c.hash);
+        (s.create(Position::LastIn(ItemId::ROOT), &text).unwrap(), a.hash, c.hash)
+    };
+    let r = sync(&laptop, &l).await;
+    assert_eq!((r.sent, r.attachments_sent), (1, 2));
+    assert_eq!(sync(&laptop, &l).await.attachments_sent, 0, "the server has both");
+
+    // The phone gets the small image at once, and the large file when the user opens the note.
+    let r = sync(&phone, &p).await;
+    assert_eq!(r.attachments_got, 1);
+    assert_eq!(r.attachments_missing, vec![(note, big_hash.clone())]);
+    assert!(p.lock().unwrap().attachment_path(&small_hash).is_some());
+    let (pc, ps, h) = (phone.clone(), p.clone(), big_hash.clone());
+    assert!(tokio::task::spawn_blocking(move || pc.fetch_attachment(&ps, note, &h)).await.unwrap().unwrap());
+    let got = std::fs::read(p.lock().unwrap().attachment_path(&big_hash).unwrap()).unwrap();
+    assert!(got == big, "the 20 MB file came whole");
+
+    // Bob knows the note id and the hash: the server gives him nothing.
+    let (bc, bs, h) = (bob.clone(), b.clone(), big_hash.clone());
+    assert!(!tokio::task::spawn_blocking(move || bc.fetch_attachment(&bs, note, &h)).await.unwrap().unwrap());
+    assert!(b.lock().unwrap().attachment_path(&big_hash).is_none());
+
+    // The attachment is sealed on the server: no file shows the bytes.
+    for entry in std::fs::read_dir(dir.path().join("server/blobs")).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        assert!(!bytes.windows(4096).any(|w| w == &big[1_000_000..1_004_096]));
+    }
+    server.stop().await;
+}
