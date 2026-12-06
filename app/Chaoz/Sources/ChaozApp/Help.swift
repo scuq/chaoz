@@ -26,6 +26,12 @@ enum HelpText {
         }
     }
 
+    /// The title of Edit › Undo AI Change, with the name of the agent if there is a change.
+    static func undoTitle(_ agent: String?) -> String {
+        guard let agent, !agent.isEmpty else { return "Undo AI Change" }
+        return "Undo Change of \(agent)"
+    }
+
     /// The title of the button that ends the request.
     static func endTitle(_ s: RequestState) -> String { s == .done ? "Dismiss" : "Cancel Request" }
 

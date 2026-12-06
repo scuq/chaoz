@@ -742,6 +742,11 @@ extension AppDelegate: NSMenuItemValidation {
             return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
         }
         if item.action == #selector(showHistory(_:)) { return sync.signedIn && historyNote != nil }
+        if item.action == #selector(undoAIChange(_:)) {
+            let agent = historyNote.flatMap { (try? store.lastAgentChange(note: $0)) ?? nil }
+            item.title = HelpText.undoTitle(agent)
+            return agent != nil
+        }
         if item.action == #selector(askAI(_:)) {
             guard let note = historyNote else { return false }
             return (try? store.isReadOnly(id: note)) != true && (try? store.inTrash(id: note)) == false
@@ -1106,6 +1111,21 @@ extension AppDelegate {
             }
             self.helpChanged()
         }
+    }
+
+    /// Edit › Undo AI Change: the note as it was before the last change of a local agent (F037).
+    @objc func undoAIChange(_ sender: Any?) {
+        guard let note = historyNote else { return }
+        flushEdits()
+        do {
+            guard try store.undoAgentChange(note: note) else { return showFlash("The note changed after the agent: use History") }
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        seenVersion = (try? store.dataVersion()) ?? seenVersion
+        refreshFromStore()
+        helpChanged()
     }
 
     /// Cancel Request or Dismiss in the help bar.

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 chaoz-core = { path = "../core" }
 chaoz-sync = { path = "../sync" }
+chaoz-mcp = { path = "../mcp" }
 clap = { version = "4.6", features = ["derive", "env"] }
 serde_json = "1"
 

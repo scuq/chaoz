@@ -42,6 +42,8 @@ enum MainMenu {
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
+        // F037: the change of a local agent, also after a restart.
+        edit.addItem(withTitle: "Undo AI Change", action: #selector(AppDelegate.undoAIChange(_:)), keyEquivalent: "")
         edit.addItem(.separator())
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")

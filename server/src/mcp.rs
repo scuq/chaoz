@@ -631,7 +631,7 @@ impl Backend for ServerBackend {
                 out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: Some(name.clone()) });
             }
         }
-        out.sort_by(|a, b| b.changed_ms.cmp(&a.changed_ms));
+        out.sort_by_key(|a| std::cmp::Reverse(a.changed_ms));
         out.truncate(limit);
         Ok(out)
     }
@@ -759,13 +759,10 @@ impl Backend for ServerBackend {
                 return Err(chaoz_mcp::Error::Other("the note id is taken".into()));
             }
             // The new note goes into the scope, so that the agent can read it after the call.
-            match &self.endpoint.scope {
-                Scope::Notes(list) => {
-                    let mut e = self.endpoint.clone();
-                    e.scope = Scope::Notes(list.iter().copied().chain([id]).collect());
-                    self.state.store.save_endpoint(&e).map_err(other)?;
-                }
-                _ => {}
+            if let Scope::Notes(list) = &self.endpoint.scope {
+                let mut e = self.endpoint.clone();
+                e.scope = Scope::Notes(list.iter().copied().chain([id]).collect());
+                self.state.store.save_endpoint(&e).map_err(other)?;
             }
             crate::versions::after_merge(&self.state, &mut s, &[id], &self.author)?;
             (id, s.version()?)

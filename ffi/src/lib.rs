@@ -597,6 +597,28 @@ impl ChaozStore {
         Ok(())
     }
 
+    /// The name of the agent whose change Edit › Undo AI Change takes back, or none (F037).
+    pub fn last_agent_change(&self, note: String) -> Result<Option<String>> {
+        Ok(self.lock().last_agent_change(id(&note)?)?.map(|v| v.author.name))
+    }
+
+    /// Edit › Undo AI Change: the note as it was before the last change of a local agent. False
+    /// if there is none, or the note changed after it.
+    pub fn undo_agent_change(&self, note: String) -> Result<bool> {
+        let ids = {
+            let mut s = self.lock();
+            let n = id(&note)?;
+            if !s.undo_agent_change(n)? {
+                return Ok(false);
+            }
+            let mut ids: Vec<String> = s.subtree(n)?.into_iter().map(|(i, ..)| i.to_string()).collect();
+            ids.push(note);
+            ids
+        };
+        self.notify(ids);
+        Ok(true)
+    }
+
     /// Cancels the request of a note.
     pub fn cancel_help(&self, note: String) -> Result<()> {
         self.lock().cancel_help(id(&note)?)?;

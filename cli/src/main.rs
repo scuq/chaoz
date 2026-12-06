@@ -4,6 +4,7 @@
 //! has output for people and, with `--json`, output for programs.
 
 mod export;
+mod mcp;
 
 use chaoz_core::{Item, ItemId, Position, Search, SearchOptions, State, Store};
 use clap::{Parser, Subcommand};
@@ -88,6 +89,17 @@ enum Command {
         /// Stay and sync again at each change on the server, until Control-C.
         #[arg(long)]
         watch: bool,
+    },
+    /// Give the tools of chaoz to an AI agent on this computer over MCP: over stdio, or over HTTP
+    /// on 127.0.0.1.
+    Mcp {
+        /// Serve HTTP on 127.0.0.1 at this port, 0 for a free port, with a token that the command
+        /// prints. The default is stdio.
+        #[arg(long, value_name = "PORT")]
+        http: Option<u16>,
+        /// The agent reads, but does not change or create notes.
+        #[arg(long)]
+        read_only: bool,
     },
 }
 
@@ -209,6 +221,14 @@ fn run(cli: &Cli) -> Res<()> {
     if matches!(cli.command, Command::Login { .. } | Command::Logout { .. } | Command::Sync { .. }) {
         return run_sync(cli, store);
     }
+    if let Command::Mcp { http, read_only } = &cli.command {
+        let rights = chaoz_mcp::Rights { write: !read_only, create: !read_only };
+        let backend = chaoz_mcp::LocalBackend::new(std::sync::Arc::new(std::sync::Mutex::new(store)), rights);
+        return match http {
+            Some(port) => mcp::http(std::sync::Arc::new(backend), *port),
+            None => mcp::stdio(&backend),
+        };
+    }
     let s = &mut store;
     match &cli.command {
         Command::Add { text, parent, task } => {
@@ -281,7 +301,7 @@ fn run(cli: &Cli) -> Res<()> {
                 }
             }
         }
-        Command::Login { .. } | Command::Logout { .. } | Command::Sync { .. } => unreachable!("run_sync takes them"),
+        Command::Login { .. } | Command::Logout { .. } | Command::Sync { .. } | Command::Mcp { .. } => unreachable!("handled before"),
         Command::Export { id: of, dir } => {
             let roots = match of {
                 Some(i) => vec![id(i)?],

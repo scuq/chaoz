@@ -257,6 +257,9 @@ pub struct Store {
     pub(crate) docs: HashMap<i64, Cached>,
     tick: u64,
     depth: u32,
+    /// The `data_version` of SQLite at the last check: a different value means that a different
+    /// connection wrote, for example `chaoz mcp` or `chaoz sync --watch` next to the app.
+    seen: u64,
     checkpointer: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
     /// The store file. The attachments are in a directory next to it.
     pub(crate) path: std::path::PathBuf,
@@ -376,12 +379,8 @@ impl Store {
         for fixed in [ItemId::ROOT, ItemId::TRASH] {
             db.execute("INSERT OR IGNORE INTO items(id, created, changed) VALUES(?1, 0, 0)", [fixed])?;
         }
-        let last: i64 = db.query_row(
-            "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items WHERE state_ts > 0), 0),
-                        coalesce((SELECT max(ts) FROM flags), 0), coalesce((SELECT max(ts) FROM places), 0))",
-            [],
-            |r| r.get(0),
-        )?;
+        let last = last_stamp(&db)?;
+        let seen = db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))? as u64;
         let clock = opts.clock.unwrap_or_else(|| {
             Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64)
         });
@@ -391,7 +390,7 @@ impl Store {
         } else {
             Some(start_checkpointer(path, opts.key.as_ref())?)
         };
-        Ok(Store { db, hlc: Hlc::new(dev, last as u64, clock), docs: HashMap::new(), tick: 0, depth: 0, checkpointer, path: path.to_path_buf() })
+        Ok(Store { db, hlc: Hlc::new(dev, last, clock), docs: HashMap::new(), tick: 0, depth: 0, seen, checkpointer, path: path.to_path_buf() })
     }
 
     /// The device id of this store.
@@ -430,7 +429,7 @@ impl Store {
         let name = format!("s{}", self.depth);
         let begin = if outer { "BEGIN IMMEDIATE".to_string() } else { format!("SAVEPOINT {name}") };
         let r = match self.db.execute_batch(&begin) {
-            Ok(()) => f(self),
+            Ok(()) => if outer { self.catch_up() } else { Ok(()) }.and_then(|()| f(self)),
             Err(e) => {
                 self.depth -= 1;
                 return Err(e.into());
@@ -452,6 +451,21 @@ impl Store {
         self.depth -= 1;
         end?;
         r
+    }
+
+    /// After a write of a different process to the store file: the documents in memory can miss
+    /// its text changes, and the clock can be behind its stamps. Both processes have the device id
+    /// of the store, so a stale document or clock gives an operation id twice. Each batch calls it
+    /// with the write lock, so no other write comes until the commit. A long-running reader, for
+    /// example `chaoz mcp`, calls it before a read of a document.
+    pub fn catch_up(&mut self) -> Result<()> {
+        let v = self.data_version()?;
+        if v != self.seen {
+            self.docs.clear();
+            self.hlc.observe(last_stamp(&self.db)?);
+            self.seen = v;
+        }
+        Ok(())
     }
 
     /// Work for a quiet moment, for example after two seconds with no typing: merges the
@@ -1138,6 +1152,17 @@ impl Store {
         }
         Ok(new)
     }
+}
+
+/// The newest stamp of a move, a task state, a flag, or a place in the store.
+fn last_stamp(db: &Connection) -> Result<u64> {
+    let last: i64 = db.query_row(
+        "SELECT max(coalesce((SELECT max(ts) FROM moves), 0), coalesce((SELECT max(state_ts) FROM items WHERE state_ts > 0), 0),
+                    coalesce((SELECT max(ts) FROM flags), 0), coalesce((SELECT max(ts) FROM places), 0))",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(last as u64)
 }
 
 /// The columns of a move operation, for `move_row`.

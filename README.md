@@ -2,6 +2,16 @@
 
 <img src="docs/brand/wordmark-outlined.svg" alt="chaoz: bring order to chaoz." width="480">
 
+## BLUF
+
+chaoz is a notepad and an outliner for macOS on one fast store, with a command-line tool and a server.
+The notepad, the outliner, and the command-line tool work.
+The server syncs the notes of each user, shares notes, and keeps their versions.
+AI agents work on the notes through MCP endpoints of the server, or through `chaoz mcp` on the Mac with no server.
+Build the core and the app as Build and test says, then run the app.
+
+## Description
+
 chaoz is one fast store for the notes, outlines, tickets, and drawings of one person who is not organized.
 The first scope is a notepad and an outliner for macOS, on a core in Rust.
 Read [docs/principles.md](docs/principles.md) for the plan and the principles, and [docs/research.md](docs/research.md) for the model tools.
@@ -160,6 +170,7 @@ chaoz list                      # the top-level items; `--recent 20`, `--trash`
 chaoz show ID
 chaoz search oat milk
 chaoz export --dir notes/       # one Markdown file for each top-level item
+chaoz mcp                       # the tools for an AI agent on this Mac, over stdio
 ```
 
 Each command takes `--json` for output that programs read.
@@ -228,6 +239,30 @@ The command fails if a benchmark is slower than its budget:
 cargo run --release -p chaoz-bench
 cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz   # also the cold start of the app
 ```
+
+### AI agents on this Mac
+
+`chaoz mcp` gives the same tools to an AI agent on the Mac over MCP, with no server and no account (F037).
+The agent reads and changes the notes of the store of the app. Add `--read-only` for an agent that only reads.
+For Claude Code, run this command once:
+
+```sh
+claude mcp add chaoz -- chaoz mcp
+```
+
+For Claude Desktop, add the server to `~/Library/Application Support/Claude/claude_desktop_config.json` and start Claude Desktop again:
+
+```json
+{ "mcpServers": { "chaoz": { "command": "/Users/alice/.cargo/bin/chaoz", "args": ["mcp"] } } }
+```
+
+`chaoz mcp --http 0` serves HTTP on 127.0.0.1 at a free port, for an agent that connects only over HTTP.
+It prints the address and a token. Each request needs the header `Authorization: Bearer TOKEN`.
+A request with a Host or an Origin that is not the loopback address gets 403.
+
+Each tool call that changes a note is one change, with a version before and after it in the store.
+Edit › Undo AI Change makes the open note equal to the version before the last change of the agent, also after a restart.
+Each undo takes back one more change. If you edited the note after the agent, Undo AI Change is off, so that it does not remove your edits.
 
 ## Server
 

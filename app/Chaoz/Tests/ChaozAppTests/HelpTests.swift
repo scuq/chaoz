@@ -34,6 +34,11 @@ import Testing
         #expect(HelpText.mark(.canceled) == "")
     }
 
+    @Test func undoAIChangeNamesTheAgent() {
+        #expect(HelpText.undoTitle(nil) == "Undo AI Change")
+        #expect(HelpText.undoTitle("Claude Code") == "Undo Change of Claude Code")
+    }
+
     @Test func aRequestOfTheStoreGoesFromOpenToCanceled() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("chaoz-help-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -47,5 +52,8 @@ import Testing
         try store.cancelHelp(note: note)
         #expect(try store.requestState(note: note) == .canceled)
         #expect(throws: ChaozError.self) { try store.askHelp(note: note, text: "  ", askedBy: "alice") }
+        // F037: a note that no agent changed has nothing to undo.
+        #expect(try store.lastAgentChange(note: note) == nil)
+        #expect(try store.undoAgentChange(note: note) == false)
     }
 }

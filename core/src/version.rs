@@ -425,6 +425,50 @@ impl Store {
         })
     }
 
+    // ---------- the changes of a local agent (F037) ----------
+
+    /// Runs a change of a local agent as one transaction, with a version of the note before and
+    /// after it, so that `undo_agent_change` takes it back, also after a restart. A version that
+    /// is equal to the last version is not kept.
+    pub fn agent_change<T>(&mut self, note: ItemId, agent: &Author, now_ms: u64, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        self.batch(|s| {
+            let you = Author { id: String::new(), name: String::new(), agent: false };
+            s.save_version(note, &you, now_ms)?;
+            let r = f(s)?;
+            if s.rowid(note).is_ok() {
+                s.save_version(note, agent, now_ms)?;
+            }
+            Ok(r)
+        })
+    }
+
+    /// The last change of an agent that `undo_agent_change` takes back: the newest version of the
+    /// note, if an agent made it, the note did not change after it, and a version before it exists.
+    pub fn last_agent_change(&mut self, note: ItemId) -> Result<Option<VersionInfo>> {
+        let v = self.versions(note)?;
+        let Some(last) = v.first() else { return Ok(None) };
+        if !last.author.agent || v.len() < 2 || self.rowid(note).is_err() {
+            return Ok(None);
+        }
+        let hash: Vec<u8> =
+            self.db.prepare_cached("SELECT hash FROM versions WHERE note=?1 AND seq=?2")?.query_row(params![note, last.seq as i64], |r| r.get(0))?;
+        Ok((self.note_content(note)?.hash() == hash).then(|| last.clone()))
+    }
+
+    /// Edit › Undo AI Change: makes the note equal to the version before the last change of an
+    /// agent, with new changes that sync, and removes the version of the agent. A second undo
+    /// takes back the change of the agent before it. False if `last_agent_change` gives none.
+    pub fn undo_agent_change(&mut self, note: ItemId) -> Result<bool> {
+        self.batch(|s| {
+            let Some(last) = s.last_agent_change(note)? else { return Ok(false) };
+            let Some(before) = s.versions(note)?.into_iter().find(|v| v.seq < last.seq) else { return Ok(false) };
+            let Some(content) = s.version_content(note, before.seq)? else { return Ok(false) };
+            s.restore_note(&content)?;
+            s.db.prepare_cached("DELETE FROM versions WHERE note=?1 AND seq=?2")?.execute(params![note, last.seq as i64])?;
+            Ok(true)
+        })
+    }
+
     fn version_run(&self, note: ItemId) -> Result<Option<(Author, u64)>> {
         Ok(self
             .db

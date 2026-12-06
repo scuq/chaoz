@@ -115,6 +115,8 @@ pub trait Backend {
     }
     /// Writes one call to the log of the connection.
     fn audit(&self, _tool: &str, _note: Option<ItemId>) {}
+    /// The name of the client from `initialize`, for example "Claude Code".
+    fn hello(&self, _client: &str) {}
 }
 
 /// The answer to one JSON-RPC message, or None for a notification.
@@ -127,6 +129,10 @@ pub fn handle(backend: &dyn Backend, msg: &Value) -> Option<Value> {
         "initialize" => {
             let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
             let version = PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
+            let client = &params["clientInfo"];
+            if let Some(n) = client["title"].as_str().or(client["name"].as_str()).filter(|n| !n.trim().is_empty()) {
+                backend.hello(&n.chars().filter(|c| !c.is_control()).take(80).collect::<String>());
+            }
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },

@@ -609,6 +609,7 @@ name = "chaoz-cli"
 version = "0.1.0"
 dependencies = [
  "chaoz-core",
+ "chaoz-mcp",
  "chaoz-sync",
  "clap",
  "serde_json",

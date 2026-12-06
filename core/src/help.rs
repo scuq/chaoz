@@ -102,7 +102,7 @@ impl Store {
         if text.is_empty() {
             return Err(Error::Request("the request has no text".into()));
         }
-        let now = self.hlc.wall_now() as u64;
+        let now = self.hlc.wall_now();
         self.write_request(
             note,
             &HelpRequest {
@@ -126,7 +126,7 @@ impl Store {
         }
         r.state = RequestState::Taken;
         r.agent = agent.to_string();
-        r.changed_ms = self.hlc.wall_now() as u64;
+        r.changed_ms = self.hlc.wall_now();
         self.write_request(note, &r)?;
         Ok(r)
     }
@@ -142,7 +142,7 @@ impl Store {
         r.agent = agent.to_string();
         r.answer = answer.trim().to_string();
         r.versions = versions.to_vec();
-        r.changed_ms = self.hlc.wall_now() as u64;
+        r.changed_ms = self.hlc.wall_now();
         self.write_request(note, &r)?;
         Ok(r)
     }
@@ -154,7 +154,7 @@ impl Store {
             return Ok(());
         }
         r.state = RequestState::Canceled;
-        r.changed_ms = self.hlc.wall_now() as u64;
+        r.changed_ms = self.hlc.wall_now();
         self.write_request(note, &r)
     }
 
