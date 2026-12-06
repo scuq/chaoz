@@ -50,14 +50,16 @@ final class StatusLine: NSView {
 
     /// The texts of the line, separate from the view for the tests.
     /// `pending` is the first letter of a command of two letters (F013), as vi shows it.
-    static func texts(mode: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool, pending: String = "") -> (String, String) {
+    /// `note` is a state that the user must see: a read-only note, or a sync that fails (F031).
+    static func texts(mode: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool, pending: String = "", note: String = "") -> (String, String) {
         var right = [hidesMarkdown ? "Markdown hidden" : "Markdown shown"]
+        if !note.isEmpty { right.insert(note, at: 0) }
         if outline && hidesDone { right.append("Done hidden") }
         return ("-- \(mode.label) --" + (pending.isEmpty ? "" : "  " + pending), right.joined(separator: "  ·  "))
     }
 
-    func show(mode m: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool, pending: String = "") {
-        let (l, r) = Self.texts(mode: m, active: active, hidesMarkdown: hidesMarkdown, hidesDone: hidesDone, outline: outline, pending: pending)
+    func show(mode m: KeyMode, active: Bool, hidesMarkdown: Bool, hidesDone: Bool, outline: Bool, pending: String = "", note: String = "") {
+        let (l, r) = Self.texts(mode: m, active: active, hidesMarkdown: hidesMarkdown, hidesDone: hidesDone, outline: outline, pending: pending, note: note)
         if mode.stringValue != l { mode.stringValue = l }
         if settings.stringValue != r { settings.stringValue = r }
         mode.textColor = active ? Noir.text : Noir.secondaryText

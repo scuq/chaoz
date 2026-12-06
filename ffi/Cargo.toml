@@ -15,6 +15,7 @@ path = "uniffi-bindgen.rs"
 
 [dependencies]
 chaoz-core = { path = "../core" }
+chaoz-sync = { path = "../sync" }
 thiserror = "2"
 uniffi = { version = "0.33", features = ["cli"] }
 

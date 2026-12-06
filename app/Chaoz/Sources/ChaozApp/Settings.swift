@@ -81,7 +81,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let fullWidth = NSButton(checkboxWithTitle: "Use the full width", target: nil, action: nil)
     private let hide = NSButton(checkboxWithTitle: "Hide outside the line of the cursor", target: nil, action: nil)
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, account: NSView? = nil) {
         self.settings = settings
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 260),
                           styleMask: [.titled, .closable], backing: .buffered, defer: true)
@@ -107,7 +107,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             [NSGridCell.emptyContentView, fullWidth, NSGridCell.emptyContentView],
             [label("Markdown"), hide, NSGridCell.emptyContentView],
             [label("Quick capture"), captureRow(), NSGridCell.emptyContentView],
-        ])
+        ] + (account.map { [[label("Account"), $0, NSGridCell.emptyContentView]] } ?? []))
         grid.column(at: 0).xPlacement = .trailing
         grid.rowSpacing = 6
         grid.columnSpacing = 10

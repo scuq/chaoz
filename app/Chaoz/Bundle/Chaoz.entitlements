@@ -10,5 +10,10 @@
     <array>
         <string>/Library/Application Support/chaoz/</string>
     </array>
+    <!-- F031: the sync with the server, and the sign-in code that the browser gives on a loopback address. -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
 </dict>
 </plist>

@@ -1,0 +1,196 @@
+//! F031: two devices of one user sign in through the browser and sync through a test server.
+
+use chaoz_core::{Flag, ItemId, Position, State, Store, TextChange};
+use chaoz_server::accounts::{self, SignIn};
+use chaoz_server::config::{Config, Registration};
+use chaoz_server::keys::MasterKey;
+use chaoz_server::serve::{self, Running};
+use chaoz_server::totp;
+use chaoz_sync::{Client, Event, MemoryVault, Tls, Vault, begin_login};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const PASSWORD: &str = "correct horse battery staple";
+const SECRET: [u8; 20] = [7; 20];
+
+async fn start(dir: &std::path::Path) -> Running {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let config = Config {
+        listen: format!("127.0.0.1:{port}").parse().unwrap(),
+        data_dir: dir.to_path_buf(),
+        public_url: format!("https://localhost:{port}"),
+        registration: Registration::Open,
+        live_heartbeat_seconds: 1,
+        ..Config::default()
+    };
+    serve::start(config, &MasterKey::generate().unwrap()).await.unwrap()
+}
+
+fn account(server: &Running, name: &str) {
+    let id = uuid::Builder::from_random_bytes(chaoz_server::keys::random().unwrap()).into_uuid().to_string();
+    let signin = SignIn::Password { hash: accounts::hash_password(PASSWORD).unwrap(), totp_secret: SECRET.to_vec(), totp_step: 0 };
+    server.state.store.signup(&id, name, None, true, &signin).map_err(|_| "signup").unwrap();
+}
+
+fn field<'a>(page: &'a str, name: &str) -> &'a str {
+    let start = format!("name=\"{name}\" value=\"");
+    let from = page.find(&start).unwrap_or_else(|| panic!("no {name} in {page}")) + start.len();
+    &page[from..from + page[from..].find('"').unwrap()]
+}
+
+/// The user in the browser: signs in, approves the device, and the browser goes to the loopback address.
+async fn browser_approves(server: &Running, name: &str, step: u64, consent: &str) {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let web = reqwest::Client::builder()
+        .tls_certs_only([reqwest::Certificate::from_pem(server.cert_pem.as_bytes()).unwrap()])
+        .resolve("localhost", server.addr)
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let code = totp::code(&SECRET, step);
+    let res = web.post(format!("{}/login", server.state.origin)).form(&[("name", name), ("password", PASSWORD), ("code", &code), ("next", "")]).send().await.unwrap();
+    assert_eq!(res.status(), 303, "{}", res.text().await.unwrap());
+    let page = web.get(consent).send().await.unwrap().text().await.unwrap();
+    let mut form: Vec<(&str, &str)> =
+        ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "scope", "state", "csrf"].iter().map(|n| (*n, field(&page, n))).collect();
+    form.extend([("name", "Device"), ("decision", "allow")]);
+    let res = web.post(format!("{}/oauth/authorize", server.state.origin)).form(&form).send().await.unwrap();
+    assert_eq!(res.status(), 303);
+    let back = res.headers()["location"].to_str().unwrap().to_string();
+    assert!(back.starts_with("http://127.0.0.1:"), "{back}");
+    let page = reqwest::get(back).await.unwrap().text().await.unwrap();
+    assert!(page.contains("signed in"), "{page}");
+}
+
+/// A device that signs in as `name` through the browser.
+async fn sign_in(server: &Running, name: &str, device: &str, step: u64) -> (Client, Arc<MemoryVault>) {
+    let tls = Tls { root_pem: Some(server.cert_pem.clone()) };
+    let t = tls.clone();
+    let (origin, device) = (server.state.origin.clone(), device.to_string());
+    let login = tokio::task::spawn_blocking(move || begin_login(&origin, &device, &t)).await.unwrap().unwrap();
+    let consent = login.url.clone();
+    let waiting = tokio::task::spawn_blocking(move || login.finish(Duration::from_secs(30)));
+    browser_approves(server, name, step, &consent).await;
+    let account = waiting.await.unwrap().unwrap();
+    assert_eq!(account.user, name);
+    let vault = Arc::new(MemoryVault::default());
+    vault.save(&account).unwrap();
+    (Client::restore(vault.clone(), tls).unwrap().unwrap(), vault)
+}
+
+fn dump(s: &Mutex<Store>) -> String {
+    fn walk(s: &Store, id: ItemId, depth: usize, out: &mut String) {
+        for c in s.children(id).unwrap() {
+            let item = s.get(c).unwrap();
+            out.push_str(&format!("{}{:?} {}\n", "  ".repeat(depth), item.state, item.text));
+            walk(s, c, depth + 1, out);
+        }
+    }
+    let s = s.lock().unwrap();
+    let mut out = String::new();
+    for note in s.children(ItemId::ROOT).unwrap() {
+        out.push_str(&format!("pinned={} {}\n", s.flag(note, Flag::Pinned).unwrap().0, s.get(note).unwrap().text));
+        walk(&s, note, 0, &mut out);
+    }
+    out
+}
+
+async fn sync(client: &Arc<Client>, store: &Arc<Mutex<Store>>) -> chaoz_sync::Report {
+    let (c, s) = (client.clone(), store.clone());
+    tokio::task::spawn_blocking(move || c.sync(&s)).await.unwrap().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_sign_in_and_get_the_same_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    account(&server, "alice");
+    account(&server, "bob");
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let (laptop, _) = sign_in(&server, "alice", "Laptop", step).await;
+    let (phone, phone_vault) = sign_in(&server, "alice", "Phone", step + 1).await;
+    let (laptop, phone) = (Arc::new(laptop), Arc::new(phone));
+    let open = |name: &str| Arc::new(Mutex::new(Store::open(dir.path().join(name)).unwrap()));
+    let (l, p) = (open("laptop.db"), open("phone.db"));
+
+    let (note, milk, bread) = {
+        let mut s = l.lock().unwrap();
+        let note = s.create(Position::LastIn(ItemId::ROOT), "Shopping").unwrap();
+        (note, s.create(Position::LastIn(note), "milk").unwrap(), s.create(Position::LastIn(note), "bread").unwrap())
+    };
+    let r = sync(&laptop, &l).await;
+    assert_eq!(r.sent, 1);
+    let r = sync(&phone, &p).await;
+    assert_eq!(r.changed, vec![note]);
+    assert_eq!(dump(&p), dump(&l));
+
+    // The network is off: both devices work. Then it is on again.
+    {
+        let mut s = l.lock().unwrap();
+        s.save_text(milk, TextChange::Replace("milk, 2 l")).unwrap();
+        s.create(Position::FirstIn(bread), "rye").unwrap();
+    }
+    let ideas = {
+        let mut s = p.lock().unwrap();
+        s.set_state(bread, State::Done).unwrap();
+        s.set_flag(note, Flag::Pinned, true).unwrap();
+        s.create(Position::LastIn(ItemId::ROOT), "Ideas").unwrap()
+    };
+    sync(&laptop, &l).await;
+    sync(&phone, &p).await;
+    sync(&laptop, &l).await;
+    assert_eq!(dump(&p), dump(&l));
+    assert!(dump(&l).contains("Done bread") && dump(&l).contains("pinned=true") && dump(&l).contains("Ideas"), "{}", dump(&l));
+    assert!(l.lock().unwrap().children(ItemId::ROOT).unwrap().contains(&ideas));
+
+    // The live channel tells the phone of a change of the laptop.
+    let stop = chaoz_sync::stop_flag();
+    let (pc, st) = (phone.clone(), stop.clone());
+    let heard = tokio::task::spawn_blocking(move || {
+        let mut events = Vec::new();
+        pc.listen(&st, Duration::from_secs(20), |e| {
+            events.push(e);
+            st.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+        events
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    l.lock().unwrap().save_text(milk, TextChange::Replace("milk, 3 l")).unwrap();
+    sync(&laptop, &l).await;
+    assert_eq!(heard.await.unwrap(), vec![Event::Note(note)]);
+
+    // Bob has a copy of the note of Alice, as a note that Alice shared. The server refuses his
+    // change: his device takes it back and shows the note as read-only.
+    let (bobs, _) = sign_in(&server, "bob", "Laptop", step).await;
+    let bobs = Arc::new(bobs);
+    let b = open("bob.db");
+    let snapshot = l.lock().unwrap().snapshot_note(note).unwrap();
+    {
+        let mut s = b.lock().unwrap();
+        s.import_batch(&snapshot).unwrap();
+        s.save_text(milk, TextChange::Replace("milk of Bob")).unwrap();
+    }
+    let r = sync(&bobs, &b).await;
+    assert_eq!(r.refused, vec![note]);
+    let mut s = b.lock().unwrap();
+    assert!(s.is_read_only(note).unwrap());
+    assert_ne!(s.get(milk).unwrap().text, "milk of Bob", "the change went back");
+    assert!(matches!(s.save_text(milk, TextChange::Replace("again")), Err(chaoz_core::Error::ReadOnly(n)) if n == note));
+    assert!(s.set_flag(note, Flag::Pinned, true).is_ok(), "personal data stays writable");
+    drop(s);
+    assert!(!dump(&l).contains("Bob"));
+
+    // Sign Out with the removal of the notes: the store is empty, and the token is gone.
+    let p2 = p.clone();
+    tokio::task::spawn_blocking(move || phone.sign_out(&p2, true)).await.unwrap().unwrap();
+    assert!(p.lock().unwrap().children(ItemId::ROOT).unwrap().is_empty());
+    assert!(phone_vault.load().unwrap().is_none());
+    let s = p.lock().unwrap();
+    assert_eq!(s.peer(&server.state.origin).unwrap(), Default::default());
+    drop(s);
+    server.stop().await;
+}

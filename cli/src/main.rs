@@ -69,6 +69,26 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
     },
+    /// Sign in to a server through the browser. Then `sync` sends and gets the notes.
+    Login {
+        /// The address of the server, for example notes.cyberdyne.example.
+        server: String,
+        /// The name of this device in the list of connections of the account.
+        #[arg(long, default_value = "chaoz command-line tool")]
+        device: String,
+    },
+    /// Sign out from the server. The notes stay on this computer unless you give --remove-notes.
+    Logout {
+        /// Also remove each note from the store on this computer.
+        #[arg(long)]
+        remove_notes: bool,
+    },
+    /// Send the changes of this computer to the server and get the changes of the server.
+    Sync {
+        /// Stay and sync again at each change on the server, until Control-C.
+        #[arg(long)]
+        watch: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -98,8 +118,97 @@ fn id(s: &str) -> Res<ItemId> {
     ItemId::from_str(s.trim()).map_err(|_| format!("incorrect item id: {s}").into())
 }
 
+/// The place of the sign-in: the file of `CHAOZ_VAULT_FILE`, else the keychain of macOS.
+fn vault() -> Res<std::sync::Arc<dyn chaoz_sync::Vault>> {
+    if let Some(f) = std::env::var_os("CHAOZ_VAULT_FILE") {
+        return Ok(std::sync::Arc::new(chaoz_sync::FileVault(f.into())));
+    }
+    #[cfg(target_os = "macos")]
+    return Ok(std::sync::Arc::new(chaoz_sync::vault::Keychain::new("cli")));
+    #[cfg(not(target_os = "macos"))]
+    Err("set CHAOZ_VAULT_FILE to a file for the sign-in".into())
+}
+
+/// The certificates of `CHAOZ_CA_FILE`, for a server with a private certificate authority.
+fn tls() -> Res<chaoz_sync::Tls> {
+    Ok(chaoz_sync::Tls { root_pem: std::env::var_os("CHAOZ_CA_FILE").map(std::fs::read_to_string).transpose()? })
+}
+
+fn print_report(cli: &Cli, r: &chaoz_sync::Report) {
+    if cli.json {
+        let ids = |v: &[ItemId]| v.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        println!("{}", json!({ "sent": r.sent, "changed": ids(&r.changed), "refused": ids(&r.refused), "waiting": r.waiting }));
+        return;
+    }
+    println!("sent: {}, changed: {}", r.sent, r.changed.len());
+    for n in &r.refused {
+        println!("refused, now read-only: {n}");
+    }
+    for w in &r.waiting {
+        println!("waits: {w}");
+    }
+}
+
+/// The commands of sync (F031).
+fn run_sync(cli: &Cli, store: Store) -> Res<()> {
+    use std::sync::Mutex;
+    let store = Mutex::new(store);
+    match &cli.command {
+        Command::Login { server, device } => {
+            let login = chaoz_sync::begin_login(server, device, &tls()?)?;
+            eprintln!("Sign in and approve the device in the browser:\n{}", login.url);
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("/usr/bin/open").arg(&login.url).status();
+            let account = login.finish(std::time::Duration::from_secs(600))?;
+            let v = vault()?;
+            v.save(&account)?;
+            let client = chaoz_sync::Client::new(account, v, tls()?)?;
+            println!("signed in to {} as {}", client.server(), client.user());
+            print_report(cli, &client.sync(&store)?);
+        }
+        Command::Logout { remove_notes } => {
+            let client = chaoz_sync::Client::restore(vault()?, tls()?)?.ok_or("not signed in")?;
+            let server = client.server().to_string();
+            client.sign_out(&store, *remove_notes)?;
+            println!("signed out from {server}");
+        }
+        Command::Sync { watch } => {
+            let client = chaoz_sync::Client::restore(vault()?, tls()?)?.ok_or("not signed in: run chaoz login SERVER")?;
+            print_report(cli, &client.sync(&store)?);
+            if !*watch {
+                return Ok(());
+            }
+            loop {
+                let stop = std::sync::atomic::AtomicBool::new(false);
+                let mut changed = false;
+                // A new connection each 10 minutes, so that a broken one does not stay.
+                let heard = client.listen(&stop, std::time::Duration::from_secs(600), |_| {
+                    changed = true;
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                });
+                let failed = heard.is_err();
+                if let Err(e) = heard {
+                    eprintln!("chaoz: {e}");
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                }
+                if changed || failed {
+                    match client.sync(&store) {
+                        Ok(r) => print_report(cli, &r),
+                        Err(e) => eprintln!("chaoz: {e}"),
+                    }
+                }
+            }
+        }
+        _ => unreachable!("only the commands of sync"),
+    }
+    Ok(())
+}
+
 fn run(cli: &Cli) -> Res<()> {
     let mut store = Store::open(store_path(&cli.store)?)?;
+    if matches!(cli.command, Command::Login { .. } | Command::Logout { .. } | Command::Sync { .. }) {
+        return run_sync(cli, store);
+    }
     let s = &mut store;
     match &cli.command {
         Command::Add { text, parent, task } => {
@@ -172,6 +281,7 @@ fn run(cli: &Cli) -> Res<()> {
                 }
             }
         }
+        Command::Login { .. } | Command::Logout { .. } | Command::Sync { .. } => unreachable!("run_sync takes them"),
         Command::Export { id: of, dir } => {
             let roots = match of {
                 Some(i) => vec![id(i)?],

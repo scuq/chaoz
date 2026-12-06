@@ -168,6 +168,8 @@ public protocol NoteEditor: AnyObject {
     func open(_ text: String, at location: Int)
     /// The full text now.
     var text: String { get }
+    /// False for a read-only note: the user can select and copy, not change the text.
+    var isEditable: Bool { get set }
     /// The changes since the last call or since `open`, in order.
     func takeChanges() -> [TextSplice]
     var selection: EditorSelection { get set }

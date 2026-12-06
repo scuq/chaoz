@@ -26,6 +26,23 @@ pub enum ChaozError {
     BadId { id: String },
     #[error("{message}")]
     Storage { message: String },
+    /// The sign-in at the server is not valid: the user must sign in again.
+    #[error("{message}")]
+    SignIn { message: String },
+    /// No connection to the server, or an error of the server: the app tries again later.
+    #[error("{message}")]
+    Network { message: String },
+}
+
+impl From<chaoz_sync::Error> for ChaozError {
+    fn from(e: chaoz_sync::Error) -> Self {
+        match e {
+            chaoz_sync::Error::Core(c) => c.into(),
+            chaoz_sync::Error::SignIn(_) => ChaozError::SignIn { message: e.to_string() },
+            chaoz_sync::Error::Vault(_) | chaoz_sync::Error::Io(_) => ChaozError::Storage { message: e.to_string() },
+            _ => ChaozError::Network { message: e.to_string() },
+        }
+    }
 }
 
 impl From<core::Error> for ChaozError {
@@ -506,5 +523,135 @@ mod tests {
         s.delete(a.clone()).unwrap();
         assert!(s.in_trash(a.clone()).unwrap());
         assert!(matches!(s.move_item(root_id(), Position::LastIn { parent: a }), Err(ChaozError::Fixed { .. })));
+    }
+}
+
+// ---------- sync (F031) ----------
+
+#[uniffi::export]
+impl ChaozStore {
+    /// True if the server refused a change of the note: the app does not let the user edit it.
+    pub fn is_read_only(&self, id: String) -> Result<bool> {
+        Ok(self.lock().is_read_only(self::id(&id)?)?)
+    }
+}
+
+/// What one push did.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SyncReport {
+    /// The batches that the server took.
+    pub sent: u32,
+    /// The notes that the server refused: they are read-only now.
+    pub refused: Vec<String>,
+    /// Why some changes wait for the next sync.
+    pub waiting: Vec<String>,
+}
+
+fn vault() -> Arc<dyn chaoz_sync::Vault> {
+    #[cfg(target_os = "macos")]
+    return Arc::new(chaoz_sync::vault::Keychain::new("app"));
+    #[cfg(not(target_os = "macos"))]
+    Arc::new(chaoz_sync::MemoryVault::default())
+}
+
+/// A sign-in that waits for the browser.
+#[derive(uniffi::Object)]
+pub struct SyncLogin {
+    url: String,
+    login: Mutex<Option<chaoz_sync::Login>>,
+}
+
+/// Registers this device at the server. The app opens `url()` in the browser, then calls
+/// `finish` off the main thread.
+#[uniffi::export]
+pub fn sync_begin_login(server: String, device: String) -> Result<Arc<SyncLogin>> {
+    let login = chaoz_sync::begin_login(&server, &device, &chaoz_sync::Tls::default())?;
+    Ok(Arc::new(SyncLogin { url: login.url.clone(), login: Mutex::new(Some(login)) }))
+}
+
+#[uniffi::export]
+impl SyncLogin {
+    pub fn url(&self) -> String {
+        self.url.clone()
+    }
+
+    /// Waits for the browser and keeps the sign-in in the keychain.
+    pub fn finish(&self, timeout_seconds: u32) -> Result<Arc<SyncClient>> {
+        let login = self.login.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or(ChaozError::SignIn { message: "the sign-in ended".into() })?;
+        let account = login.finish(std::time::Duration::from_secs(timeout_seconds.into()))?;
+        let v = vault();
+        v.save(&account).map_err(ChaozError::from)?;
+        Ok(Arc::new(SyncClient { client: chaoz_sync::Client::new(account, v, chaoz_sync::Tls::default())? }))
+    }
+}
+
+/// The client of the account in the keychain, or none with no sign-in.
+#[uniffi::export]
+pub fn sync_restore() -> Result<Option<Arc<SyncClient>>> {
+    Ok(chaoz_sync::Client::restore(vault(), chaoz_sync::Tls::default())?.map(|client| Arc::new(SyncClient { client })))
+}
+
+/// The changes that `fetch` got, for `apply`.
+#[derive(uniffi::Object)]
+pub struct SyncFetched(Mutex<Option<chaoz_sync::Fetched>>);
+
+/// The connection of this device to its server. The methods block: call them off the main
+/// thread, except `apply`, which only merges.
+#[derive(uniffi::Object)]
+pub struct SyncClient {
+    client: chaoz_sync::Client,
+}
+
+#[uniffi::export]
+impl SyncClient {
+    pub fn server(&self) -> String {
+        self.client.server().to_string()
+    }
+
+    pub fn user(&self) -> String {
+        self.client.user()
+    }
+
+    /// Sends the changes of this device.
+    pub fn push(&self, store: Arc<ChaozStore>) -> Result<SyncReport> {
+        let r = self.client.push(&store.store)?;
+        Ok(SyncReport {
+            sent: r.sent as u32,
+            refused: r.refused.iter().map(|n| n.to_string()).collect(),
+            waiting: r.waiting,
+        })
+    }
+
+    /// Gets the changes of the server. The store does not change.
+    pub fn fetch(&self, store: Arc<ChaozStore>) -> Result<Arc<SyncFetched>> {
+        Ok(Arc::new(SyncFetched(Mutex::new(Some(self.client.fetch(&store.store)?)))))
+    }
+
+    /// Merges the changes of `fetch`. Gives the notes that changed.
+    pub fn apply(&self, store: Arc<ChaozStore>, fetched: Arc<SyncFetched>) -> Result<Vec<String>> {
+        let Some(f) = fetched.0.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(Vec::new()) };
+        let changed: Vec<String> = self.client.apply(&store.store, f)?.iter().map(|n| n.to_string()).collect();
+        if !changed.is_empty() {
+            store.notify(changed.clone());
+        }
+        Ok(changed)
+    }
+
+    /// Waits on the live channel for a change of a different device. True after a change,
+    /// false at the end of the time.
+    pub fn wait_change(&self, timeout_seconds: u32) -> Result<bool> {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut heard = false;
+        self.client.listen(&stop, std::time::Duration::from_secs(timeout_seconds.into()), |_| {
+            heard = true;
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        })?;
+        Ok(heard)
+    }
+
+    /// Ends the connection and removes the sign-in from the keychain. With `remove_notes`, the
+    /// store loses each note.
+    pub fn sign_out(&self, store: Arc<ChaozStore>, remove_notes: bool) -> Result<()> {
+        Ok(self.client.sign_out(&store.store, remove_notes)?)
     }
 }

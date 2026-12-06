@@ -323,6 +323,7 @@ impl Store {
         )?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(notes::SCHEMA)?;
+        db.execute_batch(crate::peer::SCHEMA)?;
         migrate(&db)?;
         // Written only if an index is missing: a write at each open shows as a change in each
         // other process.
@@ -578,6 +579,7 @@ impl Store {
         self.batch(|s| {
             let id = ItemId::new();
             let (parent, key) = s.key_for(pos, id)?;
+            s.writable(parent)?;
             let stamp = s.hlc.now();
             let w = wall_ms(stamp.ts) as i64;
             let seq = s.next_seq()?;
@@ -612,6 +614,8 @@ impl Store {
             if s.is_ancestor(id, parent)? {
                 return Err(Error::Cycle(id));
             }
+            s.writable(id)?;
+            s.writable(parent)?;
             let stamp = s.hlc.now();
             let before = s.note_of(id)?;
             let (from, to) = s.notes_of_move(id, parent)?;
@@ -638,6 +642,7 @@ impl Store {
             if s.get(id)?.parent != Some(ItemId::TRASH) {
                 return Err(Error::Position("the item is not directly in the trash"));
             }
+            s.writable(id)?;
             let prev: Option<(Option<ItemId>, String)> = s
                 .db
                 .prepare_cached(
@@ -743,6 +748,7 @@ impl Store {
     /// Saves a change of the text of an item: the Loro document, the text, and the search index.
     pub fn save_text(&mut self, id: ItemId, change: TextChange<'_>) -> Result<()> {
         self.batch(|s| {
+            s.writable(id)?;
             let rowid = s.rowid(id)?;
             let c = s.doc(rowid)?;
             let t = c.doc.get_text(TEXT);
@@ -801,6 +807,7 @@ impl Store {
     pub fn set_state(&mut self, id: ItemId, state: State) -> Result<()> {
         self.batch(|s| {
             s.rowid(id)?;
+            s.writable(id)?;
             let stamp = s.hlc.now();
             let seq = s.next_seq()?;
             s.db.prepare_cached(

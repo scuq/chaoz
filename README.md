@@ -13,7 +13,8 @@ The core is in [core/](core/): the store, the merge of changes from many devices
 The core gives the changes of one note as a batch and merges a batch, which is the base of sync.
 The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
 The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/): the notepad and the outliner work.
-The server is in [server/](server/): its base, the accounts, and the server side of sync work. The app and the command-line tool do not sync yet.
+The server is in [server/](server/): its base, the accounts, and the sync work.
+The sync client is in [sync/](sync/): the app and the command-line tool sign in through the browser and sync in the background.
 
 ## Build and test
 
@@ -165,6 +166,27 @@ Each command takes `--json` for output that programs read.
 The app and the tool use the same store, `~/Library/Application Support/chaoz/chaoz.db`.
 To use a different file, give `--store PATH` or set `CHAOZ_STORE`.
 
+### Sync
+
+The app and the tool sync the store with a chaoz server (F031).
+In the app, open Settings (Command-,), type the address of the server under Account, and click Sign In.
+The browser opens the consent page of the server. Sign in there and approve the Mac.
+Then the app sends each change after a pause of 2 s and gets the changes of other devices at once, through the live channel.
+The status line shows the sync only if it fails or waits for more than 30 s.
+Sign Out asks if the notes on the Mac stay or go.
+
+```sh
+chaoz login notes.cyberdyne.example   # opens the browser; the sign-in goes to the keychain
+chaoz sync                            # sends and gets the changes once
+chaoz sync --watch                    # and again at each change on the server, until Control-C
+chaoz logout                          # the notes stay; `--remove-notes` removes them
+```
+
+The sign-in of the tool is a separate connection from the sign-in of the app.
+Both sync the same store.
+If the server refuses a change because the user cannot write the note, the device takes the change back and shows the note as read-only.
+`CHAOZ_VAULT_FILE` keeps the sign-in in a file in place of the keychain, and `CHAOZ_CA_FILE` adds a trusted certificate authority in PEM form.
+
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.
 The first run generates the store in `target/bench/`, which takes some minutes and about 2 GB.
 The command fails if a benchmark is slower than its budget:
@@ -181,7 +203,7 @@ The base works: it runs behind a reverse proxy, answers HTTP/1.1, HTTP/2, and HT
 The accounts work: a user signs in with a passkey, or with a password and a one-time code.
 Devices and agents get OAuth 2.1 tokens that the user can revoke.
 It keeps the notes of each user in an encrypted store of that user and takes and gives batches of one note.
-The clients of sync, sharing, and MCP endpoints do not exist yet.
+Sharing and MCP endpoints do not exist yet.
 Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 
     cargo run -p chaoz-server -- key new > master.key

@@ -1,0 +1,257 @@
+import AppKit
+import ChaozCore
+
+/// What the sync needs from the app.
+@MainActor
+protocol SyncHost: AnyObject {
+    var syncStore: ChaozStore? { get }
+    /// Saves the open edits and waits for the saves, so that a merge sees each edit.
+    func flushEdits()
+    /// The notes that changed by the sync, or that the server refused.
+    func syncApplied(changed: [String])
+    /// The text of the sync in the status line changed.
+    func syncStatusChanged()
+}
+
+/// The sync with the server in the background (F031, principle 8). The network work runs on a
+/// queue of its own. Only the merge of the changes runs on the main thread, after the open edits
+/// are saved, because the editor saves its edits as splices of the text that it shows.
+@MainActor
+final class SyncController {
+    /// The status line shows a problem of the sync only after this time, so that a short loss
+    /// of the network does not show.
+    static let quietSeconds: TimeInterval = 30
+    /// The time from the last edit to the sync.
+    static let afterEdit: TimeInterval = 2
+
+    weak var host: SyncHost?
+    private(set) var client: SyncClient?
+    private let work = DispatchQueue(label: "chaoz.sync")
+    private var running = false
+    private var again = false
+    private var pending: DispatchWorkItem?
+    private var problemSince: Date?
+    private var problem: String?
+    private var mustSignIn = false
+    private var generation = 0
+    private var timer: Timer?
+
+    var signedIn: Bool { client != nil }
+    var account: String { client.map { "\($0.user()) at \($0.server())" } ?? "" }
+
+    /// The text for the status line: empty while the sync works or the problem is new.
+    var statusText: String {
+        guard let problem, let since = problemSince else { return "" }
+        return mustSignIn || Date().timeIntervalSince(since) >= Self.quietSeconds ? problem : ""
+    }
+
+    /// Opens the sign-in in the keychain, if there is one, and starts the sync.
+    func start() {
+        work.async {
+            let c = (try? syncRestore()) ?? nil
+            DispatchQueue.main.async { if let c { self.connected(c) } }
+        }
+    }
+
+    private func connected(_ c: SyncClient) {
+        client = c
+        mustSignIn = false
+        problem = nil
+        problemSince = nil
+        syncNow()
+        listen()
+        timer?.invalidate()
+        // A change that the live channel did not tell comes at the latest after five minutes.
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncNow() }
+        }
+        host?.syncStatusChanged()
+    }
+
+    /// A local edit: one sync after a pause of the edits.
+    func changed() {
+        guard client != nil else { return }
+        pending?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.syncNow() }
+        pending = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.afterEdit, execute: w)
+    }
+
+    func syncNow() {
+        guard let client, let store = host?.syncStore else { return }
+        if running {
+            again = true
+            return
+        }
+        running = true
+        host?.flushEdits()
+        work.async {
+            let result = Result { () -> (SyncReport, SyncFetched) in
+                let report = try client.push(store: store)
+                return (report, try client.fetch(store: store))
+            }
+            DispatchQueue.main.async { self.finish(client, store, result) }
+        }
+    }
+
+    private func finish(_ client: SyncClient, _ store: ChaozStore, _ result: Result<(SyncReport, SyncFetched), Error>) {
+        running = false
+        guard client === self.client else { return }
+        switch result {
+        case .success(let (report, fetched)):
+            host?.flushEdits()
+            do {
+                let changed = try client.apply(store: store, fetched: fetched)
+                if !changed.isEmpty || !report.refused.isEmpty { host?.syncApplied(changed: changed + report.refused) }
+                if let w = report.waiting.first { fail("Sync waits: \(w)") } else { problem = nil; problemSince = nil }
+            } catch {
+                fail("Sync failed: \(error.localizedDescription)")
+            }
+        case .failure(ChaozError.SignIn):
+            mustSignIn = true
+            fail("Sync: sign in again in Settings")
+        case .failure:
+            fail("Sync waits for the server")
+        }
+        host?.syncStatusChanged()
+        if again {
+            again = false
+            syncNow()
+        }
+    }
+
+    private func fail(_ text: String) {
+        if problemSince == nil { problemSince = Date() }
+        problem = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quietSeconds + 0.5) { [weak self] in self?.host?.syncStatusChanged() }
+    }
+
+    /// Waits on the live channel on a thread of its own, and syncs at each change.
+    private func listen() {
+        generation += 1
+        let mine = generation
+        guard let c = client else { return }
+        Thread.detachNewThread { [weak self] in
+            while DispatchQueue.main.sync(execute: { self?.generation == mine }) {
+                do {
+                    if try c.waitChange(timeoutSeconds: 600) {
+                        DispatchQueue.main.async { self?.syncNow() }
+                    }
+                } catch ChaozError.SignIn {
+                    return
+                } catch {
+                    Thread.sleep(forTimeInterval: 15)
+                }
+            }
+        }
+    }
+
+    /// Opens the consent page of the server in the browser and waits for the sign-in.
+    func signIn(server: String, done: @escaping (String?) -> Void) {
+        let device = "chaoz on \(Host.current().localizedName ?? "a Mac")"
+        work.async {
+            do {
+                let login = try syncBeginLogin(server: server, device: device)
+                let url = login.url()
+                DispatchQueue.main.async { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
+                let c = try login.finish(timeoutSeconds: 600)
+                DispatchQueue.main.async {
+                    self.connected(c)
+                    done(nil)
+                }
+            } catch {
+                DispatchQueue.main.async { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// Ends the connection. With `removeNotes`, the notes on this Mac go too.
+    func signOut(removeNotes: Bool, done: @escaping () -> Void) {
+        guard let c = client, let store = host?.syncStore else { return }
+        client = nil
+        generation += 1
+        timer?.invalidate()
+        problem = nil
+        problemSince = nil
+        host?.flushEdits()
+        work.async {
+            try? c.signOut(store: store, removeNotes: removeNotes)
+            DispatchQueue.main.async {
+                self.host?.syncApplied(changed: [])
+                self.host?.syncStatusChanged()
+                done()
+            }
+        }
+    }
+}
+
+/// The row Account of the settings: the server address and Sign In, or the account and Sign Out.
+@MainActor
+final class AccountRow: NSStackView {
+    private let sync: SyncController
+    private let server = NSTextField(string: "")
+    private let button = NSButton(title: "Sign In", target: nil, action: nil)
+    private let info = NSTextField(labelWithString: "")
+
+    init(sync: SyncController) {
+        self.sync = sync
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 4
+        server.placeholderString = "notes.cyberdyne.example"
+        server.stringValue = UserDefaults.standard.string(forKey: "syncServer") ?? ""
+        server.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        info.textColor = .secondaryLabelColor
+        info.font = .systemFont(ofSize: 11)
+        info.lineBreakMode = .byTruncatingMiddle
+        button.target = self
+        button.action = #selector(press)
+        addArrangedSubview(server)
+        addArrangedSubview(info)
+        addArrangedSubview(button)
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func refresh() {
+        server.isHidden = sync.signedIn
+        info.stringValue = sync.signedIn ? "Signed in as \(sync.account)" : info.stringValue
+        button.title = sync.signedIn ? "Sign Out…" : "Sign In"
+        button.isEnabled = true
+    }
+
+    @objc private func press() {
+        if sync.signedIn { askSignOut() } else { signIn() }
+    }
+
+    private func signIn() {
+        let address = server.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !address.isEmpty else { info.stringValue = "Type the address of the server."; return }
+        UserDefaults.standard.set(address, forKey: "syncServer")
+        button.isEnabled = false
+        info.stringValue = "Sign in and approve this Mac in the browser."
+        sync.signIn(server: address) { [weak self] error in
+            guard let self else { return }
+            if let error { self.info.stringValue = error }
+            self.refresh()
+        }
+    }
+
+    private func askSignOut() {
+        let a = NSAlert()
+        a.messageText = "Sign out from the server?"
+        a.informativeText = "The notes on this Mac can stay, or go. The notes on the server stay."
+        a.addButton(withTitle: "Keep Notes")
+        a.addButton(withTitle: "Remove Notes")
+        a.addButton(withTitle: "Cancel")
+        let answer = a.runModal()
+        guard answer != .alertThirdButtonReturn else { return }
+        button.isEnabled = false
+        sync.signOut(removeNotes: answer == .alertSecondButtonReturn) { [weak self] in
+            self?.info.stringValue = "Signed out."
+            self?.refresh()
+        }
+    }
+}

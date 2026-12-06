@@ -1,10 +1,9 @@
 # Now
 
 Focus:
-- F031 Sync of the app and the command-line tool with the server
+- F032 Images and attachments in notes
 
 Next:
-- F032 Images and attachments in notes
 - F034 Versions of a note: history, compare, and restore
 - F033 Share a note read-only or read-write
 - F035 MCP endpoints of the server for AI agents

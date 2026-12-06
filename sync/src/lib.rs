@@ -1,0 +1,433 @@
+//! The sync client of chaoz (F031): the side of the app and the command-line tool.
+//!
+//! - `begin_login` registers the device as an OAuth client of the server and gives the address
+//!   of the consent page. The caller opens it in the browser. `Login::finish` gets the code on a
+//!   loopback address and changes it into tokens (ADR-028).
+//! - A `Client` sends the changes of this device as batches of one note, gets the changes of
+//!   the server, and keeps the versions of both directions in the store (ADR-029, ADR-031).
+//! - A sync has three steps, so that an app does the network work off its main thread and the
+//!   short merge on it: `push`, `fetch`, and `apply`. `sync` does all three.
+//! - If the server refuses a batch because the user cannot write the note, the client takes the
+//!   changes back and marks the note read-only.
+
+mod login;
+pub mod vault;
+
+pub use login::{Login, begin_login};
+pub use vault::{Account, FileVault, MemoryVault, Vault};
+
+use chaoz_core::{Batch, ItemId, PeerState, PersonalBatch, Source, Store};
+use serde::Deserialize;
+use std::io::{BufRead, BufReader};
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// The largest answer of the server that the client reads: a batch of one note or a list.
+const MAX_ANSWER: u64 = 256 * 1024 * 1024;
+/// The client gets a new access token this long before the old one ends.
+const TOKEN_MARGIN: Duration = Duration::from_secs(30);
+
+/// An error of the sync.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The server is not reachable, or the connection broke. Try again later.
+    #[error("no connection to the server: {0}")]
+    Net(String),
+    /// The server gave an error. Try again later.
+    #[error("the server answered {status}: {message}")]
+    Server { status: u16, message: String },
+    /// The sign-in is not valid any more. Sign in again.
+    #[error("sign in again: {0}")]
+    SignIn(String),
+    #[error("{0}")]
+    Core(#[from] chaoz_core::Error),
+    #[error("the keychain: {0}")]
+    Vault(String),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<ureq::Error> for Error {
+    fn from(e: ureq::Error) -> Self {
+        Error::Net(e.to_string())
+    }
+}
+
+/// The certificates that the client trusts, other than the roots of the system.
+#[derive(Clone, Debug, Default)]
+pub struct Tls {
+    /// Certificates in PEM form: for a server with a private certificate authority, and for tests.
+    pub root_pem: Option<String>,
+}
+
+pub(crate) fn agent(tls: &Tls, timeout: Option<Duration>) -> Result<ureq::Agent> {
+    use ureq::tls::{Certificate, RootCerts, TlsConfig};
+    let mut t = TlsConfig::builder();
+    if let Some(pem) = &tls.root_pem {
+        let certs: Vec<Certificate<'static>> = ureq::tls::parse_pem(pem.as_bytes())
+            .filter_map(|item| match item {
+                Ok(ureq::tls::PemItem::Certificate(c)) => Some(c),
+                _ => None,
+            })
+            .collect();
+        if certs.is_empty() {
+            return Err(Error::Net("the trusted certificate file has no certificate".into()));
+        }
+        t = t.root_certs(RootCerts::Specific(Arc::new(certs)));
+    }
+    let config = ureq::Agent::config_builder()
+        .tls_config(t.build())
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_global(timeout)
+        .user_agent(concat!("chaoz/", env!("CARGO_PKG_VERSION")))
+        .build();
+    Ok(config.into())
+}
+
+/// The origin of a server address: `https://host[:port]`. A name with no scheme gets HTTPS.
+pub fn origin(server: &str) -> Result<String> {
+    let text = server.trim();
+    let text = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
+    let u = url::Url::parse(&text).map_err(|e| Error::Net(format!("{server:?} is not a server address: {e}")))?;
+    if u.scheme() != "https" || u.host_str().is_none() {
+        return Err(Error::Net(format!("{server:?}: the server must have an HTTPS address")));
+    }
+    Ok(u.origin().ascii_serialization())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TokenAnswer {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: u64,
+}
+
+/// The reason of a refusal, as the server gives it.
+#[derive(Deserialize, Default)]
+struct Refusal {
+    #[serde(default)]
+    error: String,
+    #[serde(default)]
+    reason: String,
+}
+
+/// What one sync did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The batches that the server took.
+    pub sent: usize,
+    /// The notes that got a change from the server.
+    pub changed: Vec<ItemId>,
+    /// The notes that the server refused: the client took their changes back and shows them read-only.
+    pub refused: Vec<ItemId>,
+    /// Why some changes wait: the server refused them for a reason that can go away, for
+    /// example a limit. The client sends them again at the next sync.
+    pub waiting: Vec<String>,
+}
+
+/// The changes that `fetch` got from the server, for `apply`.
+#[derive(Debug, Default)]
+pub struct Fetched {
+    version: u64,
+    batches: Vec<Batch>,
+    personal: Option<PersonalBatch>,
+}
+
+impl Fetched {
+    pub fn is_empty(&self) -> bool {
+        self.batches.iter().all(Batch::is_empty) && self.personal.as_ref().is_none_or(|p| p.ops.is_empty())
+    }
+}
+
+/// A message of the live channel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A note of the user changed on a different device.
+    Note(ItemId),
+    /// The personal data of the user changed.
+    Personal,
+    /// The channel missed messages: get all changes.
+    Resync,
+}
+
+struct Session {
+    account: Account,
+    access: Option<(String, Instant)>,
+}
+
+/// The connection of one device to one server.
+pub struct Client {
+    origin: String,
+    session: Mutex<Session>,
+    vault: Arc<dyn Vault>,
+    tls: Tls,
+    agent: ureq::Agent,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Client {
+    /// A client with an account from a sign-in or from the vault.
+    pub fn new(account: Account, vault: Arc<dyn Vault>, tls: Tls) -> Result<Self> {
+        let agent = agent(&tls, Some(Duration::from_secs(120)))?;
+        Ok(Client { origin: origin(&account.server)?, session: Mutex::new(Session { account, access: None }), vault, tls, agent })
+    }
+
+    /// The client of the account in the vault, or None with no sign-in.
+    pub fn restore(vault: Arc<dyn Vault>, tls: Tls) -> Result<Option<Self>> {
+        match vault.load()? {
+            Some(account) => Ok(Some(Self::new(account, vault, tls)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The origin of the server.
+    pub fn server(&self) -> &str {
+        &self.origin
+    }
+
+    /// The name of the account on the server.
+    pub fn user(&self) -> String {
+        lock(&self.session).account.user.clone()
+    }
+
+    /// A valid access token. A refresh gives a new refresh token, which goes to the vault at once:
+    /// the server revokes the connection when an old refresh token comes again.
+    fn token(&self) -> Result<String> {
+        let mut s = lock(&self.session);
+        if let Some((token, until)) = &s.access
+            && Instant::now() + TOKEN_MARGIN < *until
+        {
+            return Ok(token.clone());
+        }
+        let form = [("grant_type", "refresh_token"), ("refresh_token", s.account.refresh.as_str()), ("client_id", s.account.client_id.as_str())];
+        let mut res = self.agent.post(format!("{}/oauth/token", self.origin)).send_form(form)?;
+        match res.status().as_u16() {
+            200 => {}
+            400 | 401 => return Err(Error::SignIn("the server does not know this device any more".into())),
+            status => return Err(Error::Server { status, message: "no new token".into() }),
+        }
+        let t: TokenAnswer = res.body_mut().read_json()?;
+        s.account.refresh = t.refresh_token;
+        self.vault.save(&s.account)?;
+        s.access = Some((t.access_token.clone(), Instant::now() + Duration::from_secs(t.expires_in)));
+        Ok(t.access_token)
+    }
+
+    /// One request with the access token. An answer 401 gets one new token and one more try.
+    fn call(&self, post: Option<&[u8]>, path: &str) -> Result<(u16, Vec<u8>)> {
+        for again in [true, false] {
+            let auth = format!("Bearer {}", self.token()?);
+            let url = format!("{}{path}", self.origin);
+            let mut res = match post {
+                Some(body) => self.agent.post(url).header("authorization", &auth).content_type("application/vnd.chaoz.batch").send(body)?,
+                None => self.agent.get(url).header("authorization", &auth).call()?,
+            };
+            let status = res.status().as_u16();
+            if status == 401 && again {
+                lock(&self.session).access = None;
+                continue;
+            }
+            if status == 401 {
+                return Err(Error::SignIn("the server refused the token".into()));
+            }
+            let body = res.body_mut().with_config().limit(MAX_ANSWER).read_to_vec()?;
+            return Ok((status, body));
+        }
+        unreachable!("the loop returns")
+    }
+
+    fn get_ok(&self, path: &str) -> Result<Vec<u8>> {
+        match self.call(None, path)? {
+            (200, body) => Ok(body),
+            (status, body) => Err(server_error(status, &body)),
+        }
+    }
+
+    /// Sends the changes of this device after the last sync. A batch that the server refuses
+    /// for a missing right goes back: the store takes its changes back and marks the note
+    /// read-only. A batch that the server refuses for an other reason waits for the next sync.
+    pub fn push(&self, store: &Mutex<Store>) -> Result<Report> {
+        let mut report = Report::default();
+        let (version, peer, notes) = {
+            let s = lock(store);
+            let peer = s.peer(&self.origin)?;
+            (s.version()?, peer, s.changed_notes(peer.sent, Source::Own)?)
+        };
+        for note in notes {
+            let batch = lock(store).export_note(note, peer.sent, Source::Own)?;
+            if batch.is_empty() {
+                continue;
+            }
+            let (status, body) = self.call(Some(&batch.encode()), &format!("/v1/sync/notes/{note}"))?;
+            match status {
+                200 => report.sent += 1,
+                400..=499 => {
+                    let r: Refusal = serde_json::from_slice(&body).unwrap_or_default();
+                    if matches!(r.error.as_str(), "no_right" | "foreign_item") {
+                        let server = match self.call(None, &format!("/v1/sync/notes/{note}/snapshot"))? {
+                            (200, bytes) => Batch::decode(&bytes, MAX_ANSWER as usize)?,
+                            _ => Batch { note, since: 0, version: 0, moves: vec![], states: vec![], texts: vec![] },
+                        };
+                        let mut s = lock(store);
+                        s.take_back(note, peer.sent, &server)?;
+                        s.set_read_only(note, true)?;
+                        report.refused.push(note);
+                    } else {
+                        report.waiting.push(format!("{note}: {}", if r.reason.is_empty() { format!("answer {status}") } else { r.reason }));
+                    }
+                }
+                _ => return Err(server_error(status, &body)),
+            }
+        }
+        let personal = lock(store).export_personal(peer.sent, Source::Own)?;
+        if !personal.ops.is_empty() {
+            match self.call(Some(&personal.encode()), "/v1/sync/personal")? {
+                (200, _) => {}
+                (status @ 400..=499, body) => {
+                    let r: Refusal = serde_json::from_slice(&body).unwrap_or_default();
+                    report.waiting.push(format!("personal data: {}", if r.reason.is_empty() { format!("answer {status}") } else { r.reason }));
+                }
+                (status, body) => return Err(server_error(status, &body)),
+            }
+        }
+        if report.waiting.is_empty() {
+            let mut s = lock(store);
+            let now = s.peer(&self.origin)?;
+            s.set_peer(&self.origin, PeerState { sent: version, ..now })?;
+        }
+        Ok(report)
+    }
+
+    /// Gets the changes of the server after the last sync. It does not change the store.
+    pub fn fetch(&self, store: &Mutex<Store>) -> Result<Fetched> {
+        let got = lock(store).peer(&self.origin)?.got;
+        #[derive(Deserialize)]
+        struct Changed {
+            version: u64,
+            notes: Vec<String>,
+        }
+        let list: Changed = serde_json::from_slice(&self.get_ok(&format!("/v1/sync/notes?since={got}"))?)
+            .map_err(|e| Error::Server { status: 200, message: format!("a wrong list of notes: {e}") })?;
+        let mut fetched = Fetched { version: list.version, ..Fetched::default() };
+        for note in list.notes {
+            let bytes = self.get_ok(&format!("/v1/sync/notes/{note}?since={got}"))?;
+            fetched.batches.push(Batch::decode(&bytes, MAX_ANSWER as usize)?);
+        }
+        let bytes = self.get_ok(&format!("/v1/sync/personal?since={got}"))?;
+        fetched.personal = Some(PersonalBatch::decode(&bytes, MAX_ANSWER as usize)?);
+        Ok(fetched)
+    }
+
+    /// Merges the changes of `fetch` into the store. Gives the notes that changed.
+    pub fn apply(&self, store: &Mutex<Store>, fetched: Fetched) -> Result<Vec<ItemId>> {
+        let mut s = lock(store);
+        let mut changed = Vec::new();
+        for batch in &fetched.batches {
+            let r = s.import_batch(batch)?;
+            if r.moves.received + r.states + r.texts > 0 {
+                changed.push(batch.note);
+            }
+        }
+        if let Some(p) = &fetched.personal {
+            for note in s.import_personal(p).map(|n| if n > 0 { p.ops.iter().map(|o| o.note).collect() } else { Vec::new() })? {
+                if !changed.contains(&note) {
+                    changed.push(note);
+                }
+            }
+        }
+        let now = s.peer(&self.origin)?;
+        s.set_peer(&self.origin, PeerState { got: fetched.version.max(now.got), ..now })?;
+        Ok(changed)
+    }
+
+    /// Sends the changes of this device and gets the changes of the server.
+    pub fn sync(&self, store: &Mutex<Store>) -> Result<Report> {
+        let mut report = self.push(store)?;
+        let fetched = self.fetch(store)?;
+        report.changed = self.apply(store, fetched)?;
+        Ok(report)
+    }
+
+    /// Listens to the live channel until `stop` is true, the time is over, or the connection
+    /// ends. Calls `on` for each change of a different device. The server sends a sign of life at
+    /// each heartbeat, so the client sees `stop` and the end of the time at least that often.
+    pub fn listen(&self, stop: &AtomicBool, until: Duration, mut on: impl FnMut(Event)) -> Result<()> {
+        let end = Instant::now() + until;
+        let agent = agent(&self.tls, None)?;
+        let mut res = agent.get(format!("{}/v1/live/events", self.origin)).header("authorization", format!("Bearer {}", self.token()?)).call()?;
+        if res.status().as_u16() != 200 {
+            let status = res.status().as_u16();
+            let body = res.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
+            return Err(server_error(status, &body));
+        }
+        let reader = BufReader::new(res.body_mut().with_config().limit(u64::MAX).reader());
+        let mut event = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|e| Error::Net(e.to_string()))?;
+            if stop.load(Ordering::Relaxed) || Instant::now() > end {
+                return Ok(());
+            }
+            if let Some(name) = line.strip_prefix("event:") {
+                event = name.trim().to_string();
+            } else if let Some(data) = line.strip_prefix("data:").filter(|_| event == "change") {
+                let v: serde_json::Value = serde_json::from_str(data.trim()).unwrap_or_default();
+                match v["type"].as_str() {
+                    Some("note") => {
+                        if let Some(n) = v["note"].as_str().and_then(|n| ItemId::from_str(n).ok()) {
+                            on(Event::Note(n));
+                        }
+                    }
+                    Some("personal") => on(Event::Personal),
+                    Some("resync") => on(Event::Resync),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the connection on the server and removes the account from the vault. With
+    /// `remove_notes`, the store loses each note. Else the notes stay, and a sign-in to a
+    /// server later sends them there.
+    pub fn sign_out(&self, store: &Mutex<Store>, remove_notes: bool) -> Result<()> {
+        let account = lock(&self.session).account.clone();
+        // The server can be unreachable: the device forgets the connection all the same.
+        let _ = self
+            .agent
+            .post(format!("{}/oauth/revoke", self.origin))
+            .send_form([("token", account.refresh.as_str()), ("client_id", account.client_id.as_str())]);
+        self.vault.delete()?;
+        let mut s = lock(store);
+        s.forget_peer(&self.origin)?;
+        if remove_notes {
+            s.clear_notes()?;
+        }
+        Ok(())
+    }
+}
+
+fn server_error(status: u16, body: &[u8]) -> Error {
+    let r: Refusal = serde_json::from_slice(body).unwrap_or_default();
+    let message = if r.reason.is_empty() { String::from_utf8_lossy(&body[..body.len().min(200)]).to_string() } else { r.reason };
+    Error::Server { status, message }
+}
+
+/// Random text for a PKCE verifier and a state.
+pub(crate) fn random_text() -> Result<String> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
+    Ok(data_encoding::BASE64URL_NOPAD.encode(&b))
+}
+
+/// Stops a `listen` from a different thread.
+pub fn stop_flag() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
+}

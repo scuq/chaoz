@@ -1,3 +1,5 @@
+import ChaozCore
+import ChaozEditor
 import Foundation
 import Testing
 @testable import ChaozApp
@@ -91,5 +93,33 @@ import Testing
         #expect(r == "Markdown hidden  ·  Done hidden")
         let (n, m) = StatusLine.texts(mode: .note, active: true, hidesMarkdown: false, hidesDone: true, outline: false)
         #expect(n == "-- NOTE --" && m == "Markdown shown", "Done hidden only shows with an outline")
+    }
+
+    /// F031: a read-only note and a sync that waits come first on the right.
+    @Test func theLineShowsAReadOnlyNoteAndTheSync() {
+        let (_, r) = StatusLine.texts(mode: .note, active: true, hidesMarkdown: false, hidesDone: false, outline: false, note: "Read-only  ·  Sync waits for the server")
+        #expect(r == "Read-only  ·  Sync waits for the server  ·  Markdown shown")
+    }
+}
+
+/// F031: a note that the server refused is read-only in the store, and the editor does not take keys.
+@MainActor
+@Suite struct ReadOnlyNoteTests {
+    @Test func theEditorOfAReadOnlyNoteTakesNoText() throws {
+        let editor = TextKit2Editor()
+        editor.open("Plan", at: 0)
+        editor.isEditable = false
+        #expect(!editor.isEditable)
+        editor.isEditable = true
+        #expect(editor.isEditable)
+    }
+
+    @Test func aStoreWithNoServerHasNoReadOnlyNote() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try ChaozStore.open(path: url.appendingPathComponent("ro.db").path)
+        let note = try store.create(position: .lastIn(parent: rootId()), text: "Plan")
+        #expect(try !store.isReadOnly(id: note))
     }
 }

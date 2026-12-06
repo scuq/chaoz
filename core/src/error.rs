@@ -17,6 +17,8 @@ pub enum Error {
     Position(&'static str),
     #[error("a remote timestamp is {ahead_ms} ms ahead of the local clock; the limit is {limit_ms} ms")]
     ClockAhead { ahead_ms: u64, limit_ms: u64 },
+    #[error("the note {0} is read-only: the server refused a change of it")]
+    ReadOnly(ItemId),
     #[error("key: {0}")]
     Key(&'static str),
     #[error("damaged batch: {0}")]

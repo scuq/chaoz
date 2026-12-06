@@ -102,6 +102,11 @@ public final class TextKit2Editor: NSObject, NoteEditor {
 
     public var text: String { textView.string }
 
+    public var isEditable: Bool {
+        get { textView.isEditable }
+        set { textView.isEditable = newValue }
+    }
+
     public func takeChanges() -> [TextSplice] {
         defer { changes = [] }
         return changes

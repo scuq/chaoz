@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var palette: Palette!
     private var settings = AppSettings.load()
     private var settingsWindow: SettingsWindow?
+    /// The sync with the server (F031).
+    let sync = SyncController()
     private var watcher: StoreWatcher?
     /// The editor area: the text of the note, or its outline (F018).
     private let area = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 760))
@@ -189,6 +191,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 if let id = self.current, self.visibleOutliner == nil, self.hasOutline(id) { self.showOutline() }
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
+                self.sync.host = self
+                self.sync.start()
             }
         }
         if let dir = Measure.snapshotFolder {
@@ -245,6 +249,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private func externalChange() {
         guard let store, let v = try? store.dataVersion(), v != seenVersion else { return }
         seenVersion = v
+        refreshFromStore()
+    }
+
+    /// Shows the store as it is now: the list, and the open note if it changed.
+    private func refreshFromStore() {
+        guard let store else { return }
         reloadList(query: list.query)
         if let outline = visibleOutliner {
             outline.reload()
@@ -289,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             return
         }
         hideOutline()
+        editor.isEditable = !((try? store.isReadOnly(id: id)) ?? false)
         editor.open(item.text, at: position)
         if length > 0 { editor.selection = EditorSelection(location: position, length: length) }
         editor.focus()
@@ -461,6 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
     /// The note list shows the change soon; the index work waits until the user is idle.
     private func scheduleListRefresh() {
+        sync.changed()
         listRefresh?.invalidate()
         listRefresh = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -607,7 +619,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if active { lastMode = mode }
         statusLine.show(mode: mode, active: active && window.isKeyWindow, hidesMarkdown: settings.hidesMarkdown,
                         hidesDone: UserDefaults.standard.bool(forKey: "outlineHidesDone"), outline: visibleOutliner != nil,
-                        pending: visibleOutliner?.pendingKeys ?? "")
+                        pending: visibleOutliner?.pendingKeys ?? "", note: statusNote)
+    }
+
+    /// The text before the view settings: a read-only note, and a problem of the sync.
+    private var statusNote: String {
+        var parts: [String] = []
+        if let id = current, (try? store?.isReadOnly(id: id)) == true { parts.append("Read-only") }
+        let s = sync.statusText
+        if !s.isEmpty { parts.append(s) }
+        return parts.joined(separator: "  ·  ")
     }
 
     /// The counts and dates of the note, in a popover under the info button.
@@ -641,7 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
     @objc func openSettings(_ sender: Any?) {
         if settingsWindow == nil {
-            let w = SettingsWindow(settings: settings)
+            let w = SettingsWindow(settings: settings, account: AccountRow(sync: sync))
             w.onChange = { [weak self] s in
                 guard let self else { return }
                 if s.captureKeys != self.settings.captureKeys { GlobalKeys.shared.register(s.captureKeys) }
@@ -869,4 +890,30 @@ final class NoteInfo: NSViewController {
         ])
         view = v
     }
+}
+
+// MARK: Sync (F031)
+
+extension AppDelegate: SyncHost {
+    var syncStore: ChaozStore? { store }
+
+    func flushEdits() {
+        saveChanges()
+        queue.sync {}
+    }
+
+    func syncApplied(changed: [String]) {
+        seenVersion = (try? store.dataVersion()) ?? seenVersion
+        if changed.isEmpty || changed.contains(where: { $0 == current }) {
+            refreshFromStore()
+            if let id = current, visibleOutliner == nil {
+                editor.isEditable = !((try? store.isReadOnly(id: id)) ?? false)
+            }
+        } else {
+            reloadList(query: list.query)
+        }
+        updateStatus()
+    }
+
+    func syncStatusChanged() { updateStatus() }
 }

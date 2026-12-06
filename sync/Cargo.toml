@@ -1,0 +1,31 @@
+[package]
+name = "chaoz-sync"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The sync client of chaoz: sign-in through the browser and the sync of note batches with the server (F031)."
+
+[lib]
+name = "chaoz_sync"
+
+[dependencies]
+chaoz-core = { path = "../core" }
+data-encoding = "2"
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+chaoz-server = { path = "../server" }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "cookies", "form"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+uuid = "1"
