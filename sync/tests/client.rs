@@ -396,3 +396,97 @@ async fn a_shared_note_syncs_with_each_role_and_the_end_of_a_share_stops_it() {
     assert!(a.lock().unwrap().share_mark(note).unwrap().is_none());
     server.stop().await;
 }
+
+/// F036: the example of the owner. A note with a pasted screenshot asks "make a clean note of
+/// this". A scripted agent finds the request through an MCP endpoint, reads the image, rewrites
+/// the note, and finishes the request. The device gets the change and the answer, and a restore
+/// brings the first text back.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_answers_a_help_request_and_a_restore_takes_its_change_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    account(&server, "alice");
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let (laptop, _) = sign_in(&server, "alice", "Laptop", step).await;
+    let laptop = Arc::new(laptop);
+    let l = Arc::new(Mutex::new(Store::open(dir.path().join("laptop.db")).unwrap()));
+
+    let shot = [&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..], &[3u8; 3000][..]].concat();
+    let first = {
+        let mut s = l.lock().unwrap();
+        let a = s.put_attachment(&shot).unwrap();
+        format!("Board\n\n![shot.png](att:{})\n", a.hash)
+    };
+    let note = {
+        let mut s = l.lock().unwrap();
+        let note = s.create(Position::LastIn(ItemId::ROOT), &first).unwrap();
+        s.ask_help(note, "make a clean note of this", "alice").unwrap();
+        note
+    };
+    sync(&laptop, &l).await;
+
+    // The user makes an endpoint that can change notes, with a long token for the agent.
+    let lc = laptop.clone();
+    let (url, token) = tokio::task::spawn_blocking(move || {
+        let e = lc.create_endpoint(serde_json::json!({ "name": "Claude", "write": true })).unwrap();
+        let t = lc.endpoint_token(e["id"].as_str().unwrap()).unwrap();
+        (e["url"].as_str().unwrap().to_string(), t)
+    })
+    .await
+    .unwrap();
+
+    // The agent: a script that calls the tools over HTTP.
+    let web = reqwest::Client::builder()
+        .tls_certs_only([reqwest::Certificate::from_pem(server.cert_pem.as_bytes()).unwrap()])
+        .resolve("localhost", server.addr)
+        .build()
+        .unwrap();
+    let call = |tool: &str, args: serde_json::Value| {
+        let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": args } });
+        let req = web.post(&url).bearer_auth(&token).header("content-type", "application/json").header("accept", "application/json, text/event-stream").body(body.to_string());
+        async move {
+            let out: serde_json::Value = serde_json::from_str(&req.send().await.unwrap().text().await.unwrap()).unwrap();
+            assert_eq!(out["result"]["isError"], false, "{out}");
+            out["result"].clone()
+        }
+    };
+    let open = call("open_requests", serde_json::json!({})).await;
+    let requests = open["structuredContent"]["requests"].as_array().unwrap().clone();
+    assert_eq!(requests.len(), 1, "{open}");
+    assert_eq!((requests[0]["note"].as_str(), requests[0]["request"]["text"].as_str()), (Some(note.to_string().as_str()), Some("make a clean note of this")));
+    let taken = call("take_request", serde_json::json!({ "note": note.to_string() })).await;
+    assert_eq!(taken["structuredContent"]["request"]["state"], "taken");
+    let hash = taken["structuredContent"]["note"]["attachments"][0]["hash"].as_str().unwrap().to_string();
+    let image = call("get_image", serde_json::json!({ "note": note.to_string(), "hash": hash })).await;
+    assert_eq!(image["content"][0]["mimeType"], "image/png");
+    assert!(call("open_requests", serde_json::json!({})).await["structuredContent"]["requests"].as_array().unwrap().is_empty());
+    let clean = "Board\n\n- Plan the release\n- Fix the login";
+    call("change_text", serde_json::json!({ "note": note.to_string(), "text": clean })).await;
+    let done = call("finish_request", serde_json::json!({ "note": note.to_string(), "answer": "I wrote the board as a list." })).await;
+    let made: Vec<u64> = serde_json::from_value(done["structuredContent"]["request"]["versions"].clone()).unwrap();
+    assert!(!made.is_empty(), "{done}");
+
+    // The device gets the clean note and the answer, with the versions of the agent.
+    sync(&laptop, &l).await;
+    let r = l.lock().unwrap().help_request(note).unwrap().unwrap();
+    assert_eq!((r.state, r.agent.as_str(), r.answer.as_str()), (chaoz_core::RequestState::Done, "Claude", "I wrote the board as a list."));
+    assert_eq!(r.versions, made);
+    assert_eq!(l.lock().unwrap().get(note).unwrap().text, clean);
+
+    // Show Changes: the history has the version of the agent and the version before it. A
+    // restore of the version before brings the screenshot back.
+    let lc = laptop.clone();
+    let (versions, before) = tokio::task::spawn_blocking(move || {
+        let versions = lc.versions(note).unwrap();
+        let agent = versions.iter().position(|v| v.seq == made[0]).unwrap();
+        let before = lc.version(note, versions[agent + 1].seq).unwrap();
+        (versions, before)
+    })
+    .await
+    .unwrap();
+    assert!(versions.iter().any(|v| v.agent && v.author == "Claude"), "{versions:?}");
+    l.lock().unwrap().restore_note(&before).unwrap();
+    sync(&laptop, &l).await;
+    assert_eq!(l.lock().unwrap().get(note).unwrap().text, first);
+    server.stop().await;
+}

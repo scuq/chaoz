@@ -134,6 +134,9 @@ enum MainMenu {
         let note = NSMenu(title: "Note")
         // F033: the members of a note.
         note.addItem(withTitle: "Share…", action: #selector(AppDelegate.shareNote(_:)), keyEquivalent: "")
+        // F036: a help request for an AI agent.
+        note.addItem(withTitle: "Ask AI…", action: #selector(AppDelegate.askAI(_:)), keyEquivalent: "a")
+            .keyEquivalentModifierMask = [.command, .option]
         note.addItem(.separator())
         note.addItem(withTitle: "Save Version", action: #selector(AppDelegate.saveVersion(_:)), keyEquivalent: "")
         note.addItem(withTitle: "History…", action: #selector(AppDelegate.showHistory(_:)), keyEquivalent: "")

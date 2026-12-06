@@ -26,6 +26,9 @@ pub enum ChaozError {
     BadId { id: String },
     #[error("{message}")]
     Storage { message: String },
+    /// A help request cannot change, for example an agent took it (F036).
+    #[error("{message}")]
+    Request { message: String },
     /// The sign-in at the server is not valid: the user must sign in again.
     #[error("{message}")]
     SignIn { message: String },
@@ -52,6 +55,7 @@ impl From<core::Error> for ChaozError {
             core::Error::Cycle(id) => ChaozError::Cycle { id: id.to_string() },
             core::Error::Fixed(id) => ChaozError::Fixed { id: id.to_string() },
             core::Error::Position(m) => ChaozError::Position { message: m.to_string() },
+            core::Error::Request(m) => ChaozError::Request { message: m },
             other => ChaozError::Storage { message: other.to_string() },
         }
     }
@@ -567,6 +571,39 @@ impl ChaozStore {
         }))
     }
 
+    /// The help request of a note, or none if the note never had one (F036).
+    pub fn help_request(&self, note: String) -> Result<Option<HelpRequest>> {
+        Ok(self.lock().help_request(id(&note)?)?.map(|r| HelpRequest {
+            text: r.text,
+            asked_by: r.asked_by,
+            asked_ms: r.asked_ms,
+            state: r.state.into(),
+            agent: r.agent,
+            changed_ms: r.changed_ms,
+            answer: r.answer,
+            versions: r.versions,
+        }))
+    }
+
+    /// The state of the request of a note, for the note list: a read with no text.
+    pub fn request_state(&self, note: String) -> Result<Option<RequestState>> {
+        Ok(self.lock().request_state(id(&note)?)?.map(Into::into))
+    }
+
+    /// Note › Ask AI: a new open request replaces the request before it. The next sync sends it.
+    pub fn ask_help(&self, note: String, text: String, asked_by: String) -> Result<()> {
+        self.lock().ask_help(id(&note)?, &text, &asked_by)?;
+        self.notify(vec![note]);
+        Ok(())
+    }
+
+    /// Cancels the request of a note.
+    pub fn cancel_help(&self, note: String) -> Result<()> {
+        self.lock().cancel_help(id(&note)?)?;
+        self.notify(vec![note]);
+        Ok(())
+    }
+
     /// The note as it is now, as the content of a version: for Undo of a restore, and to compare
     /// a version with the note (F034).
     pub fn note_version(&self, note: String) -> Result<Arc<NoteVersion>> {
@@ -586,6 +623,42 @@ impl ChaozStore {
         self.notify(ids);
         Ok(())
     }
+}
+
+/// The state of a help request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RequestState {
+    Open,
+    Taken,
+    Done,
+    Canceled,
+}
+
+impl From<core::RequestState> for RequestState {
+    fn from(s: core::RequestState) -> Self {
+        match s {
+            core::RequestState::Open => RequestState::Open,
+            core::RequestState::Taken => RequestState::Taken,
+            core::RequestState::Done => RequestState::Done,
+            core::RequestState::Canceled => RequestState::Canceled,
+        }
+    }
+}
+
+/// A help request of a note (F036).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct HelpRequest {
+    pub text: String,
+    /// The name of the user who asked.
+    pub asked_by: String,
+    pub asked_ms: u64,
+    pub state: RequestState,
+    /// The name of the agent that took or finished the request.
+    pub agent: String,
+    pub changed_ms: u64,
+    pub answer: String,
+    /// The versions of the note that the agent made, the oldest first.
+    pub versions: Vec<u64>,
 }
 
 /// One attachment of the store.

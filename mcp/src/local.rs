@@ -95,6 +95,17 @@ impl Backend for LocalBackend {
         Ok(Some((bytes, a.mime)))
     }
 
+    fn requests(&self, limit: usize) -> Result<Vec<NoteRef>> {
+        let s = self.lock();
+        s.open_requests(limit)?
+            .into_iter()
+            .map(|id| {
+                let i = s.get(id)?;
+                Ok(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None })
+            })
+            .collect()
+    }
+
     fn versions(&self, note: ItemId) -> Result<Vec<VersionInfo>> {
         let s = self.lock();
         is_note(&s, note)?;

@@ -127,12 +127,18 @@ final class HistoryWindow: NSWindowController, NSTableViewDelegate, NSTableViewD
         info.stringValue = "Getting the versions from the server…"
     }
 
-    /// Shows the versions, the newest first, and selects the newest.
+    /// The version to select when the list comes, for Show Changes of a help request (F036).
+    var preselect: UInt64?
+
+    /// Shows the versions, the newest first, and selects `preselect` or the newest.
     func show(_ list: [VersionEntry]) {
         entries = list
         table.reloadData()
         info.stringValue = list.isEmpty ? "The server has no version of this note yet." : ""
-        if !list.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
+        guard !list.isEmpty else { return }
+        let row = preselect.flatMap { seq in list.firstIndex { $0.seq == seq } } ?? 0
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
     }
 
     func fail(_ message: String) { info.stringValue = message }

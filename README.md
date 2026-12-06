@@ -213,6 +213,11 @@ A new endpoint can only read. Copy Address copies the address for the connector 
 New Token makes a long token for an agent that cannot sign in with OAuth.
 The check box On turns an endpoint off at once, and Show Log lists each call of the agent.
 Each change of an agent is a version, so History takes it back.
+Note › Ask AI (Option-Command-A) asks an agent for help with a note, for example "make a clean note of this" on a pasted screenshot (F036).
+The request syncs with the note. The note list shows Ask AI, AI works, or AI answered.
+A bar over the note shows the request and the answer of the agent. Cancel Request ends a request, and Dismiss hides an answer.
+Show Changes opens the history at the version of the agent.
+Tell the agent to look for open requests: it reads the note, does the work, and answers.
 `CHAOZ_VAULT_FILE` keeps the sign-in in a file in place of the keychain, and `CHAOZ_CA_FILE` adds a trusted certificate authority in PEM form.
 
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.

@@ -76,3 +76,30 @@ fn a_read_only_connection_has_no_tool_that_writes() {
     assert_eq!(chaoz_mcp::base64(b"Man"), "TWFu");
     assert_eq!(chaoz_mcp::base64(b"Ma"), "TWE=");
 }
+
+/// F036: an agent lists the open requests, takes one, and finishes it. A connection that cannot
+/// write sees the request but cannot take it.
+#[test]
+fn an_agent_takes_and_finishes_a_help_request() {
+    let (_dir, store, note, _) = setup();
+    store.lock().unwrap().ask_help(note, "plan the trip", "alice").unwrap();
+    let reader = LocalBackend::new(store.clone(), Rights::default());
+    let open = tool(&reader, "open_requests", json!({}));
+    assert_eq!(open["structuredContent"]["requests"][0]["note"], note.to_string(), "{open}");
+    assert_eq!(open["structuredContent"]["requests"][0]["request"]["text"], "plan the trip");
+    let r = rpc(&reader, 3, "tools/call", json!({ "name": "take_request", "arguments": { "note": note.to_string() } }));
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: false });
+    let taken = tool(&b, "take_request", json!({ "note": note.to_string() }));
+    assert_eq!(taken["structuredContent"]["request"]["state"], "taken", "{taken}");
+    assert_eq!(taken["structuredContent"]["note"]["title"], "Trip #travel");
+    assert_eq!(tool(&b, "take_request", json!({ "note": note.to_string() }))["isError"], true, "a taken request is not open");
+    assert!(tool(&b, "open_requests", json!({}))["structuredContent"]["requests"].as_array().unwrap().is_empty());
+    tool(&b, "add_item", json!({ "note": note.to_string(), "text": "book a hotel", "task": true }));
+    let done = tool(&b, "finish_request", json!({ "note": note.to_string(), "answer": "I added the hotel." }));
+    assert_eq!(done["structuredContent"]["request"]["state"], "done", "{done}");
+    let read = tool(&b, "read_note", json!({ "note": note.to_string() }));
+    assert_eq!(read["structuredContent"]["request"]["answer"], "I added the hotel.");
+    assert_eq!(tool(&b, "finish_request", json!({ "note": note.to_string(), "answer": "again" }))["isError"], true);
+}

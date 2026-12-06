@@ -118,7 +118,7 @@ impl Store {
                 for t in ["docs", "doc_updates", "text_marks", "flags", "tags"] {
                     s.db.prepare_cached(&format!("DELETE FROM {t} WHERE item=?1"))?.execute([rowid])?;
                 }
-                for t in ["places", "open_tasks"] {
+                for t in ["places", "open_tasks", "help"] {
                     s.db.prepare_cached(&format!("DELETE FROM {t} WHERE item=?1"))?.execute([rowid])?;
                 }
                 s.db.prepare_cached("DELETE FROM moves WHERE item=?1")?.execute([id])?;

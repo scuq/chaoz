@@ -39,6 +39,8 @@ final class SyncController {
     private var timer: Timer?
 
     var signedIn: Bool { client != nil }
+    /// The name of the account, or empty with no sign-in.
+    var user: String { client?.user() ?? "" }
     var account: String { client.map { "\($0.user()) at \($0.server())" } ?? "" }
 
     /// The text for the status line: empty while the sync works or the problem is new.

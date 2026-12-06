@@ -328,6 +328,7 @@ impl Store {
         db.execute_batch(crate::peer::SCHEMA)?;
         db.execute_batch(crate::attach::SCHEMA)?;
         db.execute_batch(crate::version::SCHEMA)?;
+        db.execute_batch(crate::help::SCHEMA)?;
         migrate(&db)?;
         // Written only if an index is missing: a write at each open shows as a change in each
         // other process.
@@ -1104,7 +1105,7 @@ impl Store {
 
     /// Writes the new changes of a document, its text, and the changed search chunks. `own` is
     /// true for a change of this device. True if the document had a new change.
-    fn persist(&mut self, rowid: i64, own: bool) -> Result<bool> {
+    pub(crate) fn persist(&mut self, rowid: i64, own: bool) -> Result<bool> {
         let now = self.hlc.wall_now() as i64;
         let new = self.docs.get(&rowid).expect("persist follows doc").doc.oplog_vv() != self.docs[&rowid].saved;
         if new {
@@ -1129,6 +1130,9 @@ impl Store {
             c.saved = vv;
         }
         let text = c.doc.get_text(TEXT).to_string();
+        if new {
+            crate::help::index(db, rowid, &c.doc)?;
+        }
         if reindex(db, rowid, &text)? {
             db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE rowid=?2")?.execute(params![now, rowid])?;
         }

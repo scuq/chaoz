@@ -19,6 +19,8 @@ pub enum Error {
     ClockAhead { ahead_ms: u64, limit_ms: u64 },
     #[error("the note {0} is read-only: the server refused a change of it")]
     ReadOnly(ItemId),
+    #[error("help request: {0}")]
+    Request(String),
     #[error("key: {0}")]
     Key(&'static str),
     #[error("damaged batch: {0}")]

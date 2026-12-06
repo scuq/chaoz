@@ -14,6 +14,8 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         var images: [String] = []
         /// The owner and the role of a shared note, for example "alice · read-only" (F033).
         var shared: String = ""
+        /// The state of a help request, for example "Ask AI" (F036).
+        var request: String = ""
     }
 
     /// The text of a shared note in the list and in the status line (F033).
@@ -134,7 +136,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         cell.title.stringValue = r.title
         cell.detail.stringValue = r.detail
         cell.detail.isHidden = r.detail.isEmpty
-        cell.date.stringValue = r.shared.isEmpty ? dateText(r.changed) : "\(dateText(r.changed))  ·  \(r.shared)"
+        cell.date.stringValue = ([dateText(r.changed), r.shared, r.request].filter { !$0.isEmpty }).joined(separator: "  ·  ")
         cell.show(images: r.images.compactMap { thumbnail?($0) })
         return cell
     }

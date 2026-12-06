@@ -636,6 +636,41 @@ impl Backend for ServerBackend {
         Ok(out)
     }
 
+    fn requests(&self, limit: usize) -> chaoz_mcp::Result<Vec<NoteRef>> {
+        let mut out = Vec::new();
+        let mut add = |owner: &str, name: Option<&String>, notes: Option<&[ItemId]>| -> chaoz_mcp::Result<()> {
+            let store = self.store_of(owner)?;
+            let s = lock(&store);
+            let mut open = s.open_requests(1000)?;
+            if let Some(n) = notes {
+                open.retain(|id| n.contains(id));
+            }
+            let mut ids = self.scoped(&s, Some(&open), None, limit)?;
+            if name.is_none() {
+                ids = self.own_notes(ids)?;
+            }
+            for id in ids {
+                let i = s.get(id)?;
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: name.cloned() });
+            }
+            Ok(())
+        };
+        add(&self.user.id, None, None)?;
+        for ((owner, name), notes) in self.shared_by_owner()? {
+            add(&owner, Some(&name), Some(&notes))?;
+        }
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    fn agent(&self) -> String {
+        self.endpoint.name.clone()
+    }
+
+    fn author_id(&self) -> Option<String> {
+        Some(self.author.id.clone())
+    }
+
     fn search(&self, query: &str, limit: usize) -> chaoz_mcp::Result<Vec<Hit>> {
         let start = Instant::now();
         let opts = SearchOptions { limit, ..SearchOptions::default() };

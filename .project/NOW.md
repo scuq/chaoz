@@ -1,9 +1,8 @@
 # Now
 
 Focus:
-- F036 Ask AI: a help request on a note
+- F037 Local MCP interface of the client
 
 Next:
-- F037 Local MCP interface of the client
 
 Blockers:

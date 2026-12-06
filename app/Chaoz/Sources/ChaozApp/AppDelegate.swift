@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var infoPopover: NSPopover?
     /// The mode of the keys and the view settings, under the editor (F026).
     private let statusLine = StatusLine()
+    /// The help request of the open note, over the editor area (F036).
+    private let helpBar = HelpBar()
     private var lastMode = KeyMode.note
     private var statusObservers: [Any] = []
     private var current: String?
@@ -95,14 +97,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             text.trailingAnchor.constraint(equalTo: area.trailingAnchor),
             text.bottomAnchor.constraint(equalTo: area.bottomAnchor),
         ])
-        // The editor area over the status line.
+        // The help bar over the editor area, and the editor area over the status line.
         let column = NSView()
         area.translatesAutoresizingMaskIntoConstraints = false
         statusLine.translatesAutoresizingMaskIntoConstraints = false
+        helpBar.translatesAutoresizingMaskIntoConstraints = false
+        helpBar.onEnd = { [weak self] in self?.endHelpRequest() }
+        helpBar.onShowChanges = { [weak self] versions in self?.showHistory(select: versions.first) }
+        column.addSubview(helpBar)
         column.addSubview(area)
         column.addSubview(statusLine)
         NSLayoutConstraint.activate([
-            area.topAnchor.constraint(equalTo: column.topAnchor),
+            helpBar.topAnchor.constraint(equalTo: column.safeAreaLayoutGuide.topAnchor),
+            helpBar.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            helpBar.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            area.topAnchor.constraint(equalTo: helpBar.bottomAnchor),
             area.leadingAnchor.constraint(equalTo: column.leadingAnchor),
             area.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             area.bottomAnchor.constraint(equalTo: statusLine.topAnchor),
@@ -454,7 +463,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             return NoteList.Row(id: id, title: Self.title(item.text), detail: snippets[id] ?? NotePreview.preview(item.text),
                                 changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000),
                                 images: NotePreview.imageHashes(item.text),
-                                shared: NoteList.sharedText((try? store.shareMark(note: id)) ?? nil))
+                                shared: NoteList.sharedText((try? store.shareMark(note: id)) ?? nil),
+                                request: HelpText.mark((try? store.requestState(note: id)) ?? nil))
         }
         list.show(rows, selected: current)
     }
@@ -633,6 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         statusLine.show(mode: mode, active: active && window.isKeyWindow, hidesMarkdown: settings.hidesMarkdown,
                         hidesDone: UserDefaults.standard.bool(forKey: "outlineHidesDone"), outline: visibleOutliner != nil,
                         pending: visibleOutliner?.pendingKeys ?? "", note: statusNote)
+        updateHelpBar()
     }
 
     /// The text before the view settings: a read-only note, and a problem of the sync.
@@ -731,6 +742,10 @@ extension AppDelegate: NSMenuItemValidation {
             return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
         }
         if item.action == #selector(showHistory(_:)) { return sync.signedIn && historyNote != nil }
+        if item.action == #selector(askAI(_:)) {
+            guard let note = historyNote else { return false }
+            return (try? store.isReadOnly(id: note)) != true && (try? store.inTrash(id: note)) == false
+        }
         if item.action == #selector(shareNote(_:)) { return sync.signedIn && historyNote != nil }
         // Only the owner moves a shared note to the trash (ADR-029).
         if item.action == #selector(deleteNote(_:)) {
@@ -1014,7 +1029,10 @@ extension AppDelegate {
         }
     }
 
-    @objc func showHistory(_ sender: Any?) {
+    @objc func showHistory(_ sender: Any?) { showHistory(select: nil) }
+
+    /// Opens the history, with the version `select` selected if the server has it.
+    func showHistory(select: UInt64?) {
         guard let note = historyNote, let item = try? store.get(id: note) else { return }
         saveChanges()
         historyWindow?.close()
@@ -1026,6 +1044,7 @@ extension AppDelegate {
             return (try? self?.store.noteVersion(note: note))??.markdown() ?? ""
         }
         h.restore = { [weak self] v in self?.restoreVersion(v) }
+        h.preselect = select
         historyWindow = h
         h.showWindow(nil)
         sync.versions(of: note) { [weak h] r in
@@ -1053,6 +1072,66 @@ extension AppDelegate {
         if current == note { refreshFromStore() } else { show(note) }
         reloadList(query: list.query)
         sync.changed()
+    }
+}
+
+// MARK: Ask AI (F036)
+
+extension AppDelegate {
+    /// Note › Ask AI: the user types what the agent must do with the note. An agent finds the
+    /// request through an MCP endpoint or `chaoz mcp`.
+    @objc func askAI(_ sender: Any?) {
+        guard let note = historyNote else { return }
+        flushEdits()
+        let old = (try? store.helpRequest(note: note)) ?? nil
+        let a = NSAlert()
+        a.messageText = "Ask AI"
+        a.informativeText = "Type what an AI agent must do with this note. An agent with access to the note finds the request and answers here."
+        let field = NSTextField(string: old.map { $0.state == .open ? $0.text : "" } ?? "")
+        field.placeholderString = "Make a clean note of this"
+        field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+        a.accessoryView = field
+        a.addButton(withTitle: "Ask")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        a.beginSheetModal(for: window) { [weak self] r in
+            guard let self, r == .alertFirstButtonReturn else { return }
+            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            do {
+                try self.store.askHelp(note: note, text: text, askedBy: self.sync.user)
+            } catch {
+                NSAlert(error: error).runModal()
+                return
+            }
+            self.helpChanged()
+        }
+    }
+
+    /// Cancel Request or Dismiss in the help bar.
+    func endHelpRequest() {
+        guard let note = historyNote else { return }
+        do {
+            try store.cancelHelp(note: note)
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        helpChanged()
+    }
+
+    private func helpChanged() {
+        seenVersion = (try? store.dataVersion()) ?? seenVersion
+        reloadList(query: list.query)
+        updateStatus()
+        sync.changed()
+    }
+
+    func updateHelpBar() {
+        guard let store else { return }
+        let note = historyNote
+        guard let note, ((try? store.requestState(note: note)) ?? nil) != nil else { return helpBar.show(nil) }
+        helpBar.show((try? store.helpRequest(note: note)) ?? nil)
     }
 }
 

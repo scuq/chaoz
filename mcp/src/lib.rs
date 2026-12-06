@@ -1,7 +1,8 @@
 //! The tools of chaoz for AI agents over the Model Context Protocol (MCP), ADR-030.
 //!
 //! - The tools are the commands of the user, written once: search, list and read notes, get an
-//!   image, create a note, change text, add, move, check, and delete items, and list versions.
+//!   image, create a note, change text, add, move, check, and delete items, list versions, and
+//!   list, take, and finish help requests (F036).
 //! - A `Backend` gives the notes in the scope of one connection and decides the rights. The
 //!   server has one backend for each endpoint (F035). `LocalBackend` works on one store for the
 //!   command `chaoz mcp` (F037).
@@ -15,7 +16,7 @@ mod local;
 
 pub use local::LocalBackend;
 
-use chaoz_core::{ItemId, Position, State, Store, TextChange, VersionInfo};
+use chaoz_core::{HelpRequest, ItemId, Position, State, Store, TextChange, VersionInfo};
 use serde_json::{Value, json};
 use std::str::FromStr;
 
@@ -102,6 +103,16 @@ pub trait Backend {
     /// The bytes and the media type of an attachment of a note in the scope.
     fn attachment(&self, note: ItemId, hash: &str) -> Result<Option<(Vec<u8>, String)>>;
     fn versions(&self, note: ItemId) -> Result<Vec<VersionInfo>>;
+    /// The notes in the scope with an open help request, the oldest request first.
+    fn requests(&self, limit: usize) -> Result<Vec<NoteRef>>;
+    /// The name of the agent, which a help request shows.
+    fn agent(&self) -> String {
+        "AI agent".into()
+    }
+    /// The author id of the versions that the connection makes, if the backend makes versions.
+    fn author_id(&self) -> Option<String> {
+        None
+    }
     /// Writes one call to the log of the connection.
     fn audit(&self, _tool: &str, _note: Option<ItemId>) {}
 }
@@ -164,6 +175,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
              schema(json!({ "note": id, "hash": { "type": "string" } }), &["note", "hash"]), true),
         tool("list_versions", "Lists the versions of a note: the author, the time, and a summary of each change.",
              schema(json!({ "note": id }), &["note"]), true),
+        tool("open_requests", "Lists the help requests that wait for an agent: the note, its title, the request, and who asked. Take a request before you work on it.",
+             schema(json!({ "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &[]), true),
     ];
     if rights.create {
         v.push(tool("create_note", "Makes a new note. The first line of the text is the title.",
@@ -181,6 +194,10 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": id, "item": id, "done": { "type": "boolean" } }), &["note", "item", "done"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": id, "item": id }), &["note", "item"]), false),
+            tool("take_request", "Takes the open help request of a note, so that no other agent works on it. Gives the request and the note. Then do the work with the other tools, and call finish_request.",
+                 schema(json!({ "note": id }), &["note"]), false),
+            tool("finish_request", "Finishes the help request of a note with an answer to the user: what you did, or why you could not. The request keeps the versions that you made.",
+                 schema(json!({ "note": id, "answer": { "type": "string" } }), &["note", "answer"]), false),
         ]);
     }
     v
@@ -257,6 +274,14 @@ pub fn note_json(s: &Store, note: ItemId) -> Result<Value> {
     }))
 }
 
+/// A help request as the tools give it.
+pub fn request_json(r: &HelpRequest) -> Value {
+    json!({
+        "text": r.text, "asked_by": r.asked_by, "asked_ms": r.asked_ms, "state": r.state.name(),
+        "agent": r.agent, "answer": r.answer, "versions": r.versions,
+    })
+}
+
 /// The result of a tool: the JSON as text, and as structured content.
 fn ok(v: Value) -> Value {
     json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false })
@@ -295,7 +320,50 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
         }
         "read_note" => {
             let note = need_id(args, "note")?;
-            backend.read(note, &mut |s| note_json(s, note))
+            backend.read(note, &mut |s| {
+                let mut v = note_json(s, note)?;
+                if let Some(r) = s.help_request(note)? {
+                    v["request"] = request_json(&r);
+                }
+                Ok(v)
+            })
+        }
+        "open_requests" => {
+            let notes = backend.requests(limit(args, 20, 100))?;
+            let mut out = Vec::new();
+            for n in notes {
+                let r = backend.read(n.id, &mut |s| Ok(s.help_request(n.id)?.map_or(Value::Null, |r| request_json(&r))))?;
+                let mut v = json!({ "note": n.id.to_string(), "title": n.title, "request": r });
+                if let Some(o) = &n.owner {
+                    v["owner"] = json!(o);
+                }
+                out.push(v);
+            }
+            Ok(json!({ "requests": out }))
+        }
+        "take_request" if rights.write => {
+            let note = need_id(args, "note")?;
+            let agent = backend.agent();
+            backend.change(note, name, &mut |s| {
+                let r = s.take_help(note, &agent)?;
+                Ok(json!({ "request": request_json(&r), "note": note_json(s, note)? }))
+            })
+        }
+        "finish_request" if rights.write => {
+            let note = need_id(args, "note")?;
+            let answer = arg_text(args, "answer")?.to_string();
+            let since = backend.read(note, &mut |s| Ok(json!(s.help_request(note)?.map(|r| r.changed_ms))))?;
+            let since = since.as_u64().ok_or_else(|| Error::Invalid("the note has no help request".into()))?;
+            let author = backend.author_id();
+            let made: Vec<u64> = backend
+                .versions(note)?
+                .iter()
+                .filter(|v| v.author.agent && v.at_ms >= since && author.as_ref().is_none_or(|a| *a == v.author.id))
+                .map(|v| v.seq)
+                .rev()
+                .collect();
+            let agent = backend.agent();
+            backend.change(note, name, &mut |s| Ok(json!({ "request": request_json(&s.finish_help(note, &agent, &answer, &made)?) })))
         }
         "get_image" => {
             let note = need_id(args, "note")?;

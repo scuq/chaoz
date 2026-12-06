@@ -346,7 +346,7 @@ impl From<chaoz_core::Error> for Refusal {
             E::ClockAhead { .. } => refuse(StatusCode::UNPROCESSABLE_ENTITY, "clock", e.to_string()),
             E::Wire(_) => refuse(StatusCode::BAD_REQUEST, "damaged", e.to_string()),
             E::TooLarge { .. } => refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large", e.to_string()),
-            E::NotFound(_) | E::Cycle(_) | E::Fixed(_) | E::Position(_) | E::Text(_) | E::ReadOnly(_) => {
+            E::NotFound(_) | E::Cycle(_) | E::Fixed(_) | E::Position(_) | E::Text(_) | E::ReadOnly(_) | E::Request(_) => {
                 refuse(StatusCode::BAD_REQUEST, "invalid", e.to_string())
             }
             E::Db(_) | E::Key(_) => Error::from(e).into(),

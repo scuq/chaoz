@@ -210,8 +210,8 @@ A new token replaces the old one.
 If the endpoint is off or ended, or the administrator locked the account, a call gets 403 and the error `endpoint_off`.
 The removal of an endpoint revokes its OAuth connections.
 
-The tools are `search`, `list_notes`, `read_note`, `get_image`, and `list_versions`.
-With the right to change notes, also `change_text`, `add_item`, `move_item`, `check_item`, and `delete_item`.
+The tools are `search`, `list_notes`, `read_note`, `get_image`, `list_versions`, and `open_requests`.
+With the right to change notes, also `change_text`, `add_item`, `move_item`, `check_item`, `delete_item`, `take_request`, and `finish_request`.
 With the right to create notes, also `create_note`.
 A note out of the scope gives a tool error, as if the note does not exist.
 A note that the user can only read takes no change.
@@ -221,6 +221,14 @@ Each change of a tool is one batch, with a version before and after it.
 The author of the version is the name of the endpoint, marked as an agent.
 A shared note stays in the store of its owner, and the agent works on that store (ADR-031).
 A search reads at most 16 stores for 2 seconds.
+
+A help request (F036) is data of a note: the request text, who asked, the state, the agent, and the answer.
+It is in the Loro document of the note, so it syncs in the batch of the note.
+Only a user who can write the note changes the request.
+`open_requests` lists the notes in the scope with an open request.
+`take_request` sets the state `taken`, so that a second agent cannot take it.
+`finish_request` sets the state `done` with the answer and the versions that the endpoint made after the take.
+The server never calls an agent. The agent asks for open requests when its user tells it to, or on a schedule at its provider.
 The audit log gets the entry `mcp_call` for each call of a tool, with the endpoint, the tool, and the note.
 `GET /v1/endpoints/ID/log` gives these entries to the app.
 
