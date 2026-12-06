@@ -318,6 +318,9 @@ The test does not cover the ACME lines and the HTTP/3 lines of the public side.
 
        docker build -f server/Dockerfile -t chaoz-server .
 
+   The workflow `.github/workflows/server.yml` builds the same image for linux/arm64 on each push to `main`.
+   It starts the image, gets `/healthz`, and pushes `ghcr.io/OWNER/chaoz-server` with the tags of the commit and `main`.
+
 2. Make the master key. The server runs as user 65532.
 
        docker run --rm chaoz-server key new > master.key

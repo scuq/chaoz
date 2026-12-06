@@ -1,0 +1,80 @@
+# Builds the image of chaoz-server for linux/arm64, starts it once as a test, and pushes it to
+# ghcr.io/<owner>/chaoz-server with the tags <commit> and main.
+# A pull request builds and tests the image and pushes nothing.
+# The runner is arm64, the architecture of the target server, so no emulation is necessary.
+name: server
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "core/**"
+      - "ffi/**"
+      - "cli/**"
+      - "bench/**"
+      - "server/**"
+      - "sync/**"
+      - "mcp/**"
+      - ".dockerignore"
+      - ".github/workflows/server.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "server/**"
+      - "sync/**"
+      - "mcp/**"
+      - ".github/workflows/server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/chaoz-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: chaoz-server:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start the image and get /healthz
+        run: |
+          key="$(docker run --rm chaoz-server:test key new)"
+          docker run -d --name chaoz -p 127.0.0.1:8443:8443 \
+            -e CHAOZ_SERVER_MASTER_KEY="$key" chaoz-server:test
+          for i in $(seq 1 30); do
+            if curl -fsk https://127.0.0.1:8443/healthz; then echo; exit 0; fi
+            sleep 1
+          done
+          docker logs chaoz
+          exit 1
+      - name: Remove the test container
+        if: always()
+        run: docker rm -f chaoz || true
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the image
+        if: github.event_name != 'pull_request'
+        run: |
+          docker tag chaoz-server:test "$IMAGE:$GITHUB_SHA"
+          docker tag chaoz-server:test "$IMAGE:main"
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:main"

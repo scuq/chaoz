@@ -11,6 +11,8 @@ COPY ffi ffi
 COPY cli cli
 COPY bench bench
 COPY server server
+COPY sync sync
+COPY mcp mcp
 RUN cargo build --release --locked -p chaoz-server \
     && mkdir /data
 
