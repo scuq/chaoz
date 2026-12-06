@@ -75,7 +75,7 @@ web/app/test.sh --bench                   # also the benchmarks of principle 1 o
 ```
 
 `web/app/test.sh --bench` needs the generated store of `cargo run --release -p chaoz-bench`.
-One benchmark is above its budget in each browser: the save in a note of 100,000 words takes 12 ms to 23 ms at p99, and the budget is 10 ms.
+The save in a note of 100,000 words takes 5.5 ms at p99 in Chrome and 3.9 ms in WebKit, and 10.6 ms in Firefox, just over its budget of 10 ms (ADR-037).
 [web/app/README.md](web/app/README.md) has the details.
 
 ## Run the app

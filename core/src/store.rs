@@ -58,8 +58,11 @@ CREATE TABLE IF NOT EXISTS text_marks(item INTEGER NOT NULL, seq INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS doc_updates(item INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL,
     PRIMARY KEY(item, seq)) WITHOUT ROWID;
 -- The text of each item, in chunks for the search index (the only copy of the plain text).
-CREATE TABLE IF NOT EXISTS chunks(rowid INTEGER PRIMARY KEY, item INTEGER NOT NULL, start INTEGER NOT NULL, text TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS chunks_item ON chunks(item, start);
+-- `ord` orders the chunks of an item, and `len16` is the length of the text in UTF-16 units: the
+-- start of a chunk in the text is the sum of the lengths before it (F052). A chunk of schema 2
+-- has no length.
+CREATE TABLE IF NOT EXISTS chunks(rowid INTEGER PRIMARY KEY, item INTEGER NOT NULL, ord INTEGER NOT NULL, text TEXT NOT NULL, len16 INTEGER);
+CREATE INDEX IF NOT EXISTS chunks_item ON chunks(item, ord);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, content='chunks', content_rowid='rowid',
     prefix='2 3', tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
@@ -77,7 +80,26 @@ CREATE INDEX IF NOT EXISTS items_state_seq ON items(state_seq) WHERE state_seq >
 
 /// The schema of this build. Schema 2 gives each change a version of the store and each move
 /// the notes that it changes (ADR-029).
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+/// The pages of merge work of the full-text index in a save that changed it (F052).
+const MERGE_PAGES: i64 = 8;
+/// The chunks of schema 2 that one call of maintain gives a length (F052).
+const LENGTHS_PER_MAINTAIN: usize = 2_000;
+
+/// Brings the chunks of a store of schema 2 to schema 3, before the schema runs: the start of
+/// a chunk becomes its order key, which keeps the order, and each chunk gets a length.
+fn migrate_chunks(db: &Connection) -> Result<()> {
+    let old: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('chunks') WHERE name='start'", [], |r| r.get(0))?;
+    if old > 0 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE chunks RENAME COLUMN start TO ord;
+             ALTER TABLE chunks ADD COLUMN len16 INTEGER;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
+}
 
 /// Brings a store of schema 1 to schema 2, once: the new columns, the version 1 for each change
 /// that is there, and the notes of each move, from a replay of the move log in memory.
@@ -251,6 +273,8 @@ pub(crate) struct Cached {
     saved: VersionVector,
     updates: u32,
     tick: u64,
+    /// The chunks of the text in the index, after the first save of this document.
+    chunks: Option<chunks::Chunks>,
 }
 
 /// One store of items in one SQLite file.
@@ -330,6 +354,11 @@ impl Store {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536;
              PRAGMA mmap_size=0; PRAGMA wal_autocheckpoint=0; PRAGMA journal_size_limit=67108864;",
         )?;
+        // A browser has no write-ahead log for SQLite on OPFS. A journal that keeps its file and
+        // only truncates it saves the change of the file pool at each commit (F052).
+        #[cfg(target_family = "wasm")]
+        db.execute_batch("PRAGMA journal_mode=TRUNCATE;")?;
+        migrate_chunks(&db)?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(notes::SCHEMA)?;
         db.execute_batch(crate::peer::SCHEMA)?;
@@ -484,6 +513,23 @@ impl Store {
         Ok(())
     }
 
+    /// Gives up to `max` chunks of schema 2 their length in UTF-16 units. Gives the number that
+    /// it did: 0 if each chunk has its length. `maintain` does a part at each call.
+    pub fn fill_lengths(&mut self, max: usize) -> Result<usize> {
+        self.batch(|s| {
+            let rows: Vec<(i64, String)> = s
+                .db
+                .prepare_cached("SELECT rowid, text FROM chunks WHERE len16 IS NULL LIMIT ?1")?
+                .query_map([max as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut set = s.db.prepare_cached("UPDATE chunks SET len16=?1 WHERE rowid=?2")?;
+            for (rowid, text) in &rows {
+                set.execute(params![chunks::utf16_len(text) as i64, rowid])?;
+            }
+            Ok(rows.len())
+        })
+    }
+
     /// Work for a quiet moment, for example after two seconds with no typing: merges the
     /// segments of the full-text index, and writes one snapshot for each text document with
     /// many saved updates, so that saves, loads, and searches stay fast.
@@ -493,6 +539,9 @@ impl Store {
             .prepare("SELECT item FROM doc_updates GROUP BY item HAVING count(*) >= ?1")?
             .query_map([COMPACT_AFTER], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        // The lengths of chunks of schema 2, a part at each call: the search reads the text of a
+        // chunk with no length (F052).
+        self.fill_lengths(LENGTHS_PER_MAINTAIN)?;
         // Merge steps of the full-text index until no work is left or the time is used.
         // A browser has no monotonic clock for WebAssembly: the clock of the store measures there.
         #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -547,7 +596,7 @@ impl Store {
     pub fn get(&self, id: ItemId) -> Result<Item> {
         self.db
             .prepare_cached(
-                "SELECT parent, key, (SELECT group_concat(text, '' ORDER BY start) FROM chunks WHERE item=items.rowid),
+                "SELECT parent, key, (SELECT group_concat(text, '' ORDER BY ord) FROM chunks WHERE item=items.rowid),
                         state, created, changed FROM items WHERE id=?1",
             )?
             .query_row([id], |r| {
@@ -576,7 +625,7 @@ impl Store {
     /// One call for the outline of a note (F018); one indexed query for each item.
     pub fn subtree(&self, id: ItemId) -> Result<Vec<(ItemId, ItemId, String, State)>> {
         let mut st = self.db.prepare_cached(
-            "SELECT id, (SELECT group_concat(text, '' ORDER BY start) FROM chunks WHERE item=items.rowid), state
+            "SELECT id, (SELECT group_concat(text, '' ORDER BY ord) FROM chunks WHERE item=items.rowid), state
              FROM items WHERE parent=?1 ORDER BY key, id",
         )?;
         let mut out = Vec::new();
@@ -1109,7 +1158,7 @@ impl Store {
         }
         self.tick += 1;
         let saved = doc.oplog_vv();
-        self.docs.insert(rowid, Cached { doc, saved, updates, tick: self.tick });
+        self.docs.insert(rowid, Cached { doc, saved, updates, tick: self.tick, chunks: None });
     }
 
     /// The Loro document of an item, from the cache or from the store.
@@ -1171,7 +1220,18 @@ impl Store {
         if new {
             crate::help::index(db, rowid, &c.doc)?;
         }
-        if reindex(db, rowid, &text)? {
+        let mut cached = match c.chunks.take() {
+            Some(x) => x,
+            None => chunks::Chunks::load(db, rowid)?,
+        };
+        let changed = index_text(db, rowid, &mut cached, text)?;
+        c.chunks = Some(cached);
+        // A small step of merge work in each save that changed the index, so that the segments
+        // do not collect until a save must merge 16 of them at once (F052).
+        if changed {
+            db.prepare_cached("INSERT INTO search(search, rank) VALUES('merge', ?1)")?.execute([MERGE_PAGES])?;
+        }
+        if changed {
             db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE rowid=?2")?.execute(params![now, rowid])?;
         }
         Ok(new)
@@ -1218,61 +1278,33 @@ fn compact(db: &Connection, c: &mut Cached, rowid: i64) -> Result<()> {
 /// task, or code, the tags and the open-task mark of the item are derived again (F024). True if
 /// a chunk changed.
 pub(crate) fn reindex(db: &Connection, rowid: i64, text: &str) -> Result<bool> {
-    let old: Vec<(i64, i64, String)> = db
-        .prepare_cached("SELECT rowid, start, text FROM chunks WHERE item=?1")?
-        .query_map([rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut by_text: HashMap<&str, Vec<(i64, i64)>> = HashMap::new();
-    for (r, s, t) in &old {
-        by_text.entry(t.as_str()).or_default().push((*r, *s));
+    let mut c = chunks::Chunks::load(db, rowid)?;
+    index_text(db, rowid, &mut c, text.to_string())
+}
+
+/// Makes the chunks of an item in `c` and in the store equal to the chunks of its text, and
+/// derives the tags and the open tasks again if a changed chunk can have one. True if the text
+/// changed.
+fn index_text(db: &Connection, rowid: i64, c: &mut chunks::Chunks, text: String) -> Result<bool> {
+    let u = chunks::update(db, rowid, c, text)?;
+    if u.marks {
+        notes::derive(db, rowid, c.text())?;
     }
-    let mut changed = false;
-    // Tags and tasks change only with a changed chunk that has one of their characters.
-    let marks = |t: &str| t.contains(['#', '[', '`', '~']);
-    let mut derive = false;
-    let mut insert = db.prepare_cached("INSERT INTO chunks(item, start, text) VALUES(?1, ?2, ?3)")?;
-    let mut shift = db.prepare_cached("UPDATE chunks SET start=?1 WHERE rowid=?2")?;
-    for (start, t) in chunks::split(text) {
-        if t.is_empty() {
-            continue;
-        }
-        match by_text.get_mut(t).and_then(Vec::pop) {
-            Some((r, s)) => {
-                if s != start as i64 {
-                    shift.execute(params![start as i64, r])?;
-                }
-            }
-            None => {
-                insert.execute(params![rowid, start as i64, t])?;
-                changed = true;
-                derive |= marks(t);
-            }
-        }
-    }
-    let mut del = db.prepare_cached("DELETE FROM chunks WHERE rowid=?1")?;
-    for (t, rows) in by_text {
-        for (r, _) in rows {
-            del.execute([r])?;
-            changed = true;
-            derive |= marks(t);
-        }
-    }
-    if derive {
-        notes::derive(db, rowid, text)?;
-    }
-    Ok(changed)
+    Ok(u.changed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The item and the start of each chunk that matches, in UTF-16 units.
     fn hits(s: &Store, q: &str) -> Vec<(i64, i64)> {
         let mut st = s
             .db
-            .prepare("SELECT c.item, c.start FROM search JOIN chunks c ON c.rowid = search.rowid WHERE search MATCH ?1")
+            .prepare("SELECT c.item, c.ord FROM search JOIN chunks c ON c.rowid = search.rowid WHERE search MATCH ?1")
             .unwrap();
-        st.query_map([q], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect()
+        let found: Vec<(i64, i64)> = st.query_map([q], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|x| x.unwrap()).collect();
+        found.into_iter().map(|(item, ord)| (item, s.chunk_start(item, ord).unwrap() as i64)).collect()
     }
 
     #[test]
@@ -1322,11 +1354,56 @@ mod tests {
             s.db.prepare("SELECT rowid FROM chunks ORDER BY rowid").unwrap().query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
         let new = after.iter().filter(|r| !before.contains(r)).count();
         assert!(new <= 2, "{new} chunks were indexed again");
+        // The chunks after the edit keep their rows: the save writes no row of them (F052).
+        // The changes count the rows of the search index and of the document too.
+        let changes = s.db.total_changes();
+        s.save_text(id, TextChange::Splice { at: at + 6, delete: 0, insert: "y " }).unwrap();
+        let rows = s.db.total_changes() - changes;
+        assert!((rows as usize) < before.len() / 8, "{rows} rows changed for one character, with {} chunks", before.len());
         let h = hits(&s, "zebra");
         assert_eq!(h.len(), 1);
         assert!(h[0].1 <= at as i64);
         let line9999 = text.find("line 9999 ").unwrap() as i64;
         let start_of_later_chunk = hits(&s, "\"line 19999\"")[0].1;
         assert!(start_of_later_chunk > line9999);
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    use crate::Search;
+
+    /// A store of schema 2: the chunks have a start and no length. The open brings it to schema 3,
+    /// and the text, the search, and the places of the matches stay.
+    #[test]
+    fn a_store_of_schema_2_gets_order_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.db");
+        let text: String = (0..3_000).map(|i| format!("line {i} 😀 alpha\n")).collect();
+        let id = {
+            let mut s = Store::open(&path).unwrap();
+            let id = s.create(Position::LastIn(ItemId::ROOT), &text).unwrap();
+            // Back to schema 2: the start of each chunk as the order, with no length.
+            let rows: Vec<(i64, i64, String)> = s.db.prepare("SELECT rowid, item, text FROM chunks ORDER BY item, ord").unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|x| x.unwrap()).collect();
+            let mut starts = HashMap::new();
+            for (rowid, item, t) in rows {
+                let at = starts.entry(item).or_insert(0usize);
+                s.db.execute("UPDATE chunks SET ord=?1, len16=NULL WHERE rowid=?2", params![*at as i64, rowid]).unwrap();
+                *at += t.encode_utf16().count();
+            }
+            s.db.execute_batch("ALTER TABLE chunks RENAME COLUMN ord TO start; ALTER TABLE chunks DROP COLUMN len16;").unwrap();
+            id
+        };
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.get(id).unwrap().text, text);
+        let at = text.find("line 2000 ").unwrap();
+        let hit = s.search("\"line 2000\"", Default::default()).unwrap();
+        assert_eq!(hit[0].position, text[..at].encode_utf16().count());
+        s.save_text(id, TextChange::Splice { at: 0, delete: 0, insert: "new " }).unwrap();
+        assert_eq!(s.get(id).unwrap().text, format!("new {text}"));
+        let hit = s.search("\"line 2000\"", Default::default()).unwrap();
+        assert_eq!(hit[0].position, text[..at].encode_utf16().count() + 4);
     }
 }

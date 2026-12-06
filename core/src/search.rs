@@ -1,6 +1,6 @@
 //! The global search over each item (principle 3, F002).
 //!
-//! The index is FTS5 on the text chunks of ADR-013. A hit is a chunk: the search maps it to its
+//! The index is FTS5 on the text chunks of ADR-037. A hit is a chunk: the search maps it to its
 //! item, gives each item once, and gives the position of the first match in the text of the item.
 
 use crate::{ItemId, Result, Store};
@@ -126,11 +126,11 @@ impl Store {
             o => o,
         };
         let sql = if order == Order::Relevance {
-            "SELECT i.id, c.start, highlight(search, 0, char(1), char(2)) FROM search
+            "SELECT i.id, c.item, c.ord, highlight(search, 0, char(1), char(2)) FROM search
              JOIN chunks c ON c.rowid = search.rowid JOIN items i ON i.rowid = c.item
              WHERE search MATCH ?1 ORDER BY rank"
         } else {
-            "SELECT i.id, c.start, highlight(search, 0, char(1), char(2)) FROM search
+            "SELECT i.id, c.item, c.ord, highlight(search, 0, char(1), char(2)) FROM search
              JOIN chunks c ON c.rowid = search.rowid JOIN items i ON i.rowid = c.item
              WHERE search MATCH ?1 ORDER BY search.rowid DESC"
         };
@@ -149,15 +149,30 @@ impl Store {
             {
                 continue;
             }
-            let start: i64 = r.get(1)?;
-            let marked: String = r.get(2)?;
-            out.push(hit(id, start as usize, &marked));
+            let start = self.chunk_start(r.get(1)?, r.get(2)?)?;
+            let marked: String = r.get(3)?;
+            out.push(hit(id, start, &marked));
         }
         Ok(out)
     }
 }
 
 impl Store {
+    /// The start of a chunk in the text of its item, in UTF-16 units: the length of the chunks
+    /// before it. A chunk of schema 2 has no length: its text gives it.
+    pub(crate) fn chunk_start(&self, item: i64, ord: i64) -> Result<usize> {
+        let mut st = self.db.prepare_cached("SELECT len16, CASE WHEN len16 IS NULL THEN text END FROM chunks WHERE item=?1 AND ord<?2")?;
+        let mut rows = st.query(rusqlite::params![item, ord])?;
+        let mut start = 0;
+        while let Some(r) = rows.next()? {
+            start += match r.get::<_, Option<i64>>(0)? {
+                Some(n) => n as usize,
+                None => crate::chunks::utf16_len(&r.get::<_, String>(1)?),
+            };
+        }
+        Ok(start)
+    }
+
     /// True if the item is below the root, or with `trash` also below the trash.
     fn visible(&self, id: ItemId, trash: bool) -> Result<bool> {
         Ok(self.is_ancestor(ItemId::ROOT, id)? || (trash && self.is_ancestor(ItemId::TRASH, id)?))

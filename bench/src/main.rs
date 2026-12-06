@@ -209,7 +209,21 @@ fn main() -> ExitCode {
     };
     // An open brings the base to the schema of this build (new indexes, once), so that no run
     // measures that. The close writes the log back to the file before the copy.
-    drop(Store::open(&base).unwrap());
+    // The lengths of the chunks of a store of an older schema, as maintain gives them over time.
+    {
+        let mut s = Store::open(&base).unwrap();
+        let mut filled = 0;
+        loop {
+            let n = s.fill_lengths(200_000).unwrap();
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        if filled > 0 {
+            eprintln!("gave {filled} chunks their length (once)");
+        }
+    }
     let run = dir.join("run.db");
     for ext in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{ext}", run.display()));

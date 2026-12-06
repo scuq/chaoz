@@ -114,6 +114,7 @@ impl Store {
             ids.push(note);
             for id in ids {
                 let Ok(rowid) = s.rowid(id) else { continue };
+                s.docs.remove(&rowid);
                 crate::store::reindex(&s.db, rowid, "")?;
                 for t in ["docs", "doc_updates", "text_marks", "flags", "tags"] {
                     s.db.prepare_cached(&format!("DELETE FROM {t} WHERE item=?1"))?.execute([rowid])?;

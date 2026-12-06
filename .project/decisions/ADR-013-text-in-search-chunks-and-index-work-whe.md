@@ -1,10 +1,10 @@
 ---
 id: ADR-013
 title: Text in search chunks, and index work when the app is idle
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [store, search, core]
-superseded_by:
+superseded_by: ADR-037
 files: [core/]
 ---
 

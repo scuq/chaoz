@@ -118,7 +118,7 @@ pub(crate) fn backfill(db: &Connection) -> Result<()> {
     db.execute_batch("BEGIN IMMEDIATE")?;
     let r = (|| -> Result<()> {
         let texts: Vec<(i64, String)> = db
-            .prepare("SELECT item, group_concat(text, '') FROM (SELECT item, text FROM chunks ORDER BY item, start) GROUP BY item")?
+            .prepare("SELECT item, group_concat(text, '') FROM (SELECT item, text FROM chunks ORDER BY item, ord) GROUP BY item")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (rowid, text) in texts {

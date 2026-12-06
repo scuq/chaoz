@@ -104,8 +104,7 @@ The client is 6.59 MB as files and 1.75 MB with Brotli.
 `test.sh` builds the server and the command-line tool and runs `test/sync.mjs`: a server with a new data directory, a browser that signs in, and the command-line tool as a second device.
 `test.sh` also runs the tests of the styler and of the gate, the tests in the browsers (`test/e2e.mjs`), and the editor benchmarks of principle 1 (`test/bench-editor.mjs`): open a note of 100,000 words at its start and in the middle, and a key in a paragraph of 2,000 words. A budget that breaks fails the tests.
 `test.sh --bench` also needs the generated store from `cargo run --release -p chaoz-bench`.
-One benchmark is above its budget in each browser.
-The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the budget is 10 ms.
+One benchmark is just over its budget in Firefox: the save in a note of 100,000 words takes 10.6 ms at p99, and the budget is 10 ms. Chrome takes 5.5 ms and WebKit 3.9 ms (ADR-037).
 `server/tests/client.rs` tests the routes of the server.
 
 ## Files

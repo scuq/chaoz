@@ -512,7 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 self.seenVersion = (try? self.store.dataVersion()) ?? self.seenVersion
             }
         }
-        // Index work when the user is idle (ADR-013).
+        // Index work when the user is idle (ADR-037).
         idle?.invalidate()
         idle = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
