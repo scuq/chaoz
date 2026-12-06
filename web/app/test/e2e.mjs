@@ -35,7 +35,7 @@ for (const name of names) {
   };
   // A file that the policy refuses.
   await ctx.addInitScript(() => addEventListener("securitypolicyviolation", (e) => console.error(`policy: ${e.violatedDirective} ${e.blockedURI}`)));
-  // The start gate (ADR-035): a browser that a test controls is no installed app, and most give
+  // The start gate (ADR-036): a browser that a test controls is no installed app, and most give
   // it no persistent storage. The answer of the browser comes from this switch in the tests.
   // "real" keeps the answer of the browser.
   await ctx.addInitScript(() => {
@@ -50,6 +50,8 @@ for (const name of names) {
       };
     proto.persist = answer("persist");
     proto.persisted = answer("persisted");
+    // An installed app (ADR-036): the tests say so with a second switch.
+    Object.defineProperty(Navigator.prototype, "standalone", { configurable: true, get: () => localStorage.getItem("test-installed") === "yes" });
   });
   const ready = async (page) => JSON.parse(await (await page.waitForSelector("html[data-ready]", { state: "attached", timeout: 30000 })).getAttribute("data-ready"));
   const titles = (page) => page.locator(".list li strong").allTextContents();
@@ -90,6 +92,16 @@ for (const name of names) {
     await page.locator("main.gate button").click();
     await ready(page);
     step("Try again starts the client when the browser gives persistent storage");
+
+    // An installed app starts with no persistent storage: Safari gives none (F049).
+    await page.evaluate(() => (localStorage.setItem("test-persist", "no"), localStorage.setItem("test-installed", "yes")));
+    await page.goto(app);
+    await ready(page);
+    await page.evaluate(() => localStorage.removeItem("test-installed"));
+    await page.goto(app);
+    await page.waitForSelector("main.gate");
+    await page.evaluate(() => localStorage.setItem("test-persist", "yes"));
+    step("an installed app starts with no persistent storage, and the same page in a tab does not");
 
     await page.goto(app + "?test");
     const first = await ready(page);

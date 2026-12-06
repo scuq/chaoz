@@ -41,12 +41,13 @@ An attachment of a note is one file on OPFS in the directory `.chaoz-files`, wit
 The worker writes the file, and each tab reads it, so the list and the note show the images of a note with no network.
 `src/lib/files.js` has this. The images show above the text of the note until the editor shows them in the text.
 
-The client runs only with persistent storage (ADR-035).
+The client runs with persistent storage, or as an installed app (ADR-036).
 At each start it asks the browser with `navigator.storage.persist()`, before it opens the store.
-If the browser refuses, the client opens no store, starts no worker, and keeps no files.
+In a tab with the answer no, the client opens no store, starts no worker, and keeps no files.
 It shows one page that gives the reason and the steps to install the client in this browser, with a button to try again.
-`src/lib/gate.js` has the question and the steps for each browser.
+`src/lib/gate.js` has the question, the test for an installed app, and the steps for each browser.
 Safari and Chrome give persistent storage to no page in a tab and ask no question, so the user must install the client there. Firefox asks the user.
+Safari gives persistent storage also to no installed app, so an installed app runs without it.
 
 The service worker `src/sw.js` keeps the files of the client, so that the client starts with no network.
 `public/manifest.webmanifest` lets the user install the client as a web app.
@@ -106,10 +107,11 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 
 - A call that changes the store can fail in a tab that does not own the store, if the owner closes at that moment. The client does not send such a call again, because the owner may have done it.
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
-- The answer of an installed web app is not measured yet in a browser (F049).
+- An installed app in Safari runs with no persistent storage. The client trusts the rule of Safari that it keeps the data of an installed web app (ADR-036).
+- The installed app is not measured yet in Chrome, in Edge, on Android, and on iOS (F049).
 - The list shows at most 500 notes.
 - The text of a note is plain text. The page does not render Markdown.
 
 ## See also
 
-`docs/server.md`, `docs/principles.md`, `web/spike/README.md`, ADR-034, ADR-035
+`docs/server.md`, `docs/principles.md`, `web/spike/README.md`, ADR-034, ADR-036

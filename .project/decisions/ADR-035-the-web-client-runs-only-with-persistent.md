@@ -1,10 +1,10 @@
 ---
 id: ADR-035
 title: The web client runs only with persistent storage
-status: accepted
+status: superseded
 date: 2026-12-06
 tags: [web, app, store]
-superseded_by:
+superseded_by: ADR-036
 files: [web/]
 ---
 

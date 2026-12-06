@@ -1,5 +1,8 @@
-// The start gate of the web client (ADR-035): the client runs only with storage that the browser
-// does not delete by itself, so that it never downloads a store that can go away.
+// The start gate of the web client (ADR-036): the client runs only with storage that the browser
+// does not delete by itself, so that it never downloads a store that can go away. That is so if
+// the browser gives persistent storage, or if the client runs as an installed app: Safari gives
+// persistent storage to no page and to no installed app (F049), and keeps the data of an
+// installed app.
 
 /// True if the browser gives persistent storage to this site. Asks the browser if it did not
 /// give it before. One answer covers the store, the attachments, and the files of the client.
@@ -7,6 +10,18 @@ export async function persistent() {
   const storage = navigator.storage;
   if (!storage?.persist || !storage.persisted) return false;
   return (await storage.persisted()) || (await storage.persist());
+}
+
+/// True if the client runs as an installed web app, not in a tab of the browser.
+export function installed() {
+  return matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+
+/// True if the client can start: the browser gives persistent storage, or the client is an
+/// installed app. It asks for persistent storage in both cases.
+export async function allowed() {
+  const granted = await persistent().catch(() => false);
+  return granted || installed();
 }
 
 /// How the user gets persistent storage in the browser with this user agent text: the name of

@@ -2,7 +2,7 @@
   // The window of the web client: the sidebar, the note list, and the note, as in the app.
   import { onMount } from "svelte";
   import { start, call, stop } from "./lib/store.js";
-  import { persistent, guide } from "./lib/gate.js";
+  import { allowed, guide } from "./lib/gate.js";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
   import NoteView from "./NoteView.svelte";
@@ -39,8 +39,8 @@
     await refresh();
   }
 
-  /// The start (ADR-035): with no persistent storage the client opens no store, starts no
-  /// worker, and keeps no files. It only tells the user how to get persistent storage.
+  /// The start (ADR-036): in a tab with no persistent storage the client opens no store, starts
+  /// no worker, and keeps no files. It only tells the user how to install it.
   async function begin() {
     // One start at a time: a second one would start a second worker, which finds the store busy.
     if (beginning) return;
@@ -53,7 +53,7 @@
   }
 
   async function open() {
-    if (!(await persistent().catch(() => false))) {
+    if (!(await allowed())) {
       phase = "refused";
       refusals += 1;
       return;
@@ -103,8 +103,8 @@
   <main class="message gate" data-refusals={refusals}>
     <h1>chaoz needs storage that stays</h1>
     <p>
-      chaoz keeps all your notes on this device. Your browser did not give this page storage that stays, so the browser could delete the notes, and chaoz would
-      download all of them again. chaoz does not start without it.
+      chaoz keeps all your notes on this device. In a tab, your browser gives this page no storage that stays, so the browser could delete the notes, and chaoz
+      would download all of them again. Install chaoz as an app, and it starts.
     </p>
     <h2>In {help.browser}</h2>
     <ol>
