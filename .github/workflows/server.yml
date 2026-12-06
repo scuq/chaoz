@@ -18,6 +18,8 @@ on:
       - "server/**"
       - "sync/**"
       - "mcp/**"
+      - "web/app/**"
+      - "app/Chaoz/Resources/Fonts/**"
       - ".dockerignore"
       - "scripts/version.py"
       - ".github/workflows/server.yml"
@@ -27,6 +29,7 @@ on:
       - "server/**"
       - "sync/**"
       - "mcp/**"
+      - "web/app/**"
       - ".github/workflows/server.yml"
   workflow_dispatch:
 

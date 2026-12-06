@@ -3,9 +3,10 @@
 ## BLUF
 
 `chaoz-server` is the server of chaoz for sync, sharing, and MCP endpoints for AI agents.
-It has TLS on port 8443, passkey and password accounts, and OAuth 2.1 for devices and agents.
-It keeps the notes encrypted, with a size limit for each account and a total limit.
+It has TLS on port 8443, passkey and password accounts, and OAuth 2.1.
+It keeps the notes encrypted, with storage limits.
 The pages on `/admin` show the users and their storage, and control accounts, limits, and registration.
+It also serves the web client of chaoz under `/app`.
 Put the server behind a reverse proxy, then sign in on `/admin` with the one-time password.
 
 ## Usage
@@ -293,6 +294,29 @@ The server never calls an agent. The agent asks for open requests when its user 
 The audit log gets the entry `mcp_call` for each call of a tool, with the endpoint, the tool, and the note.
 `GET /v1/endpoints/ID/log` gives these entries to the app.
 
+### Web client
+
+The server serves the web client of chaoz under `/app` (ADR-034).
+The client is in `web/app/` and keeps the notes on the device, so the server gives only its files.
+The routes of the client need no sign-in.
+`server/build.rs` puts each file of `web/app/dist` into the binary at the build of the server.
+`/app` redirects to `/app/`, `/app/` is the page, and `/app/FILE` is one file.
+
+Each answer has a content security policy.
+The policy lets the browser load scripts, styles, fonts, and data only from this server.
+It also lets the browser compile WebAssembly and start workers of this server.
+The client shows in no frame.
+
+A file in `/app/assets/` has a hash of its content in its name.
+Its answer has `cache-control: public, max-age=31536000, immutable`.
+The page, `sw.js`, the manifest, and the icons have `cache-control: no-cache`.
+A browser that sends `accept-encoding: br` gets a Brotli copy of a file when the copy is smaller.
+The client is 6.59 MB as files and 1.75 MB with Brotli.
+
+If the build had no `web/app/dist`, the server has no web client and answers 503 under `/app`.
+The variable `CHAOZ_WEB_CLIENT=required` at the build makes a missing `web/app/dist` a build error.
+[web/app/README.md](../web/app/README.md) describes the client.
+
 ### Routes
 
 | Route | Answer |
@@ -326,6 +350,9 @@ The audit log gets the entry `mcp_call` for each call of a tool, with the endpoi
 | `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
 | `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account, the connection of the access token, and `storage`. With no valid token: 401 and the address of the metadata |
+| `GET /app` | A redirect to `/app/` |
+| `GET /app/` | The page of the web client |
+| `GET /app/FILE` | One file of the web client, for example `assets/NAME-HASH.js`, `sw.js`, or `manifest.webmanifest`. No sign-in. The status is 404 for an unknown file and 503 if the build has no web client |
 | `GET /register`, `GET /login`, `GET /account` | The pages to make an account, to sign in, and to see the account |
 | `GET /admin/login`, `POST /admin/login`, `POST /admin/setup` | The sign-in of the admin account, and its first setup with a new password and TOTP |
 | `GET /admin` | The users with their state, sessions, connections, last activity, storage, and storage limit, the total storage, and the registration |
@@ -386,6 +413,9 @@ The test does not cover the ACME lines and the HTTP/3 lines of the public side.
 1. Build the image from the root of the repository.
 
        docker build -f server/Containerfile -t chaoz-server .
+
+   The image has the web client: the stage `web` of `server/Containerfile` runs `web/app/build.sh`, and the stage of the server fails if the client is missing.
+   A build with `cargo build -p chaoz-server` has the client only if `web/app/build.sh` ran before.
 
    The workflow `.github/workflows/server.yml` builds the same image for linux/arm64 on each push to `main`.
    It starts the image, gets `/healthz`, and pushes `ghcr.io/OWNER/chaoz-server` with the tags of the commit and `main`.
@@ -577,6 +607,7 @@ You cannot undo it. If the user can change their mind, make a backup first.
 - An attacker on the address of the administrator can lock the administrator out for `limits.admin_lockout_seconds`. Use `admin_allow`, or wait, or run `admin reset` on the server, which does not end a lockout.
 - A person who knows the name of an account can make its owner wait, 15 minutes at most for each try. A passkey sign-in has no delay for a name.
 - With no `trusted_proxies`, all users behind the proxy have one address and one delay.
+- A server built with `cargo build` and no earlier `web/app/build.sh` has no web client and answers 503 under `/app`.
 - The passkey pages need a current browser. The tests use an authenticator in software, not a browser.
 - A user cannot change a password on the account page. Run `account reset` for the user.
 - A registration that waits for its TOTP code is in memory. A restart of the server ends it.
@@ -591,4 +622,4 @@ You cannot undo it. If the user can change their mind, make a backup first.
 
 ## See also
 
-`docs/principles.md`, ADR-026, ADR-027, ADR-028, ADR-029, ADR-030, ADR-031
+`docs/principles.md`, ADR-026, ADR-027, ADR-028, ADR-029, ADR-030, ADR-031, ADR-034

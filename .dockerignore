@@ -4,3 +4,10 @@ docs
 .git
 .project
 **/.build
+!app/Chaoz/Resources/Fonts
+web/spike
+web/app/node_modules
+web/app/dist
+web/app/core/target
+web/app/core/pkg
+web/app/core/pkg-bench

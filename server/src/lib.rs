@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod admin;
 pub mod attach;
 pub mod app;
+pub mod client;
 pub mod config;
 pub mod keys;
 pub mod mcp;

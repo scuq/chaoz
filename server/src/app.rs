@@ -83,6 +83,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/live", get(live_socket))
         .route("/v1/live/events", get(live_events))
         .merge(crate::web::routes())
+        .merge(crate::client::routes())
         .merge(crate::oauth::routes())
         .merge(crate::sync::routes())
         .merge(crate::attach::routes())

@@ -82,3 +82,10 @@ for (const name of names) {
 }
 fs.writeFileSync(path.join(here, `results-core-${items}.json`), JSON.stringify(all, null, 1));
 server.close();
+// A budget of principle 1 that breaks fails the build.
+const broken = Object.entries(all).flatMap(([name, r]) => (r.error ? [`${name}: ${r.error.split("\n")[0]}`] : r.benches.filter((b) => b.p99 > b.budget).map((b) => `${name}: ${b.name}`)));
+if (broken.length) {
+  console.log(`\n${broken.length} benchmark(s) broke the budget:\n  ${broken.join("\n  ")}`);
+  process.exit(1);
+}
+console.log("\nAll budgets pass.");

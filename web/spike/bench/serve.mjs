@@ -1,4 +1,5 @@
-// A static server for the spikes: the page, the WebAssembly module, and the generated store of
+// A static server for the benchmarks: the page, the core of the web client with its benchmarks
+// (web/app/core/pkg-bench, from web/app/build.sh --bench), and the generated store of
 // bench/ (target/bench/base-N.db). Usage: node serve.mjs [--items N] [--port P]
 import http from "node:http";
 import fs from "node:fs";
@@ -32,7 +33,7 @@ export function start(onResult, port = defaultPort) {
     let file;
     if (url.pathname === "/base.db") file = path.join(repo, `target/bench/base-${items}.db`);
     else if (url.pathname === "/base.meta") file = path.join(repo, `target/bench/base-${items}.meta`);
-    else if (url.pathname.startsWith("/pkg/")) file = path.join(here, "../core-wasm/pkg", url.pathname.slice(5));
+    else if (url.pathname.startsWith("/pkg/")) file = path.join(here, "../../app/core/pkg-bench", url.pathname.slice(5));
     else if (url.pathname.startsWith("/editor/")) file = path.join(here, "../editor/dist", url.pathname.slice(8) || "index.html");
     else file = path.join(here, url.pathname === "/" ? "index.html" : url.pathname.slice(1));
     if (!file.startsWith(repo) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {

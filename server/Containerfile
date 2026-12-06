@@ -2,6 +2,25 @@
 # Build from the root of the repository: docker build -f server/Containerfile -t chaoz-server .
 # docs/dependencies.md lists the versions. scripts/deps.py check reports newer ones.
 
+# The web client (ADR-034): the core as WebAssembly and the pages, in web/app/dist.
+FROM rust:1.100.1-alpine3.24 AS web
+# clang compiles SQLite for WebAssembly, and llvm has the ar for its objects.
+RUN apk add --no-cache musl-dev clang22 llvm22 nodejs npm
+RUN rustup target add wasm32-unknown-unknown
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY core core
+COPY ffi ffi
+COPY cli cli
+COPY bench bench
+COPY server server
+COPY sync sync
+COPY mcp mcp
+COPY web/app web/app
+# The fonts of the macOS app.
+COPY app/Chaoz/Resources/Fonts app/Chaoz/Resources/Fonts
+RUN web/app/build.sh
+
 FROM rust:1.100.1-alpine3.24 AS build
 # perl and make build the OpenSSL that SQLCipher uses for the encryption of the database.
 RUN apk add --no-cache musl-dev perl make linux-headers
@@ -14,6 +33,9 @@ COPY bench bench
 COPY server server
 COPY sync sync
 COPY mcp mcp
+COPY --from=web /src/web/app/dist web/app/dist
+# A release has the web client: with no dist the build fails.
+ENV CHAOZ_WEB_CLIENT=required
 RUN cargo build --release --locked -p chaoz-server \
     && mkdir /data
 

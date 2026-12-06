@@ -1,0 +1,246 @@
+{
+ "core": {
+  "mode": "bench",
+  "worker_start_ms": 84.28,
+  "wasm_ms": 245.42000000000002,
+  "vfs_ms": 31.620000000000005,
+  "import_ms": 1970.5800000000002,
+  "import_mb": 217.346048,
+  "first_open": "open_ms=1215.70 recent=50",
+  "ready_at": 1796562461677.92,
+  "benches": [
+   {
+    "name": "open the store and list recent items (core part of the cold start)",
+    "median": 1.96,
+    "p99": 2.48,
+    "max": 2.48,
+    "budget": 300,
+    "n": 5
+   },
+   {
+    "name": "read the text of a note of 100,000 words (core part of open)",
+    "median": 0.4,
+    "p99": 1.02,
+    "max": 1.02,
+    "budget": 50,
+    "n": 20
+   },
+   {
+    "name": "search after a key press",
+    "median": 0.54,
+    "p99": 4.88,
+    "max": 9.2,
+    "budget": 50,
+    "n": 84
+   },
+   {
+    "name": "structure command in an outline of 10,000 items",
+    "median": 0.96,
+    "p99": 3.22,
+    "max": 6.36,
+    "budget": 16,
+    "n": 1000
+   },
+   {
+    "name": "save a change of a random item",
+    "median": 1.84,
+    "p99": 4.86,
+    "max": 155.46,
+    "budget": 10,
+    "n": 1000
+   },
+   {
+    "name": "save a change in a note of 100,000 words",
+    "median": 7.2,
+    "p99": 12.8,
+    "max": 13.86,
+    "budget": 10,
+    "n": 200
+   }
+  ],
+  "bench_total_ms": 8246.779999999999,
+  "storage_usage_mb": 289.406976,
+  "storage_quota_mb": 41231.686042,
+  "persisted": false,
+  "navigation_to_ready_ms": 4757.119873046875,
+  "isolated": true
+ },
+ "starts": [
+  {
+   "mode": "start",
+   "worker_start_ms": 12.7,
+   "wasm_ms": 42.66,
+   "vfs_ms": 8.599999999999994,
+   "first_open": "open_ms=33.40 recent=50",
+   "ready_at": 1796562470898.22,
+   "navigation_to_ready_ms": 106.5,
+   "isolated": true
+  },
+  {
+   "mode": "start",
+   "worker_start_ms": 13.62,
+   "wasm_ms": 35.52,
+   "vfs_ms": 12,
+   "first_open": "open_ms=29.40 recent=50",
+   "ready_at": 1796562471334.5,
+   "navigation_to_ready_ms": 114.1201171875,
+   "isolated": true
+  },
+  {
+   "mode": "start",
+   "worker_start_ms": 26.04,
+   "wasm_ms": 55.14,
+   "vfs_ms": 12.5,
+   "first_open": "open_ms=34.52 recent=50",
+   "ready_at": 1796562471799.7002,
+   "navigation_to_ready_ms": 154.2802734375,
+   "isolated": true
+  },
+  {
+   "mode": "start",
+   "worker_start_ms": 18.66,
+   "wasm_ms": 65.74000000000001,
+   "vfs_ms": 40.8,
+   "first_open": "open_ms=30.58 recent=50",
+   "ready_at": 1796562472277.28,
+   "navigation_to_ready_ms": 167.679931640625,
+   "isolated": true
+  },
+  {
+   "mode": "start",
+   "worker_start_ms": 33.34,
+   "wasm_ms": 59.38,
+   "vfs_ms": 45.379999999999995,
+   "first_open": "open_ms=57.12 recent=50",
+   "ready_at": 1796562472812,
+   "navigation_to_ready_ms": 218.47998046875,
+   "isolated": true
+  }
+ ],
+ "editor": {
+  "editor": true,
+  "agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+  "info": {
+   "chars": 704460,
+   "words": 100904,
+   "longAt": 351424,
+   "normalAt": 365553
+  },
+  "hide_off": {
+   "open at the start": {
+    "parse": 0,
+    "created": 2.700000000000273,
+    "first_frame": 26.299999999999955,
+    "first_frame_max": 49.42000000000007,
+    "styled": 510.15999999999985,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 3.3200000000006185,
+    "first_frame": 12.719999999999345,
+    "first_frame_max": 21.779999999999745,
+    "styled": 522.5800000000008,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 2.139999999999418,
+    "first_frame": 13.760000000000218,
+    "first_frame_max": 19.480000000001382,
+    "styled": 535.619999999999,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 19.19999999999891,
+    "created": 21.23999999999978,
+    "first_frame": 35.44000000000051,
+    "first_frame_max": 49.280000000000655,
+    "styled": 125.23999999999978,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 31.159999999999854,
+    "created": 32.7599999999984,
+    "first_frame": 42.840000000000146,
+    "first_frame_max": 63.159999999999854,
+    "styled": 140.15999999999985,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.860000000000582,
+    "work_p99": 14.619999999998981,
+    "work_max": 21.840000000000146,
+    "frame_median": 16.659999999999854,
+    "frame_p99": 27.419999999998254,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 4.139999999999418,
+    "work_p99": 12.139999999999418,
+    "work_max": 19.659999999999854,
+    "frame_median": 16.68000000000029,
+    "frame_p99": 42.599999999998545,
+    "n": 300
+   }
+  },
+  "hide_on": {
+   "open at the start": {
+    "parse": 0,
+    "created": 2.180000000000291,
+    "first_frame": 29.139999999999418,
+    "first_frame_max": 39.400000000001455,
+    "styled": 512.2400000000016,
+    "onScreen": true
+   },
+   "open in the middle": {
+    "parse": 0,
+    "created": 2.959999999999127,
+    "first_frame": 24.12000000000262,
+    "first_frame_max": 25.220000000001164,
+    "styled": 526.1200000000026,
+    "onScreen": true
+   },
+   "open at 90%": {
+    "parse": 0,
+    "created": 2.139999999999418,
+    "first_frame": 15.60000000000582,
+    "first_frame_max": 16.339999999996508,
+    "styled": 538.320000000007,
+    "onScreen": true
+   },
+   "open in the middle, parse first": {
+    "parse": 17.18000000000029,
+    "created": 19.5199999999968,
+    "first_frame": 35.279999999998836,
+    "first_frame_max": 58.779999999998836,
+    "styled": 155.26000000000204,
+    "onScreen": true
+   },
+   "open at 90%, parse first": {
+    "parse": 29.659999999996217,
+    "created": 31.239999999997963,
+    "first_frame": 39.38000000000466,
+    "first_frame_max": 43.30000000000291,
+    "styled": 125.65999999999622,
+    "onScreen": true
+   },
+   "key_normal": {
+    "work_median": 2.7600000000020373,
+    "work_p99": 6.5,
+    "work_max": 13.940000000002328,
+    "frame_median": 16.68000000000029,
+    "frame_p99": 26.87999999999738,
+    "n": 300
+   },
+   "key_long": {
+    "work_median": 4.220000000001164,
+    "work_p99": 8.280000000006112,
+    "work_max": 15.519999999996799,
+    "frame_median": 16.659999999996217,
+    "frame_p99": 26.279999999998836,
+    "n": 300
+   }
+  }
+ }
+}

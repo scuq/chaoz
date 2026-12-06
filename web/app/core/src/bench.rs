@@ -1,63 +1,18 @@
-//! Spike F046: the core of chaoz in a browser.
-//!
-//! The module runs in a dedicated worker. SQLite keeps its file in the origin private file system
-//! (OPFS) through a pool of synchronous access handles. The benchmarks are those of `bench/`,
-//! with the clock of the browser.
+//! The benchmarks of principle 1 in a browser, and the import of a generated store (F046).
+//! The benchmarks are those of `bench/` of the repository, with the clock of the browser.
 
-use chaoz_core::{Error, ItemId, Options, Position, Search, SearchOptions, Store, TextChange};
+use crate::{STORE, err, now, options, pool};
+use chaoz_core::{Error, ItemId, Position, Search, SearchOptions, Store, TextChange};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use rsqlite_vfs::transfer::{DbImport, DbTransfer};
 use rsqlite_vfs::VfsFilesManager;
-use sqlite_wasm_rs::WasmOsCallback;
-use sqlite_wasm_vfs::sahpool::{OpfsSAHImportTarget, OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil, install};
+use sqlite_wasm_vfs::sahpool::OpfsSAHImportTarget;
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = performance)]
-    fn now() -> f64;
-}
-
 thread_local! {
-    static POOL: RefCell<Option<&'static OpfsSAHPoolUtil>> = const { RefCell::new(None) };
     static IMPORT: RefCell<Option<DbImport<OpfsSAHImportTarget<'static>>>> = const { RefCell::new(None) };
-    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
-}
-
-fn err(e: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&e.to_string())
-}
-
-fn pool() -> Result<&'static OpfsSAHPoolUtil, JsValue> {
-    POOL.with(|p| *p.borrow()).ok_or_else(|| err("call init first"))
-}
-
-fn options() -> Options {
-    Options {
-        clock: Some(Box::new(|| js_sys::Date::now() as u64)),
-        // A worker has no threads, and the file system of the pool has no write-ahead log.
-        no_checkpoint_thread: true,
-        ..Default::default()
-    }
-}
-
-/// Makes OPFS the file system of SQLite, with the files of the pool in the directory `dir` of
-/// the origin. Returns the milliseconds that this took.
-#[wasm_bindgen]
-pub async fn init(dir: &str) -> Result<f64, JsValue> {
-    console_error_panic_hook::set_once();
-    let t = now();
-    let cfg = OpfsSAHPoolCfgBuilder::new().directory(dir).build();
-    let util = install::<WasmOsCallback>(&cfg, true).await.map_err(err)?;
-    POOL.with(|p| *p.borrow_mut() = Some(Box::leak(Box::new(util))));
-    Ok(now() - t)
-}
-
-#[wasm_bindgen]
-pub fn has_store(name: &str) -> Result<bool, JsValue> {
-    pool()?.contains(name).map_err(err)
 }
 
 #[wasm_bindgen]
@@ -88,9 +43,8 @@ pub fn import_finish() -> Result<(), JsValue> {
 }
 
 /// Opens the store and lists the 50 recent items: the core part of the cold start.
-/// Returns the milliseconds and the journal mode that SQLite uses.
 #[wasm_bindgen]
-pub fn open(name: &str) -> Result<String, JsValue> {
+pub fn first_open(name: &str) -> Result<String, JsValue> {
     STORE.with(|s| s.borrow_mut().take());
     let t = now();
     let s = Store::open_with(name, options()).map_err(err)?;
@@ -149,13 +103,6 @@ pub fn generate(name: &str, n: usize) -> Result<String, JsValue> {
         t.push_str(&format!("outline_item={i}\n"));
     }
     Ok(t)
-}
-
-/// The text of an item, for the editor spike.
-#[wasm_bindgen]
-pub fn text(id: &str) -> Result<String, JsValue> {
-    let id: ItemId = id.parse().map_err(|_| err("id"))?;
-    STORE.with(|s| Ok(s.borrow().as_ref().ok_or_else(|| err("open first"))?.get(id).map_err(err)?.text))
 }
 
 /// A vocabulary of 50,000 words with a Zipf distribution: the same as in `bench/`.

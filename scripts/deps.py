@@ -201,6 +201,26 @@ def crates():
 
 
 
+def npm_packages():
+    """The npm packages that web/app names directly, and the count of all packages of its lock file."""
+    lock = json.loads((ROOT / "web" / "app" / "package-lock.json").read_text())
+    root = lock["packages"][""]
+    roles = {"svelte": "web client"}
+    direct = []
+    for group in ("dependencies", "devDependencies"):
+        for name in sorted(root.get(group, {})):
+            role = roles.get(name, "test" if name == "playwright" else "build")
+            direct.append((name, lock["packages"][f"node_modules/{name}"]["version"], role))
+    return direct, len(lock["packages"]) - 1
+
+
+def web_crates(all_crates):
+    """The crates of the lock file of the web core that Cargo.lock does not have, and the count of all."""
+    text = (ROOT / "web" / "app" / "core" / "Cargo.lock").read_text()
+    found = re.findall(r'\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"\nsource = ', text)
+    return sorted(c for c in set(found) if c not in all_crates), len(set(found))
+
+
 def vendored_versions(crate_list):
     """The C library version that each vendored crate carries."""
     out = {}
@@ -341,6 +361,27 @@ def write():
     w("|---|---|---|---|---|")
     for (name, version), (roles, direct, lic) in sorted(all_crates.items()):
         w(f"| `{name}` | {version} | {', '.join(roles)} | {', '.join(d.removeprefix('chaoz-') for d in direct)} | {lic.replace('|', ' or ')} |")
+    w("")
+    w("## Web client")
+    w("")
+    w("The web client (`web/app`, ADR-034) is in the image of the server as files.")
+    w("`scripts/deps.py check` does not look for newer versions or vulnerabilities of this section yet.")
+    w("")
+    direct, all_npm = npm_packages()
+    w(f"`web/app/package-lock.json` has {all_npm} npm packages. No npm package is in the files of the client except Svelte, which the build compiles into them.")
+    w("")
+    w("| npm package | Version | Used by |")
+    w("|---|---|---|")
+    for name, version, role in direct:
+        w(f"| `{name}` | {version} | {role} |")
+    w("")
+    web = web_crates(all_crates)
+    w(f"`web/app/core/Cargo.lock` has {web[1]} crates. These are not in `Cargo.lock` of the repository with the same version:")
+    w("")
+    w("| Crate | Version | Used by |")
+    w("|---|---|---|")
+    for name, version in web[0]:
+        w(f"| `{name}` | {version} | web client |")
     w("")
     w("## See also")
     w("")

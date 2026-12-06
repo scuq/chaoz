@@ -1,0 +1,155 @@
+//! The core of chaoz for the web client (ADR-034).
+//!
+//! The module runs in a dedicated worker. SQLite keeps the store in the origin private file
+//! system (OPFS) through a pool of synchronous access handles, so the page thread never touches
+//! the store. One worker of the origin can hold the pool.
+
+use chaoz_core::{ItemId, NoteFilter, Options, Position, Store};
+use js_sys::{Array, Object, Reflect};
+use rsqlite_vfs::VfsFilesManager;
+use sqlite_wasm_rs::WasmOsCallback;
+use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil, install};
+use std::cell::RefCell;
+use wasm_bindgen::prelude::*;
+
+#[cfg(feature = "bench")]
+mod bench;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = performance)]
+    pub(crate) fn now() -> f64;
+}
+
+thread_local! {
+    pub(crate) static POOL: RefCell<Option<&'static OpfsSAHPoolUtil>> = const { RefCell::new(None) };
+    pub(crate) static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn err(e: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&e.to_string())
+}
+
+pub(crate) fn pool() -> Result<&'static OpfsSAHPoolUtil, JsValue> {
+    POOL.with(|p| *p.borrow()).ok_or_else(|| err("call init first"))
+}
+
+pub(crate) fn options() -> Options {
+    Options {
+        clock: Some(Box::new(|| js_sys::Date::now() as u64)),
+        // A worker has no threads, and the file system of the pool has no write-ahead log.
+        no_checkpoint_thread: true,
+        ..Default::default()
+    }
+}
+
+fn with_store<T>(f: impl FnOnce(&mut Store) -> chaoz_core::Result<T>) -> Result<T, JsValue> {
+    STORE.with(|s| f(s.borrow_mut().as_mut().ok_or_else(|| err("open the store first"))?).map_err(err))
+}
+
+fn id(text: &str) -> Result<ItemId, JsValue> {
+    text.parse().map_err(|_| err("not an item id"))
+}
+
+fn set(o: &Object, key: &str, value: impl Into<JsValue>) {
+    let _ = Reflect::set(o, &key.into(), &value.into());
+}
+
+/// Makes OPFS the file system of SQLite, with the files of the pool in the directory `dir` of
+/// the origin. Returns the milliseconds that this took. Fails if a different worker of the
+/// origin holds the files.
+#[wasm_bindgen]
+pub async fn init(dir: &str) -> Result<f64, JsValue> {
+    console_error_panic_hook::set_once();
+    let t = now();
+    let cfg = OpfsSAHPoolCfgBuilder::new().directory(dir).build();
+    let util = install::<WasmOsCallback>(&cfg, true).await.map_err(err)?;
+    POOL.with(|p| *p.borrow_mut() = Some(Box::leak(Box::new(util))));
+    Ok(now() - t)
+}
+
+/// The version of the client core.
+#[wasm_bindgen]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Opens or creates the store `name`. Returns the milliseconds that this took.
+#[wasm_bindgen]
+pub fn open(name: &str) -> Result<f64, JsValue> {
+    close();
+    let t = now();
+    let s = Store::open_with(name, options()).map_err(err)?;
+    STORE.with(|c| *c.borrow_mut() = Some(s));
+    Ok(now() - t)
+}
+
+/// Closes the store, so that SQLite writes all its data to the files.
+#[wasm_bindgen]
+pub fn close() {
+    STORE.with(|s| s.borrow_mut().take());
+}
+
+/// True if the origin has the store `name`.
+#[wasm_bindgen]
+pub fn has_store(name: &str) -> Result<bool, JsValue> {
+    pool()?.contains(name).map_err(err)
+}
+
+/// The notes of a view of the sidebar, pinned notes first, then the newest change first.
+/// `filter` is all, untagged, todo, today, pinned, shared, archived, trash, or tag. `tag` is the
+/// tag of the filter tag, and `since` the wall time in milliseconds of the filter today.
+/// Each row has the id, the first `head` characters of the text, and the time of the change.
+#[wasm_bindgen]
+pub fn notes(filter: &str, tag: &str, since: f64, limit: usize, head: usize) -> Result<Array, JsValue> {
+    let filter = match filter {
+        "all" => NoteFilter::All,
+        "untagged" => NoteFilter::Untagged,
+        "todo" => NoteFilter::Todo,
+        "today" => NoteFilter::ChangedSince(since as u64),
+        "pinned" => NoteFilter::Pinned,
+        "shared" => NoteFilter::Shared,
+        "archived" => NoteFilter::Archived,
+        "trash" => NoteFilter::Trash,
+        "tag" => NoteFilter::Tag(tag.to_string()),
+        _ => return Err(err("not a filter")),
+    };
+    with_store(|s| {
+        let out = Array::new();
+        for id in s.notes(&filter, limit)? {
+            let item = s.get(id)?;
+            let end = item.text.char_indices().nth(head).map_or(item.text.len(), |(i, _)| i);
+            let row = Object::new();
+            set(&row, "id", id.to_string());
+            set(&row, "text", &item.text[..end]);
+            set(&row, "changed", item.changed_ms as f64);
+            out.push(&row);
+        }
+        Ok(out)
+    })
+}
+
+/// The tags of the store with the count of notes of each: an array of [name, count].
+#[wasm_bindgen]
+pub fn tags() -> Result<Array, JsValue> {
+    with_store(|s| {
+        let out = Array::new();
+        for (name, count) in s.tags()? {
+            out.push(&Array::of2(&name.into(), &count.into()));
+        }
+        Ok(out)
+    })
+}
+
+/// The text of an item.
+#[wasm_bindgen]
+pub fn text(item: &str) -> Result<String, JsValue> {
+    let item = id(item)?;
+    with_store(|s| Ok(s.get(item)?.text))
+}
+
+/// Makes a note with this text as the last note and gives its id.
+#[wasm_bindgen]
+pub fn create(text: &str) -> Result<String, JsValue> {
+    with_store(|s| Ok(s.create(Position::LastIn(ItemId::ROOT), text)?.to_string()))
+}

@@ -4,10 +4,9 @@
 
 ## BLUF
 
-chaoz is a notepad and an outliner for macOS on one fast store, with a command-line tool and a server.
-The notepad, the outliner, and the command-line tool work.
-The server syncs the notes of each user, shares notes, and keeps their versions.
-AI agents work on the notes through MCP endpoints of the server, or through `chaoz mcp` on the Mac with no server.
+chaoz is a notepad and an outliner for macOS on one fast store, with a command-line tool, a server, and a web client.
+The notepad, the outliner, the command-line tool, and the server (sync, sharing, versions, and MCP endpoints for AI agents) work.
+The web client under `/app` shows the notes of its own store, with no editor and no sync yet.
 Build the core and the app as Build and test says, then run the app.
 
 ## Description
@@ -31,6 +30,13 @@ The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/]
 The server is in [server/](server/): the accounts, the sync, the attachments, the shares, the versions, and the MCP endpoints.
 The sync client is in [sync/](sync/): the app and the command-line tool sign in through the browser and sync in the background.
 The MCP tools are in [mcp/](mcp/), for the server and for `chaoz mcp`.
+
+The web client is in [web/app/](web/app/) (phase 4, F048).
+It is a base: the server serves it under `/app`, and it runs the core as WebAssembly in a worker of the browser.
+It shows the views, the tags, the note list, and the text of one note as plain text.
+It has no editor, no capture, no search, no sync, and no sign-in yet. The next features of phase 4 add them.
+It also has no check for persistent storage yet (ADR-035, F049), and one tab of the browser can use the notes at a time (F050).
+[web/spike/](web/spike/) has the benchmark runners for the browsers and the spike of the editor.
 
 These parts have no test with real clients:
 
@@ -57,6 +63,20 @@ Run it again after each change in `core/` or `ffi/`.
 `app/ChaozEditor` is the Markdown editor (ADR-006). Its tests include the editor benchmarks of
 principle 1, so run them in release on the reference Mac. To see that a broken budget fails the
 tests, set `CHAOZ_BENCH_SCALE=0.01`.
+
+The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.
+For the tests you also need Google Chrome and the browsers of Playwright.
+
+```sh
+web/app/build.sh                          # builds web/app/dist
+(cd web/app && npx playwright install firefox webkit)
+web/app/test.sh                           # builds the client, runs the tests in Chrome, Firefox, and WebKit
+web/app/test.sh --bench                   # also the benchmarks of principle 1 on the core of the client
+```
+
+`web/app/test.sh --bench` needs the generated store of `cargo run --release -p chaoz-bench`.
+One benchmark is above its budget in each browser: the save in a note of 100,000 words takes 12 ms to 23 ms at p99, and the budget is 10 ms.
+[web/app/README.md](web/app/README.md) has the details.
 
 ## Run the app
 
@@ -290,6 +310,9 @@ Owners share notes with other users, read-only or read-write.
 AI agents of Claude or ChatGPT work on the notes through MCP endpoints, with a scope and rights that the user sets.
 Each account has a storage limit, and the server has a total limit. The app and `chaoz sync` show the use, and a note that does not fit waits on the device.
 The first start makes the admin account and prints its one-time password. The admin pages on `/admin` show the users and their storage. They set the storage limit of each account, turn accounts off and on, and open the registration.
+The server also serves the web client under `/app`, from files in its binary. These routes need no sign-in, because they give only files.
+`cargo build -p chaoz-server` puts the client into the binary only if `web/app/build.sh` ran before. With no build of the client, the server answers 503 under `/app`.
+The image of `server/Containerfile` always has the client.
 Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 
     cargo run -p chaoz-server -- key new > master.key

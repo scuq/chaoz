@@ -25,6 +25,7 @@ The pinned versions are in `server/Containerfile`, `Cargo.lock`, `.github/workfl
 | Image | Version | Used by | Pinned in |
 |---|---|---|---|
 | `rust` | 1.100.1-alpine3.24 | server, build stage | `server/Containerfile` |
+| `rust` | 1.100.1-alpine3.24 | server, build stage | `server/Containerfile` |
 | `scratch` | none, an empty image | server, runtime | `server/Containerfile` |
 | `traefik` | v3.6.25 | test | `server/tests/traefik.rs` |
 
@@ -35,6 +36,11 @@ No package is in the image of the server.
 
 | Package | Version | Used by |
 |---|---|---|
+| `musl-dev` | 1.2.6-r3 | server, build stage |
+| `clang22` | 22.1.3-r2 | server, build stage |
+| `llvm22` | 22.1.3-r1 | server, build stage |
+| `nodejs` | 24.22.3-r0 | server, build stage |
+| `npm` | 11.12.1-r0 | server, build stage |
 | `musl-dev` | 1.2.6-r3 | server, build stage |
 | `perl` | 5.42.3-r0 | server, build stage |
 | `make` | 4.4.1-r4 | server, build stage |
@@ -623,6 +629,30 @@ A crate with a member in Direct is a dependency of that member, and each other c
 | `zerovec` | 0.11.9 | server, client |  | Unicode-3.0 |
 | `zerovec-derive` | 0.11.7 | server, client |  | Unicode-3.0 |
 | `zmij` | 1.0.23 | server, client |  | MIT |
+
+## Web client
+
+The web client (`web/app`, ADR-034) is in the image of the server as files.
+`scripts/deps.py check` does not look for newer versions or vulnerabilities of this section yet.
+
+`web/app/package-lock.json` has 89 npm packages. No npm package is in the files of the client except Svelte, which the build compiles into them.
+
+| npm package | Version | Used by |
+|---|---|---|
+| `@sveltejs/vite-plugin-svelte` | 6.2.4 | build |
+| `playwright` | 1.65.2 | test |
+| `svelte` | 5.60.2 | web client |
+| `vite` | 7.3.8 | build |
+
+`web/app/core/Cargo.lock` has 190 crates. These are not in `Cargo.lock` of the repository with the same version:
+
+| Crate | Version | Used by |
+|---|---|---|
+| `ahash` | 0.8.16 | web client |
+| `console_error_panic_hook` | 0.1.7 | web client |
+| `memchr` | 2.8.4 | web client |
+| `rustc-hash` | 2.1.4 | web client |
+| `sqlite-wasm-vfs` | 0.3.0 | web client |
 
 ## See also
 

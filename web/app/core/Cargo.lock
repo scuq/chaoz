@@ -141,8 +141,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "chaoz-spike-core-wasm"
-version = "0.0.0"
+name = "chaoz-web-core"
+version = "0.2.0"
 dependencies = [
  "chaoz-core",
  "console_error_panic_hook",

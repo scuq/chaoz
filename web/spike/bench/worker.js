@@ -1,6 +1,6 @@
-// Spike F046: the worker that holds the core. It loads the WebAssembly module, makes OPFS the
+// The worker of the benchmarks. It loads the core of the web client, makes OPFS the
 // file system of SQLite, imports the generated store once, and runs the benchmarks.
-import init, * as core from "./pkg/chaoz_spike_core_wasm.js";
+import init, * as core from "./pkg/chaoz_web_core.js";
 
 const started = performance.now();
 const log = (t) => postMessage({ log: t });
@@ -53,7 +53,7 @@ async function run({ mode, name, dir }) {
   }
 
   // The core part of the cold start: the first open in this worker.
-  r.first_open = core.open(name);
+  r.first_open = core.first_open(name);
   r.ready_at = performance.timeOrigin + performance.now();
   if (mode === "start") return r;
 

@@ -1,9 +1,9 @@
 [package]
-name = "chaoz-spike-core-wasm"
-version = "0.0.0"
+name = "chaoz-web-core"
+version = "0.2.0"
 edition = "2024"
 license = "UNLICENSED"
-description = "Spike F046: the core of chaoz as WebAssembly with SQLite on OPFS, and the benchmarks of principle 1 in a browser."
+description = "The core of chaoz as WebAssembly for the web client (ADR-034): the store in a worker, with SQLite on OPFS."
 publish = false
 
 # Not a member of the workspace of the repository: this crate builds only for wasm32-unknown-unknown.
@@ -12,9 +12,13 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# The benchmarks of principle 1 and the import of a generated store (F046). Not in the client.
+bench = ["dep:rand"]
+
 [dependencies]
 chaoz-core = { path = "../../../core" }
-rand = "0.9"
+rand = { version = "0.9", optional = true }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

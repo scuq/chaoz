@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [web, core, spike]
 decisions: [ADR-010, ADR-027]
-files: [web/spike/core-wasm/, web/spike/bench/, web/spike/build.sh, web/spike/README.md, core/src/store.rs]
+files: [web/app/core/src/bench.rs, web/spike/bench/, web/spike/README.md, core/src/store.rs]
 ---
 
 ## Goal

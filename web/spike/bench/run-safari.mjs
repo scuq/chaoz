@@ -1,7 +1,9 @@
 // Runs the benchmarks of the core and of the editor in Safari, with no tool that controls it:
 // Safari allows remote automation only with a setting of the user. The pages measure by
 // themselves, send each result to this server, and go to the next step in the same tab.
-// Usage: node run-safari.mjs [--items N] [--app Safari]
+// Usage: node run-safari.mjs [--items N] [--app Safari] [--ios DEVICE]
+// With --ios the page opens in Safari of the iOS Simulator, for example --ios "iPhone 17". The
+// simulator runs on the processor of the Mac, so its times are not those of a device.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +16,8 @@ const arg = (n, d) => {
   return i > 0 ? process.argv[i + 1] : d;
 };
 const items = arg("--items", "1000000");
-const app = arg("--app", "Safari");
+const ios = arg("--ios", "");
+const app = ios ? `iOS Simulator ${ios}` : arg("--app", "Safari");
 // A new directory for each run: a tab of an earlier run can still hold the files of its store.
 const dir = `run-${Date.now()}`;
 const steps = [`/?post=1&mode=bench&dir=${dir}`, ...Array(6).fill(`/?post=1&mode=start&dir=${dir}`), "/editor/?auto=1", "/?post=1&mode=clean"];
@@ -32,14 +35,25 @@ const { server, port } = await start((result) => {
   // A new address each time, so that the browser loads the page again.
   return `${steps[results.length]}&n=${results.length}`;
 }, Number(arg("--port", "8766")));
-execFileSync("open", ["-a", app, `http://127.0.0.1:${port}${steps[0]}`]);
+if (ios) {
+  const env = { ...process.env, DEVELOPER_DIR: process.env.DEVELOPER_DIR || "/Applications/Xcode.app/Contents/Developer" };
+  try {
+    execFileSync("xcrun", ["simctl", "boot", ios], { env, stdio: "pipe" });
+  } catch (e) {
+    if (!String(e.stderr).includes("current state: Booted")) throw e;
+  }
+  execFileSync("xcrun", ["simctl", "bootstatus", ios], { env, stdio: "ignore" });
+  execFileSync("xcrun", ["simctl", "openurl", ios, `http://127.0.0.1:${port}${steps[0]}`], { env });
+} else {
+  execFileSync("open", ["-a", app, `http://127.0.0.1:${port}${steps[0]}`]);
+}
 await done;
 server.close();
 
 const [core, ...rest] = results;
 const starts = rest.filter((r) => r.mode === "start").slice(1);
 const editor = rest.find((r) => r.editor);
-fs.writeFileSync(path.join(here, `results-${app.toLowerCase()}-${items}.json`), JSON.stringify({ core, starts, editor }, null, 1));
+fs.writeFileSync(path.join(here, `results-${app.toLowerCase().replaceAll(" ", "-")}-${items}.json`), JSON.stringify({ core, starts, editor }, null, 1));
 const ms = (x) => x.toFixed(1).padStart(6);
 console.log(`\n=== ${app} ===`);
 if (core?.benches) {
