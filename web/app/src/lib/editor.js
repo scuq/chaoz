@@ -11,7 +11,8 @@
 import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { style, fences, inFence, isFence } from "./styler.js";
+import { style, fences, inFence, isFence, runs } from "./styler.js";
+import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
 import "../editor.css";
 
@@ -183,6 +184,182 @@ const imageField = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/// Runs a command of the editor (commands.js) on the selection. False if it changes nothing.
+export function runCommand(view, command) {
+  const { from, to } = view.state.selection.main;
+  const e = commandEdit(command, view.state.doc.toString(), from, to);
+  if (!e) return false;
+  view.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert }, selection: { anchor: e.anchor, head: e.head }, scrollIntoView: true, userEvent: "input.format" });
+  view.focus();
+  return true;
+}
+
+/// Return in a list or a quote continues it, as in the app. Else the normal Return.
+function continueList(view) {
+  const { from, to } = view.state.selection.main;
+  const e = newline(view.state.doc.toString(), from, to);
+  if (!e) return false;
+  view.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert }, selection: { anchor: e.anchor }, scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+
+// The keys of the commands that the editor has as in a word processor. The other commands are
+// keys of the page (App.svelte), with Alt, because a browser keeps keys such as Cmd+L.
+const commandKeys = keymap.of([
+  { key: "Enter", run: continueList },
+  { key: "Mod-b", run: (v) => runCommand(v, "bold") },
+  { key: "Mod-i", run: (v) => runCommand(v, "italic") },
+  { key: "Mod-Enter", run: (v) => runCommand(v, "toggleDone") },
+]);
+
+// Tables (F025): the lines of a table draw as a table, except the table with the cursor, which
+// shows its text. A table is a row, a rule such as |---|---|, and rows under it.
+const rowLine = (text) => /^ {0,3}\|/.test(text);
+const ruleLine = (text) => /^ {0,3}\|[\s|:-]*-[\s|:-]*$/.test(text);
+
+/// The tables in the lines from `fromLine` to `toLine`, and in the lines next to them that are
+/// rows: [{ from, to }] from the start of the first row to the end of the last.
+function tablesIn(doc, fromLine, toLine, starts) {
+  let first = fromLine;
+  while (first > 1 && rowLine(doc.line(first - 1).text)) first--;
+  let last = toLine;
+  while (last < doc.lines && rowLine(doc.line(last + 1).text)) last++;
+  const out = [];
+  for (let n = first; n <= last; n++) {
+    const line = doc.line(n);
+    if (!rowLine(line.text) || inFence(starts, line.from)) continue;
+    let end = n;
+    while (end < doc.lines && rowLine(doc.line(end + 1).text)) end++;
+    if (end > n && ruleLine(doc.line(n + 1).text) && !ruleLine(line.text)) out.push({ from: line.from, to: doc.line(end).to });
+    n = end;
+  }
+  return out;
+}
+
+function allTables(state) {
+  return state.doc.length && state.doc.toString().includes("|") ? tablesIn(state.doc, 1, state.doc.lines, state.field(fenceField)) : [];
+}
+
+const tableField = StateField.define({
+  create: allTables,
+  update(tables, tr) {
+    if (!tr.docChanged) return tables;
+    // A change of a fence line changes which lines are in a code block: look at all again.
+    if (tr.startState.field(fenceField).length !== tr.state.field(fenceField).length) return allTables(tr.state);
+    let next = tables.map((t) => ({ from: tr.changes.mapPos(t.from, 1), to: tr.changes.mapPos(t.to, -1) })).filter((t) => t.to > t.from);
+    tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+      const a = tr.newDoc.lineAt(fromB).number;
+      const b = tr.newDoc.lineAt(toB).number;
+      const lo = tr.newDoc.line(Math.max(1, a - 1)).from;
+      const hi = tr.newDoc.line(Math.min(tr.newDoc.lines, b + 1)).to;
+      next = next.filter((t) => t.to < lo || t.from > hi);
+      next.push(...tablesIn(tr.newDoc, Math.max(1, a - 1), Math.min(tr.newDoc.lines, b + 1), tr.state.field(fenceField)));
+    });
+    next.sort((x, y) => x.from - y.from);
+    return next.filter((t, i) => i === 0 || t.from > next[i - 1].to);
+  },
+});
+
+/// The cells of a row of a table, without the outer pipes. A pipe after a backslash or in code
+/// is no border.
+function cells(text) {
+  const out = [];
+  let start = text.indexOf("|") + 1;
+  let code = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "`") code = !code;
+    else if (c === "|" && !code) {
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (text.slice(start).trim()) out.push(text.slice(start));
+  return out.map((c) => c.trim());
+}
+
+/// The text of a cell with the inline styles of the styler, and without its Markdown characters.
+function cellNodes(text) {
+  const list = runs(text);
+  const box = document.createDocumentFragment();
+  let i = 0;
+  while (i < text.length) {
+    const covering = list.filter(([a, b]) => a <= i && i < b);
+    if (covering.some(([, , n]) => n === "syntax")) {
+      i++;
+      continue;
+    }
+    // The longest run of characters with the same styles.
+    let j = i + 1;
+    const names = covering.map(([, , n]) => n).join(" ");
+    while (j < text.length) {
+      const next = list.filter(([a, b]) => a <= j && j < b);
+      if (next.some(([, , n]) => n === "syntax") || next.map(([, , n]) => n).join(" ") !== names) break;
+      j++;
+    }
+    let node = document.createTextNode(text.slice(i, j));
+    for (const n of names.split(" ").filter(Boolean)) {
+      const span = document.createElement("span");
+      span.className = `cz-${n}`;
+      span.append(node);
+      node = span;
+    }
+    box.append(node);
+    i = j;
+  }
+  return box;
+}
+
+class TableWidget extends WidgetType {
+  constructor(text, from) {
+    super();
+    this.text = text;
+    this.from = from;
+  }
+  eq(other) {
+    return other.text === this.text;
+  }
+  toDOM(view) {
+    const lines = this.text.split("\n");
+    const align = cells(lines[1]).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left"));
+    const table = document.createElement("table");
+    table.className = "cz-table";
+    lines.forEach((line, k) => {
+      if (k === 1) return;
+      const tr = document.createElement("tr");
+      cells(line).forEach((c, col) => {
+        const cell = document.createElement(k === 0 ? "th" : "td");
+        cell.style.textAlign = align[col] ?? "left";
+        cell.append(cellNodes(c));
+        tr.append(cell);
+      });
+      (k === 0 ? table.createTHead() : table.tBodies[0] ?? table.createTBody()).append(tr);
+    });
+    // A click puts the cursor in the first cell: the table shows its text.
+    table.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: this.from + Math.min(2, lines[0].length) } });
+      view.focus();
+    });
+    return table;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+// The tables with no cursor in them draw as tables.
+const tableDecorations = EditorView.decorations.compute([tableField, "selection"], (state) => {
+  const sel = state.selection.main;
+  const out = [];
+  for (const t of state.field(tableField)) {
+    if (sel.to >= t.from && sel.from <= t.to) continue;
+    out.push(Decoration.replace({ widget: new TableWidget(state.sliceDoc(t.from, t.to), t.from), block: true }).range(t.from, t.to));
+  }
+  return Decoration.set(out);
+});
+
 /// Makes an editor in `parent`.
 /// - `text`: the text of the note. `at`: the offset of the cursor, which the editor shows, with
 ///   `length` characters selected from there.
@@ -237,7 +414,10 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, o
         EditorView.cspNonce.of(document.querySelector('meta[name="csp-nonce"]')?.content ?? ""),
         fenceField,
         imageField,
+        tableField,
+        tableDecorations,
         history(),
+        commandKeys,
         hideCompartment.of(hideExtensions(hide)),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,

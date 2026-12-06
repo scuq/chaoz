@@ -264,7 +264,8 @@ for (const name of names) {
     await field.press("Enter");
     await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "listbox");
     await page.locator(".list li").click();
-    await page.waitForFunction(() => chaoz.view() && chaoz.text().startsWith("# Trip to Lisbon"));
+    // The editor of the clicked note: it has the match selected.
+    await page.waitForFunction(() => chaoz.view()?.state.selection.main.empty === false && chaoz.text().startsWith("# Trip to Lisbon"));
     // The note opens at the match, and the match is selected.
     assert.equal(await page.evaluate(() => chaoz.view().state.sliceDoc(chaoz.view().state.selection.main.from, chaoz.view().state.selection.main.to)), "hotel");
     await field.fill("pass");
@@ -431,6 +432,82 @@ for (const name of names) {
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("a second tab edits the same note, and typing during the change of the owner loses no text");
 
+    // The commands of the editor (F056): the keys, Return in lists, and tables.
+    await page.keyboard.press("Alt+n");
+    await page.waitForFunction(() => chaoz.text() === "" && document.activeElement?.classList.contains("cm-content"));
+    const doc = () => page.evaluate(() => chaoz.text());
+    await page.keyboard.type("Shopping");
+    await page.keyboard.press("Alt+1");
+    await page.waitForFunction(() => chaoz.text() === "# Shopping");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("milk");
+    await page.keyboard.press("Alt+t");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("bread");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    assert.equal(await doc(), "# Shopping\n\n- [ ] milk\n- [ ] bread\n");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    assert.equal(await doc(), "# Shopping\n\n- [ ] milk\n- [x] bread\n");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.type("1. first");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("second");
+    await page.keyboard.down("Shift");
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.up("Shift");
+    await page.keyboard.press("ControlOrMeta+b");
+    assert.equal(await doc(), "# Shopping\n\n- [ ] milk\n- [x] bread\n1. first\n2. **second**");
+    // The same key again takes the marks away, and the selection stays on the word.
+    await page.keyboard.press("ControlOrMeta+b");
+    assert.ok((await doc()).endsWith("2. second"), JSON.stringify(await doc()));
+    await page.keyboard.press("ControlOrMeta+i");
+    assert.ok((await doc()).endsWith("2. *second*"), JSON.stringify(await doc()));
+    await page.keyboard.press("ControlOrMeta+i");
+    await page.keyboard.press("ControlOrMeta+b");
+    assert.ok((await doc()).endsWith("2. **second**"), JSON.stringify(await doc()));
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Alt+g");
+    await page.keyboard.type("Item");
+    assert.ok((await doc()).endsWith("2. **second**\n| Item | Column |\n|---|---|\n|  |  |\n"), JSON.stringify(await doc()));
+    // The table shows its text while the cursor is in it, and draws as a table after.
+    assert.equal(await page.locator(".note table.cz-table").count(), 0);
+    await page.keyboard.press("ControlOrMeta+Home");
+    const drawn = page.locator(".note table.cz-table");
+    await drawn.waitFor();
+    assert.deepEqual(await drawn.locator("th").allTextContents(), ["Item", "Column"]);
+    assert.equal(await drawn.locator("td").count(), 2);
+    await drawn.click();
+    await page.waitForFunction(() => !document.querySelector(".note table.cz-table"));
+    await page.evaluate(() => chaoz.idle());
+    const shopping = await page.evaluate(async () => (await chaoz.call("notes", { limit: 1 }))[0]);
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), shopping.id), await doc());
+    // Each command of the editor is in the palette with its key.
+    const formats = (await page.evaluate(() => chaoz.commands())).filter((c) => ["Bold", "Italic", "Code", "Link", "Heading 1", "Task", "Done or open", "Bulleted list", "Quote", "Table"].includes(c.title));
+    assert.equal(formats.length, 10);
+    assert.ok(formats.every((c) => c.key));
+    step("the keys of the editor commands make the text of the app: headings, tasks, done, lists, bold, italic, and a table that draws as a table outside the cursor");
+
+    // A new note that stays empty: Alt+N uses it again, and it goes to the trash when the user
+    // leaves it.
+    const before = await page.evaluate(() => chaoz.count());
+    await page.keyboard.press("Alt+n");
+    await page.waitForFunction(() => chaoz.text() === "");
+    await page.keyboard.press("Alt+n");
+    await page.waitForFunction((n) => chaoz.count() === n + 1, before);
+    await page.evaluate((id) => chaoz.select(id), shopping.id);
+    await page.waitForFunction((n) => chaoz.count() === n, before);
+    await page.locator(".sidebar button", { hasText: "Trash" }).click();
+    await page.waitForFunction(() => chaoz.count() === 1);
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    await page.waitForFunction((n) => chaoz.count() === n, before);
+    step("a new note that stays empty is used again for the next new note, and goes to the trash when the user leaves it");
+
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
     assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".note").isVisible()));
@@ -447,7 +524,7 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    const all = ["Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    const all = ["Shopping", "Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
     assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 

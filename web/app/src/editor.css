@@ -84,3 +84,18 @@
 
 .cz-image { padding: 0.3em 0 0.6em; }
 .cz-image img { display: block; max-width: 100%; max-height: 60vh; border-radius: 4px; }
+
+/* A table outside the line of the cursor (F025). */
+.cz-table {
+  border-collapse: collapse;
+  margin: 0.2em 0 0.6em;
+  cursor: text;
+}
+.cz-table th, .cz-table td {
+  border: 1px solid var(--editor-syntax);
+  padding: 0.25em 0.7em;
+}
+.cz-table th {
+  font-weight: 600;
+  background: var(--editor-pill);
+}

@@ -326,3 +326,10 @@ pub fn set_text(item: &str, text: &str) -> Result<(), JsValue> {
 pub fn maintain() -> Result<(), JsValue> {
     with_store(|s| s.maintain())
 }
+
+/// Moves an item, with its children, to the trash.
+#[wasm_bindgen]
+pub fn trash(item: &str) -> Result<(), JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.delete(item))
+}

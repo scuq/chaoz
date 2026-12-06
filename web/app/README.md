@@ -62,9 +62,10 @@ Safari gives persistent storage also to no installed app, so an installed app ru
 The service worker `src/sw.js` keeps the files of the client, so that the client starts with no network.
 `public/manifest.webmanifest` lets the user install the client as a web app.
 
-These functions are not in the client yet. They are features of phase 4:
-
-- The commands of the editor: bold, lists, tasks, tables, and the keys for them
+The commands of the editor make the same text as in the app (F056): `src/lib/commands.js` has the edits of `MarkdownCommands.swift`, and `test/commands.test.mjs` has the cases of the app. Bold and italic are on `Cmd+B` and `Cmd+I` on a Mac and `Ctrl+B` and `Ctrl+I` else, Done or open on `Cmd+Return` or `Ctrl+Enter`. The other commands use `Alt`, because a browser keeps the keys of the app, such as `Cmd+L` and `Cmd+1`: `Alt+1` to `Alt+3` headings, `Alt+0` normal text, `Alt+T` task, `Alt+8` bulleted list, `Alt+Q` quote, `Alt+E` code, `Alt+S` strikethrough, `Alt+L` link, and `Alt+G` table. The palette lists each command with its key.
+Return continues a list, a task list, and a quote, and Return in an empty item ends it.
+A table draws as a table when the cursor is not in it. A click on it, or the cursor, shows its text.
+A new note that stays empty is used again for the next new note, and it goes to the trash when the user leaves it.
 
 The store is empty at the first start, and the notes of a user who did not sign in stay on this device only.
 
@@ -128,7 +129,6 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
 - An installed app in Safari runs with no persistent storage. The client trusts the rule of Safari that it keeps the data of an installed web app (ADR-036).
 - The installed app is not measured yet in Chrome, in Edge, on Android, and on iOS (F049).
-- A table shows as its Markdown text. The editor does not draw it as a table, as the app does.
 - A second tab that shows the same note gets the text of the first tab after each change. Two tabs that type in the same note at the same moment can lose keys of one of them.
 
 ## See also

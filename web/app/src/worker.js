@@ -39,6 +39,7 @@ const api = {
     return a;
   },
   attachment: (hash) => core.attachment(hash),
+  trash: (id) => core.trash(id),
   /// The sign-in of the page, and the state of the sync for a tab that starts.
   signIn: (account, access) => sync.signIn(account, access),
   signOut: (removeNotes) => sync.signOut(removeNotes),
@@ -80,7 +81,7 @@ try {
 
 let queue = Promise.resolve();
 // The calls that change the store on this device.
-const LOCAL = new Set(["create", "attach", "save", "setText"]);
+const LOCAL = new Set(["create", "attach", "save", "setText", "trash"]);
 
 // The index work of the core waits until the user pauses for two seconds (ADR-013).
 let resting = 0;

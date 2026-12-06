@@ -1,7 +1,7 @@
 <script>
   // One note in the editor (F053), with the font and the line width of the editor of the app.
   import { untrack } from "svelte";
-  import { createEditor } from "./lib/editor.js";
+  import { createEditor, runCommand } from "./lib/editor.js";
 
   /// `note` is { id, text, at } or null. `remote` is { text } when the store got a different
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
@@ -25,7 +25,10 @@
       onchange: (changes) => onedit(opened.id, changes, mine.text),
     });
     editor = mine;
-    if (opened.focus !== false) mine.focus();
+    // A note that opens late does not take the keys from a field where the user types, such
+    // as the search: the text would go into the note.
+    const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
+    if (opened.focus !== false && !typing) mine.focus();
     return () => {
       mine.destroy();
       if (editor === mine) editor = null;
@@ -46,6 +49,8 @@
   export const text = () => editor?.text() ?? "";
   export const focus = () => editor?.focus();
   export const view = () => editor?.view;
+  /// Runs a command of the editor on the note that is open.
+  export const command = (name) => editor && runCommand(editor.view, name);
 </script>
 
 <article class="note">

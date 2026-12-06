@@ -103,6 +103,7 @@
   /// Opens a note in the editor, with the cursor at the offset `at`, and `length` characters
   /// selected from there.
   async function select(id, show = true, at = 0, length = 0) {
+    await dropEmpty(id);
     selected = id;
     remote = null;
     note = id ? { id, text: await call("text", id), at, length, focus: show } : null;
@@ -117,9 +118,28 @@
     await refresh();
   }
 
-  /// A new note, with no title and no question (principle 2).
+  // The notes that the user made here and did not write in yet.
+  const fresh = new Set();
+
+  /// A note that the user made and left empty goes to the trash when the user leaves it, so
+  /// that no empty notes collect in the list.
+  async function dropEmpty(next) {
+    const left = note?.id;
+    if (!left || left === next || !fresh.has(left)) return;
+    fresh.delete(left);
+    await save.idle();
+    if (!(await call("text", left)).trim()) await call("trash", left);
+  }
+
+  /// A new note, with no title and no question (principle 2). An empty note that the user made
+  /// here and that is open is used again.
   async function create() {
+    if (note && fresh.has(note.id) && !(noteView?.text() ?? "").trim()) {
+      part = "note";
+      return noteView?.focus();
+    }
     const id = await call("create", "");
+    fresh.add(id);
     if (entry.filter !== "all") entry = { filter: "all", tag: "" };
     query = "";
     found = null;
@@ -160,12 +180,33 @@
   // The keys use Alt, because a browser keeps keys such as Cmd+N and Ctrl+N for itself.
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const key = (letter) => (mac ? `⌥${letter}` : `Alt+${letter}`);
+  const cmd = (letter) => (mac ? `⌘${letter}` : `Ctrl+${letter}`);
+  /// A command of the editor: it works when a note is open.
+  const format = (title, name, keyText, code, mod = "alt") => ({ title, key: keyText, code, mod, run: () => noteView?.command(name) });
   const views = [["all", "All Notes"], ["untagged", "Untagged"], ["todo", "Todo"], ["today", "Today"], ["pinned", "Pinned"], ["shared", "Shared"], ["archived", "Archive"], ["trash", "Trash"]];
   let commands = $derived([
     { title: "New note", key: key("N"), code: "KeyN", run: create },
     { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },
     { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
-    { title: "Find a note or a command", key: mac ? "⌘K" : "Ctrl+K", run: () => (palette = true) },
+    { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
+    ...(note
+      ? [
+          format("Bold", "bold", cmd("B"), "KeyB", "cmd"),
+          format("Italic", "italic", cmd("I"), "KeyI", "cmd"),
+          format("Code", "code", key("E"), "KeyE"),
+          format("Strikethrough", "strikethrough", key("S"), "KeyS"),
+          format("Link", "link", key("L"), "KeyL"),
+          format("Heading 1", "heading1", key("1"), "Digit1"),
+          format("Heading 2", "heading2", key("2"), "Digit2"),
+          format("Heading 3", "heading3", key("3"), "Digit3"),
+          format("Normal text", "heading0", key("0"), "Digit0"),
+          format("Task", "task", key("T"), "KeyT"),
+          format("Done or open", "toggleDone", mac ? "⌘↩" : "Ctrl+Enter", "Enter", "cmd"),
+          format("Bulleted list", "bulletList", key("8"), "Digit8"),
+          format("Quote", "quote", key("Q"), "KeyQ"),
+          format("Table", "table", key("G"), "KeyG"),
+        ]
+      : []),
     ...views.map(([filter, title]) => ({ title: `Show ${title}`, run: () => view({ filter, tag: "" }) })),
     ...(sync.signedIn ? [{ title: "Sync now", run: () => call("syncNow") }, { title: "Sign out", run: signOut }] : [{ title: "Sign in", run: signIn }]),
   ]);
@@ -174,9 +215,11 @@
   /// client is not also a key of the editor: Ctrl+K deletes to the end of the line there.
   function keys(e) {
     if (phase !== "ready") return;
-    // On a Mac the palette is on Cmd+K, and Ctrl+K stays a key of the text.
-    const k = (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyK";
-    const command = k ? { run: () => (palette = !palette) } : e.altKey && !e.metaKey && !e.ctrlKey ? commands.find((c) => c.code === e.code) : null;
+    // On a Mac the keys with Cmd, else with Ctrl: on a Mac Ctrl+K stays a key of the text.
+    const withCmd = (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
+    const withAlt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+    const mod = withCmd ? "cmd" : withAlt ? "alt" : null;
+    const command = mod && commands.find((c) => c.code === e.code && (c.mod ?? "alt") === mod);
     if (!command) return;
     e.preventDefault();
     e.stopPropagation();

@@ -14,10 +14,10 @@ const LOCK = "chaoz-store";
 const me = crypto.randomUUID();
 const channel = new BroadcastChannel(LOCK);
 // The calls that change the store: each tab hears of them.
-const WRITES = new Set(["create", "attach", "save", "setText"]);
+const WRITES = new Set(["create", "attach", "save", "setText", "trash"]);
 // The changes that are not the same when they run twice. After a change of the owner such a
 // call is not sent again, because the old owner may have done it.
-const ONCE = new Set(["create", "attach", "save", "signIn"]);
+const ONCE = new Set(["create", "attach", "save", "signIn", "trash"]);
 // A worker of a page that just went away can still hold the files for a moment.
 const BUSY_TRIES = 30;
 const BUSY_WAIT = 100;
