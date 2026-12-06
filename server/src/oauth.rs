@@ -355,6 +355,10 @@ pub fn routes() -> Router<AppState> {
 pub fn bearer(state: &AppState, headers: &HeaderMap) -> std::result::Result<Bearer, Response> {
     let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ").or(v.strip_prefix("bearer ")));
     match token.map(|t| state.store.bearer(t.trim())) {
+        // A token of an MCP endpoint works only at its endpoint (F035).
+        Some(Ok(Some(bearer))) if !crate::mcp::is_account(&bearer.grant.scope) => {
+            Err((StatusCode::FORBIDDEN, Json(json!({ "error": "insufficient_scope", "error_description": "the token is for an MCP endpoint" }))).into_response())
+        }
         Some(Ok(Some(bearer))) => Ok(bearer),
         Some(Err(e)) => Err(web::AppError::from(e).into_response()),
         _ => {
@@ -382,7 +386,7 @@ async fn server_metadata(State(state): State<AppState>) -> Json<serde_json::Valu
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["none"],
         "revocation_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": [SCOPE_ACCOUNT],
+        "scopes_supported": [SCOPE_ACCOUNT, "mcp"],
         "authorization_response_iss_parameter_supported": true,
     }))
 }
@@ -502,12 +506,21 @@ fn check(state: &AppState, p: &Authorize) -> std::result::Result<Checked, Respon
     if p.code_challenge_method.as_deref() != Some("S256") || !(43..=128).contains(&challenge.len()) {
         return Err(fail("invalid_request", "PKCE with the method S256 is necessary"));
     }
-    let scope = p.scope.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(SCOPE_ACCOUNT);
-    if scope != SCOPE_ACCOUNT {
-        return Err(fail("invalid_scope", "only the scope account"));
-    }
     if p.resource.as_deref().is_some_and(|r| !r.starts_with(&state.origin)) {
         return Err(fail("invalid_target", "the resource is not on this server"));
+    }
+    // An agent asks for one MCP endpoint (F035): by its address as the resource, or by the scope.
+    if let Some(scope) = crate::mcp::oauth_scope(&state.origin, p.resource.as_deref(), p.scope.as_deref()) {
+        let id = &scope["mcp:".len()..];
+        return match state.store.endpoint(id) {
+            Ok(Some(e)) if e.live(crate::store::now_ms()) => Ok(Checked { client, redirect_uri, challenge, scope }),
+            Ok(_) => Err(fail("invalid_target", "the endpoint does not exist or is off")),
+            Err(e) => Err(web::AppError::from(e).into_response()),
+        };
+    }
+    let scope = p.scope.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(SCOPE_ACCOUNT);
+    if scope != SCOPE_ACCOUNT {
+        return Err(fail("invalid_scope", "only the scope account, or an MCP endpoint of this server"));
     }
     Ok(Checked { client, redirect_uri, challenge, scope: scope.into() })
 }
@@ -523,6 +536,13 @@ async fn authorize_page(State(state): State<AppState>, headers: HeaderMap, uri: 
         return Ok(web::see_other(&format!("/login?next={}", web::query_value(here))));
     };
     let host = Url::parse(&c.redirect_uri).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+    let endpoint = match c.scope.strip_prefix("mcp:") {
+        Some(id) => match state.store.endpoint(id)? {
+            Some(e) if e.owner == session.user.id => Some(e),
+            _ => return Ok(web::message(StatusCode::FORBIDDEN, "Not your endpoint", "The account that is signed in does not have this AI endpoint.")),
+        },
+        None => None,
+    };
     let mut hidden = String::new();
     for (k, v) in [
         ("response_type", Some("code")),
@@ -539,9 +559,17 @@ async fn authorize_page(State(state): State<AppState>, headers: HeaderMap, uri: 
             hidden.push_str(&format!("<input type=\"hidden\" name=\"{k}\" value=\"{}\">", esc(v)));
         }
     }
+    let access = match &endpoint {
+        Some(e) => format!(
+            "The client can then use the AI endpoint <strong>{}</strong>: {}. It works until you revoke the connection or turn the endpoint off.",
+            esc(&e.name),
+            esc(&crate::mcp::describe(e))
+        ),
+        None => "The client can then read and change all notes of the account, until you revoke the connection.".to_string(),
+    };
     let body = format!(
         "<p><strong>{client}</strong> asks for access to the account <strong>{user}</strong>.</p>
-<p>After your approval, the browser goes to <strong>{host}</strong>. The client can then read and change all notes of the account, until you revoke the connection.</p>
+<p>After your approval, the browser goes to <strong>{host}</strong>. {access}</p>
 <p>Approve only a client that you started yourself.</p>
 <form method=\"post\" action=\"/oauth/authorize\">{hidden}
 <label>Name of the connection <input name=\"name\" value=\"{client}\" maxlength=\"80\" required></label>
@@ -568,6 +596,11 @@ async fn authorize_decision(State(state): State<AppState>, Extension(addr): Exte
     }
     if p.decision.as_deref() != Some("allow") {
         return Ok(back(&state, &c.redirect_uri, p.state.as_deref(), &[("error", "access_denied")]));
+    }
+    if let Some(id) = c.scope.strip_prefix("mcp:")
+        && state.store.endpoint(id)?.is_none_or(|e| e.owner != session.user.id)
+    {
+        return Ok(web::message(StatusCode::FORBIDDEN, "Not your endpoint", "The account that is signed in does not have this AI endpoint."));
     }
     let name: String = p.name.unwrap_or_default().chars().filter(|ch| !ch.is_control()).take(80).collect();
     let name = if name.trim().is_empty() { c.client.name.clone() } else { name.trim().to_string() };

@@ -7,6 +7,7 @@ pub mod attach;
 pub mod app;
 pub mod config;
 pub mod keys;
+pub mod mcp;
 pub mod oauth;
 pub mod serve;
 pub mod share;

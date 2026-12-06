@@ -13,7 +13,7 @@ The core is in [core/](core/): the store, the merge of changes from many devices
 The core gives the changes of one note as a batch and merges a batch, which is the base of sync.
 The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
 The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/): the notepad and the outliner work.
-The server is in [server/](server/): its base, the accounts, and the sync work.
+The server is in [server/](server/): its base, the accounts, the sync, the shares, the versions, and the MCP endpoints for AI agents work.
 The sync client is in [sync/](sync/): the app and the command-line tool sign in through the browser and sync in the background.
 
 ## Build and test
@@ -207,6 +207,12 @@ Note › History lists the versions with the author, the time, and a summary of 
 Select a version to read it, or select Compare with the Current Note to see the added and the removed lines.
 Restore This Version makes the note equal to the version with new changes, which sync as each other change. Edit › Undo takes the restore back.
 A read-only note shows its history, but you cannot restore a version of it.
+Settings › AI Endpoints › Manage AI Endpoints makes an MCP endpoint on the server for an agent of Claude or ChatGPT (F035).
+Type a name, select All Notes, Notes with a Tag, or The Open Note, and select the rights. Then click Make Endpoint.
+A new endpoint can only read. Copy Address copies the address for the connector of the agent.
+New Token makes a long token for an agent that cannot sign in with OAuth.
+The check box On turns an endpoint off at once, and Show Log lists each call of the agent.
+Each change of an agent is a version, so History takes it back.
 `CHAOZ_VAULT_FILE` keeps the sign-in in a file in place of the keychain, and `CHAOZ_CA_FILE` adds a trusted certificate authority in PEM form.
 
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.
@@ -226,7 +232,8 @@ The accounts work: a user signs in with a passkey, or with a password and a one-
 Devices and agents get OAuth 2.1 tokens that the user can revoke.
 It keeps the notes of each user in an encrypted store of that user and takes and gives batches of one note.
 It keeps the versions of each note, so that a user restores an old version, also after the change of an agent.
-Owners share notes with other users, read-only or read-write. MCP endpoints do not exist yet.
+Owners share notes with other users, read-only or read-write.
+AI agents of Claude or ChatGPT work on the notes through MCP endpoints, with a scope and rights that the user sets.
 Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 
     cargo run -p chaoz-server -- key new > master.key

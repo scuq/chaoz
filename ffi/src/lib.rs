@@ -632,6 +632,62 @@ pub struct ShareInfo {
     pub members: Vec<ShareMember>,
 }
 
+/// What an MCP endpoint gives an agent (F035).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EndpointSpec {
+    pub name: String,
+    /// `all`, `tag`, or `notes`.
+    pub scope: String,
+    pub tag: String,
+    pub notes: Vec<String>,
+    /// The notes that other users share are in the scope too.
+    pub shared: bool,
+    pub write: bool,
+    pub create: bool,
+    /// The end date in milliseconds, or 0 for none.
+    pub ends_ms: u64,
+}
+
+/// One MCP endpoint of the user.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EndpointInfo {
+    pub id: String,
+    /// The address that the agent connects to.
+    pub url: String,
+    pub spec: EndpointSpec,
+    pub enabled: bool,
+    pub has_token: bool,
+}
+
+/// One call of an agent at an endpoint.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EndpointCall {
+    pub at_ms: u64,
+    pub tool: String,
+    /// The note of the call, or empty.
+    pub note: String,
+}
+
+fn endpoint_info(v: &serde_json::Value) -> EndpointInfo {
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    EndpointInfo {
+        id: text("id"),
+        url: text("url"),
+        spec: EndpointSpec {
+            name: text("name"),
+            scope: text("scope"),
+            tag: text("tag"),
+            notes: v["notes"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect()).unwrap_or_default(),
+            shared: v["shared"].as_bool().unwrap_or(false),
+            write: v["write"].as_bool().unwrap_or(false),
+            create: v["create"].as_bool().unwrap_or(false),
+            ends_ms: v["ends_ms"].as_u64().unwrap_or(0),
+        },
+        enabled: v["enabled"].as_bool().unwrap_or(false),
+        has_token: v["has_token"].as_bool().unwrap_or(false),
+    }
+}
+
 /// The content of one version of a note (F034).
 #[derive(uniffi::Object)]
 pub struct NoteVersion(core::NoteContent);
@@ -836,6 +892,47 @@ impl SyncClient {
         self.client.leave(&store.store, id(&note)?)?;
         store.notify(vec![note]);
         Ok(())
+    }
+
+    /// The MCP endpoints of the user (F035).
+    pub fn endpoints(&self) -> Result<Vec<EndpointInfo>> {
+        Ok(self.client.endpoints()?.iter().map(endpoint_info).collect())
+    }
+
+    pub fn create_endpoint(&self, spec: EndpointSpec) -> Result<EndpointInfo> {
+        let body = serde_json::json!({
+            "name": spec.name, "scope": spec.scope, "tag": spec.tag, "notes": spec.notes,
+            "shared": spec.shared, "write": spec.write, "create": spec.create, "ends_ms": spec.ends_ms,
+        });
+        Ok(endpoint_info(&self.client.create_endpoint(body)?))
+    }
+
+    /// Turns an endpoint on or off at once.
+    pub fn set_endpoint_enabled(&self, id: String, enabled: bool) -> Result<()> {
+        self.client.update_endpoint(&id, serde_json::json!({ "enabled": enabled }))?;
+        Ok(())
+    }
+
+    pub fn delete_endpoint(&self, id: String) -> Result<()> {
+        Ok(self.client.delete_endpoint(&id)?)
+    }
+
+    /// A new long token for an agent with no OAuth. The old token stops.
+    pub fn endpoint_token(&self, id: String) -> Result<String> {
+        Ok(self.client.endpoint_token(&id)?)
+    }
+
+    pub fn endpoint_log(&self, id: String) -> Result<Vec<EndpointCall>> {
+        Ok(self
+            .client
+            .endpoint_log(&id)?
+            .iter()
+            .map(|c| EndpointCall {
+                at_ms: c["at_ms"].as_u64().unwrap_or(0),
+                tool: c["tool"].as_str().unwrap_or_default().to_string(),
+                note: c["note"].as_str().unwrap_or_default().to_string(),
+            })
+            .collect())
     }
 
     /// The versions of a note on the server, the newest first.

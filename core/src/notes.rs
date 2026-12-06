@@ -318,6 +318,22 @@ impl Store {
         Ok(rows?)
     }
 
+    /// True if the note or an item below it has the tag or a tag below it. Case is ignored.
+    pub fn note_has_tag(&self, note: ItemId, tag: &str) -> Result<bool> {
+        let mut ids = vec![note];
+        ids.extend(self.subtree(note)?.into_iter().map(|(i, ..)| i));
+        let mut q = self.db.prepare_cached(
+            "SELECT 1 FROM tags t JOIN items i ON i.rowid = t.item
+             WHERE i.id = ?1 AND (t.tag = ?2 OR lower(substr(t.tag, 1, length(?2) + 1)) = lower(?2) || '/')",
+        )?;
+        for id in ids {
+            if q.exists(params![id, tag])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Each tag of the notes that are not archived or in the trash, with the number of notes that
     /// have it, sorted by name (case ignored).
     pub fn tags(&self) -> Result<Vec<(String, u32)>> {

@@ -80,6 +80,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::attach::routes())
         .merge(crate::versions::routes())
         .merge(crate::share::routes())
+        .merge(crate::mcp::routes())
         .layer(tower_http::limit::RequestBodyLimitLayer::new(state.config.limits.body_bytes))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)

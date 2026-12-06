@@ -45,14 +45,9 @@ fn account(server: &Running, name: &str) -> String {
 
 /// An access token for one connection of the user, as the code flow gives it.
 fn connect(server: &Running, user_id: &str, name: &str) -> String {
-    connect_with(server, user_id, name, oauth::SCOPE_ACCOUNT)
-}
-
-/// An access token with a scope: a scope other than the account is an agent.
-fn connect_with(server: &Running, user_id: &str, name: &str, scope: &str) -> String {
     let store = &server.state.store;
     let client = store.register_client(name, &[CALLBACK.to_string()]).unwrap();
-    let code = store.new_code(user_id, &client, CALLBACK, &oauth::challenge(VERIFIER), scope, name).unwrap();
+    let code = store.new_code(user_id, &client, CALLBACK, &oauth::challenge(VERIFIER), oauth::SCOPE_ACCOUNT, name).unwrap();
     store.exchange_code(&code, &client, CALLBACK, VERIFIER).map_err(|_| "exchange").unwrap().access
 }
 
@@ -431,7 +426,6 @@ async fn the_history_of_a_note_has_a_version_for_each_author_and_around_an_agent
     let bob = account(&server, "bob");
     let mut laptop = Device::new(&server, dir.path(), "laptop", connect(&server, &alice, "Laptop"));
     let mut phone = Device::new(&server, dir.path(), "phone", connect(&server, &alice, "Phone"));
-    let mut agent = Device::new(&server, dir.path(), "agent", connect_with(&server, &alice, "Claude", "notes"));
     let bobs = Device::new(&server, dir.path(), "bob", connect(&server, &bob, "Laptop"));
 
     let note = laptop.store.create(Position::LastIn(ItemId::ROOT), "Plan\n\nVienna")?;
@@ -440,9 +434,15 @@ async fn the_history_of_a_note_has_a_version_for_each_author_and_around_an_agent
     phone.sync().await;
     phone.store.save_text(note, TextChange::Replace("Plan\n\nVienna in May"))?;
     phone.sync().await;
-    agent.sync().await;
-    agent.store.save_text(note, TextChange::Replace("Plan\n\nVienna in May\n\nAI: the train leaves at 8"))?;
-    agent.sync().await;
+    // The agent works through an MCP endpoint of Alice (F035).
+    let res = laptop.http.post(laptop.url("/v1/endpoints")).bearer_auth(&laptop.token).json(&serde_json::json!({ "name": "Claude", "write": true })).send().await?;
+    let id = res.json::<Value>().await?["id"].as_str().unwrap().to_string();
+    let res = laptop.http.post(laptop.url(&format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop.token).send().await?;
+    let mcp_token = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    let call = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "change_text",
+        "arguments": { "note": note.to_string(), "text": "Plan\n\nVienna in May\n\nAI: the train leaves at 8" } } });
+    let res = laptop.http.post(laptop.url(&format!("/mcp/{id}"))).bearer_auth(&mcp_token).json(&call).send().await?;
+    assert_eq!(res.json::<Value>().await?["result"]["isError"], false);
 
     let (status, body) = laptop.get(&format!("/v1/sync/notes/{note}/versions")).await;
     assert_eq!(status, 200);

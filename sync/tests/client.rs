@@ -365,6 +365,26 @@ async fn a_shared_note_syncs_with_each_role_and_the_end_of_a_share_stops_it() {
     assert!(matches!(refused, Err(chaoz_sync::Error::Server { status: 404, .. })), "{refused:?}");
     let _ = private;
 
+    // F035: the endpoints of Alice through the client of the app.
+    let ac = alice.clone();
+    let (made, token, listed, log) = tokio::task::spawn_blocking(move || {
+        let made = ac.create_endpoint(serde_json::json!({ "name": "Claude", "scope": "tag", "tag": "work" })).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let token = ac.endpoint_token(&id).unwrap();
+        ac.update_endpoint(&id, serde_json::json!({ "enabled": false })).unwrap();
+        let listed = ac.endpoints().unwrap();
+        let log = ac.endpoint_log(&id).unwrap();
+        ac.delete_endpoint(&id).unwrap();
+        assert!(ac.endpoints().unwrap().is_empty());
+        (made, token, listed, log)
+    })
+    .await
+    .unwrap();
+    assert_eq!((made["write"].as_bool(), made["scope"].as_str()), (Some(false), Some("tag")));
+    assert!(token.starts_with("chaoz_mcp_"));
+    assert_eq!(listed[0]["enabled"], false);
+    assert!(log.is_empty());
+
     // Bob leaves: his copy goes, and Alice has no member left.
     let (bc, bs) = (bob.clone(), b.clone());
     tokio::task::spawn_blocking(move || bc.leave(&bs, note)).await.unwrap().unwrap();

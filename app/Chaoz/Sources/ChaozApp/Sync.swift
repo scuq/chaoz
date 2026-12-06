@@ -150,7 +150,7 @@ final class SyncController {
     // MARK: Shares (F033)
 
     /// Runs a call of the client off the main thread and gives its result on the main thread.
-    private func call<T>(_ f: @escaping (SyncClient) throws -> T, done: @escaping (Result<T, Error>) -> Void) {
+    func call<T>(_ f: @escaping (SyncClient) throws -> T, done: @escaping (Result<T, Error>) -> Void) {
         guard let client else { return done(.failure(ChaozError.SignIn(message: "not signed in"))) }
         work.async {
             let r = Result { try f(client) }

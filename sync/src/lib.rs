@@ -429,13 +429,45 @@ impl Client {
 
     /// Shares a note of the user with a user, or changes the role: `read` or `write`.
     pub fn share(&self, note: ItemId, user: &str, role: &str) -> Result<()> {
-        let body = serde_json::json!({ "role": role }).to_string();
-        self.json_call("PUT", &format!("/v1/shares/{note}/members/{user}"), Some(body))
+        self.json_call("PUT", &format!("/v1/shares/{note}/members/{user}"), Some(serde_json::json!({ "role": role }))).map(|_| ())
     }
 
     /// Removes a member from a note of the user.
     pub fn unshare(&self, note: ItemId, user: &str) -> Result<()> {
-        self.json_call("DELETE", &format!("/v1/shares/{note}/members/{user}"), None)
+        self.json_call("DELETE", &format!("/v1/shares/{note}/members/{user}"), None).map(|_| ())
+    }
+
+    /// The MCP endpoints of the user (F035), as the server gives them: `id`, `name`, `url`,
+    /// `scope`, `tag`, `notes`, `shared`, `write`, `create`, `ends_ms`, `enabled`, `has_token`.
+    pub fn endpoints(&self) -> Result<Vec<serde_json::Value>> {
+        let v = self.json_call("GET", "/v1/endpoints", None)?;
+        Ok(v["endpoints"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// Makes an endpoint. The fields are those of `endpoints`. Gives the new endpoint.
+    pub fn create_endpoint(&self, spec: serde_json::Value) -> Result<serde_json::Value> {
+        self.json_call("POST", "/v1/endpoints", Some(spec))
+    }
+
+    /// Changes fields of an endpoint, for example `{"enabled": false}`.
+    pub fn update_endpoint(&self, id: &str, change: serde_json::Value) -> Result<serde_json::Value> {
+        self.json_call("PATCH", &format!("/v1/endpoints/{id}"), Some(change))
+    }
+
+    pub fn delete_endpoint(&self, id: &str) -> Result<()> {
+        self.json_call("DELETE", &format!("/v1/endpoints/{id}"), None).map(|_| ())
+    }
+
+    /// A new long token of an endpoint, for an agent with no OAuth. It shows only here.
+    pub fn endpoint_token(&self, id: &str) -> Result<String> {
+        let v = self.json_call("POST", &format!("/v1/endpoints/{id}/token"), Some(serde_json::json!({})))?;
+        v["token"].as_str().map(String::from).ok_or_else(|| Error::Server { status: 200, message: "no token in the answer".into() })
+    }
+
+    /// The calls of an endpoint, the newest first: `at_ms`, `tool`, `note`.
+    pub fn endpoint_log(&self, id: &str) -> Result<Vec<serde_json::Value>> {
+        let v = self.json_call("GET", &format!("/v1/endpoints/{id}/log"), None)?;
+        Ok(v["calls"].as_array().cloned().unwrap_or_default())
     }
 
     /// Leaves a note that a different user shares: the server removes the user from the members,
@@ -449,13 +481,19 @@ impl Client {
         Ok(())
     }
 
-    /// A request with a JSON body or none, for the routes of the shares.
-    fn json_call(&self, method: &str, path: &str, body: Option<String>) -> Result<()> {
+    /// A request with a JSON body or none, for the routes of the shares and the endpoints.
+    /// Gives the JSON of the answer.
+    fn json_call(&self, method: &str, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+        let body = body.map(|b| b.to_string());
         for again in [true, false] {
             let auth = format!("Bearer {}", self.token()?);
             let url = format!("{}{path}", self.origin);
+            let send = |b: &str| b.as_bytes().to_vec();
             let mut res = match (method, &body) {
-                ("PUT", Some(b)) => self.agent.put(url).header("authorization", &auth).content_type("application/json").send(b.as_bytes())?,
+                ("PUT", Some(b)) => self.agent.put(url).header("authorization", &auth).content_type("application/json").send(send(b))?,
+                ("POST", Some(b)) => self.agent.post(url).header("authorization", &auth).content_type("application/json").send(send(b))?,
+                ("PATCH", Some(b)) => self.agent.patch(url).header("authorization", &auth).content_type("application/json").send(send(b))?,
+                ("GET", _) => self.agent.get(url).header("authorization", &auth).call()?,
                 _ => self.agent.delete(url).header("authorization", &auth).call()?,
             };
             let status = res.status().as_u16();
@@ -465,7 +503,7 @@ impl Client {
             }
             let answer = res.body_mut().with_config().limit(MAX_ANSWER).read_to_vec()?;
             return match status {
-                200 => Ok(()),
+                200 => Ok(serde_json::from_slice(&answer).unwrap_or(serde_json::Value::Null)),
                 401 => Err(Error::SignIn("the server refused the token".into())),
                 _ => Err(server_error(status, &answer)),
             };

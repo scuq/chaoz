@@ -14,6 +14,7 @@ name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
 
 [dependencies]
+serde_json = "1"
 chaoz-core = { path = "../core" }
 chaoz-sync = { path = "../sync" }
 thiserror = "2"

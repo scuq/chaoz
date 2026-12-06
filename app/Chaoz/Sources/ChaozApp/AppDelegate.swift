@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var historyWindow: HistoryWindow?
     /// Note › Share of the open note (F033).
     private var shareWindow: ShareWindow?
+    /// Settings › AI Endpoints (F035).
+    private var endpointsWindow: EndpointsWindow?
     /// A short message in the status line, for example after Save Version.
     private var flash: String?
     private var watcher: StoreWatcher?
@@ -677,7 +679,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 
     @objc func openSettings(_ sender: Any?) {
         if settingsWindow == nil {
-            let w = SettingsWindow(settings: settings, account: AccountRow(sync: sync))
+            let manage = NSButton(title: "Manage AI Endpoints…", target: self, action: #selector(showEndpoints(_:)))
+            let w = SettingsWindow(settings: settings, account: AccountRow(sync: sync), endpoints: manage)
             w.onChange = { [weak self] s in
                 guard let self else { return }
                 if s.captureKeys != self.settings.captureKeys { GlobalKeys.shared.register(s.captureKeys) }
@@ -961,6 +964,24 @@ extension AppDelegate {
             self.flash = nil
             self.updateStatus()
         }
+    }
+
+    /// Settings › AI Endpoints (F035). Needs a sign-in.
+    @objc func showEndpoints(_ sender: Any?) {
+        guard sync.signedIn else {
+            let a = NSAlert()
+            a.messageText = "Sign in first"
+            a.informativeText = "The AI endpoints are on the server. Sign in under Account."
+            a.runModal()
+            return
+        }
+        let w = endpointsWindow ?? EndpointsWindow()
+        w.run = { [weak self] f, done in self?.sync.call(f, done: done) }
+        w.openNote = { [weak self] in self?.historyNote }
+        w.title = { [weak self] id in (try? self?.store.get(id: id)).map { NotePreview.title($0.text) } }
+        endpointsWindow = w
+        w.showWindow(nil)
+        w.refresh()
     }
 
     @objc func shareNote(_ sender: Any?) {

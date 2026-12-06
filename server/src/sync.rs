@@ -63,7 +63,7 @@ impl Store {
 
     /// Makes the user the owner of each note that has no owner. False if a different user owns
     /// one of them: then nothing changes.
-    fn claim_notes(&self, user_id: &str, notes: &[ItemId]) -> Result<bool> {
+    pub(crate) fn claim_notes(&self, user_id: &str, notes: &[ItemId]) -> Result<bool> {
         let mut db = self.db();
         let tx = db.transaction()?;
         for n in notes {

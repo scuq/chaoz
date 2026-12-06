@@ -1,0 +1,431 @@
+//! The tools of chaoz for AI agents over the Model Context Protocol (MCP), ADR-030.
+//!
+//! - The tools are the commands of the user, written once: search, list and read notes, get an
+//!   image, create a note, change text, add, move, check, and delete items, and list versions.
+//! - A `Backend` gives the notes in the scope of one connection and decides the rights. The
+//!   server has one backend for each endpoint (F035). `LocalBackend` works on one store for the
+//!   command `chaoz mcp` (F037).
+//! - `handle` answers one JSON-RPC 2.0 message: `initialize`, `ping`, `tools/list`, and
+//!   `tools/call`. A notification gets no answer. A tool error is a result with `isError`, so
+//!   that the agent reads the reason.
+//! - Each tool that changes a note runs in `Backend::change`: on the server that is one change
+//!   set with a version before and after it (F034).
+
+mod local;
+
+pub use local::LocalBackend;
+
+use chaoz_core::{ItemId, Position, State, Store, TextChange, VersionInfo};
+use serde_json::{Value, json};
+use std::str::FromStr;
+
+/// The versions of the protocol that this crate speaks, the newest first.
+pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
+/// The largest image that `get_image` gives, in bytes: a model takes no larger image.
+pub const MAX_IMAGE: usize = 8 * 1024 * 1024;
+
+/// Why a tool call failed. The agent gets the text.
+#[derive(Debug)]
+pub enum Error {
+    /// The note is not in the scope of the connection, or the connection has no right for the call.
+    Denied(String),
+    /// The arguments are wrong.
+    Invalid(String),
+    Core(chaoz_core::Error),
+    /// The backend failed, for example the server store.
+    Other(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Denied(s) => write!(f, "not allowed: {s}"),
+            Error::Invalid(s) => write!(f, "invalid arguments: {s}"),
+            Error::Core(e) => write!(f, "{e}"),
+            Error::Other(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl From<chaoz_core::Error> for Error {
+    fn from(e: chaoz_core::Error) -> Self {
+        Error::Core(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// What a connection can do. Read is always on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rights {
+    /// Change the text and the items of notes in the scope.
+    pub write: bool,
+    /// Make new notes.
+    pub create: bool,
+}
+
+/// A note in the scope, for a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteRef {
+    pub id: ItemId,
+    pub title: String,
+    pub changed_ms: u64,
+    /// The name of the owner of a note of a different user.
+    pub owner: Option<String>,
+}
+
+/// A match of a search in the scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub note: ItemId,
+    pub item: ItemId,
+    pub snippet: String,
+}
+
+/// A function on the store of a note.
+pub type StoreFn<'a> = &'a mut dyn FnMut(&mut Store) -> Result<Value>;
+
+/// The notes of one connection.
+pub trait Backend {
+    fn rights(&self) -> Rights;
+    /// The name of the server and of the scope, for `initialize`.
+    fn name(&self) -> String;
+    /// The notes in the scope, the newest change first, with a tag if one is given.
+    fn list(&self, tag: Option<&str>, limit: usize) -> Result<Vec<NoteRef>>;
+    fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>>;
+    /// Runs a read on the store of a note in the scope.
+    fn read(&self, note: ItemId, f: StoreFn<'_>) -> Result<Value>;
+    /// Runs a change of a note in the scope, with the right to write it, as one change set.
+    fn change(&self, note: ItemId, tool: &str, f: StoreFn<'_>) -> Result<Value>;
+    /// Makes a new note with the text, with the right to create. Gives its id.
+    fn create(&self, text: &str) -> Result<ItemId>;
+    /// The bytes and the media type of an attachment of a note in the scope.
+    fn attachment(&self, note: ItemId, hash: &str) -> Result<Option<(Vec<u8>, String)>>;
+    fn versions(&self, note: ItemId) -> Result<Vec<VersionInfo>>;
+    /// Writes one call to the log of the connection.
+    fn audit(&self, _tool: &str, _note: Option<ItemId>) {}
+}
+
+/// The answer to one JSON-RPC message, or None for a notification.
+pub fn handle(backend: &dyn Backend, msg: &Value) -> Option<Value> {
+    let id = msg.get("id").cloned();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or_default();
+    let id = id?;
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let result = match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
+            let version = PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
+            Ok(json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": "chaoz", "title": backend.name(), "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "The notes of chaoz. A note has a text in Markdown and can have items, an outline with tasks. Read a note before you change it. Each change makes a version that the user can restore.",
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": tools(backend.rights()) })),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if !tools(backend.rights()).iter().any(|t| t["name"] == name) {
+                Err((-32602, format!("no tool {name}")))
+            } else {
+                Ok(call(backend, name, &args))
+            }
+        }
+        _ => Err((-32601, format!("no method {method}"))),
+    };
+    Some(match result {
+        Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
+        Err((code, message)) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
+    })
+}
+
+fn schema(props: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": props, "required": required })
+}
+
+fn tool(name: &str, description: &str, input: Value, read_only: bool) -> Value {
+    json!({ "name": name, "description": description, "inputSchema": input, "annotations": { "readOnlyHint": read_only } })
+}
+
+/// The tools for the rights of a connection.
+pub fn tools(rights: Rights) -> Vec<Value> {
+    let id = json!({ "type": "string", "description": "The id of a note or an item" });
+    let mut v = vec![
+        tool("search", "Finds notes and items with each word of the query. Gives the note, the item, and a snippet.",
+             schema(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &["query"]), true),
+        tool("list_notes", "Lists the notes, the newest change first. With a tag, only the notes with that #tag.",
+             schema(json!({ "tag": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }), &[]), true),
+        tool("read_note", "Reads a note: its text in Markdown, its items as an outline with ids and task states, and its attachments.",
+             schema(json!({ "note": id }), &["note"]), true),
+        tool("get_image", "Gets an image attachment of a note by its hash, from the address att:HASH in the text.",
+             schema(json!({ "note": id, "hash": { "type": "string" } }), &["note", "hash"]), true),
+        tool("list_versions", "Lists the versions of a note: the author, the time, and a summary of each change.",
+             schema(json!({ "note": id }), &["note"]), true),
+    ];
+    if rights.create {
+        v.push(tool("create_note", "Makes a new note. The first line of the text is the title.",
+                    schema(json!({ "text": { "type": "string" } }), &["text"]), false));
+    }
+    if rights.write {
+        v.extend([
+            tool("change_text", "Replaces the full text of a note, or of one item of the note.",
+                 schema(json!({ "note": id, "item": id, "text": { "type": "string" } }), &["note", "text"]), false),
+            tool("add_item", "Adds an item to the outline of a note: below a parent (the note by default), at the end or after an item. With task, the item is an open task.",
+                 schema(json!({ "note": id, "parent": id, "after": id, "text": { "type": "string" }, "task": { "type": "boolean" } }), &["note", "text"]), false),
+            tool("move_item", "Moves an item with its items in the same note: below a parent (the note by default), at the end or after an item.",
+                 schema(json!({ "note": id, "item": id, "parent": id, "after": id }), &["note", "item"]), false),
+            tool("check_item", "Marks a task item done, or open again.",
+                 schema(json!({ "note": id, "item": id, "done": { "type": "boolean" } }), &["note", "item", "done"]), false),
+            tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
+                 schema(json!({ "note": id, "item": id }), &["note", "item"]), false),
+        ]);
+    }
+    v
+}
+
+fn arg_id(args: &Value, key: &str) -> Result<Option<ItemId>> {
+    match args.get(key).and_then(Value::as_str) {
+        None | Some("") => Ok(None),
+        Some(s) => ItemId::from_str(s).map(Some).map_err(|_| Error::Invalid(format!("{key} is not an id"))),
+    }
+}
+
+fn need_id(args: &Value, key: &str) -> Result<ItemId> {
+    arg_id(args, key)?.ok_or_else(|| Error::Invalid(format!("{key} is necessary")))
+}
+
+fn arg_text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args.get(key).and_then(Value::as_str).ok_or_else(|| Error::Invalid(format!("{key} is necessary")))
+}
+
+fn limit(args: &Value, default: usize, max: usize) -> usize {
+    args.get("limit").and_then(Value::as_u64).map_or(default, |l| (l as usize).clamp(1, max))
+}
+
+/// The item belongs to the note: the note itself or an item below it.
+fn in_note(s: &Store, note: ItemId, item: ItemId) -> Result<()> {
+    if item == note || s.note_of(item)? == Some(note) {
+        Ok(())
+    } else {
+        Err(Error::Denied(format!("the item {item} is not in the note {note}")))
+    }
+}
+
+fn state_name(st: State) -> &'static str {
+    match st {
+        State::None => "none",
+        State::Open => "open",
+        State::Done => "done",
+    }
+}
+
+fn title(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim_start_matches('#').trim().chars().take(120).collect()
+}
+
+/// The note as the tool `read_note` gives it.
+pub fn note_json(s: &Store, note: ItemId) -> Result<Value> {
+    let top = s.get(note)?;
+    let mut depth = std::collections::HashMap::from([(note, 0usize)]);
+    let items: Vec<Value> = s
+        .subtree(note)?
+        .into_iter()
+        .map(|(id, parent, text, st)| {
+            let d = depth.get(&parent).copied().unwrap_or(0) + 1;
+            depth.insert(id, d);
+            json!({ "id": id.to_string(), "parent": parent.to_string(), "depth": d, "text": text, "state": state_name(st) })
+        })
+        .collect();
+    let attachments: Vec<Value> = s
+        .attachments_of(note)?
+        .into_iter()
+        .map(|h| match s.attachment(&h).ok().flatten() {
+            Some(a) => json!({ "hash": h, "mime": a.mime, "size": a.size }),
+            None => json!({ "hash": h }),
+        })
+        .collect();
+    Ok(json!({
+        "id": note.to_string(),
+        "title": title(&top.text),
+        "text": top.text,
+        "changed_ms": top.changed_ms,
+        "items": items,
+        "attachments": attachments,
+    }))
+}
+
+/// The result of a tool: the JSON as text, and as structured content.
+fn ok(v: Value) -> Value {
+    json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v, "isError": false })
+}
+
+fn fail(e: &Error) -> Value {
+    json!({ "content": [{ "type": "text", "text": e.to_string() }], "isError": true })
+}
+
+/// Runs one tool. Each error goes to the agent as a result with `isError`.
+pub fn call(backend: &dyn Backend, name: &str, args: &Value) -> Value {
+    let note = arg_id(args, "note").ok().flatten();
+    backend.audit(name, note);
+    match run(backend, name, args) {
+        Ok(v) if v.get("content").is_some() => v,
+        Ok(v) => ok(v),
+        Err(e) => fail(&e),
+    }
+}
+
+fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
+    let rights = backend.rights();
+    match name {
+        "search" => {
+            let hits = backend.search(arg_text(args, "query")?, limit(args, 20, 100))?;
+            Ok(json!({ "hits": hits.iter().map(|h| json!({ "note": h.note.to_string(), "item": h.item.to_string(), "snippet": h.snippet })).collect::<Vec<_>>() }))
+        }
+        "list_notes" => {
+            let tag = args.get("tag").and_then(Value::as_str).map(|t| t.trim_start_matches('#'));
+            let notes = backend.list(tag, limit(args, 50, 500))?;
+            Ok(json!({ "notes": notes.iter().map(|n| {
+                let mut v = json!({ "id": n.id.to_string(), "title": n.title, "changed_ms": n.changed_ms });
+                if let Some(o) = &n.owner { v["owner"] = json!(o); }
+                v
+            }).collect::<Vec<_>>() }))
+        }
+        "read_note" => {
+            let note = need_id(args, "note")?;
+            backend.read(note, &mut |s| note_json(s, note))
+        }
+        "get_image" => {
+            let note = need_id(args, "note")?;
+            let hash = arg_text(args, "hash")?.trim_start_matches("att:").to_ascii_lowercase();
+            let (bytes, mime) = backend.attachment(note, &hash)?.ok_or_else(|| Error::Invalid("the note has no such attachment".into()))?;
+            if !mime.starts_with("image/") {
+                return Err(Error::Invalid(format!("the attachment is {mime}, not an image")));
+            }
+            if bytes.len() > MAX_IMAGE {
+                return Err(Error::Invalid(format!("the image has more than {MAX_IMAGE} bytes")));
+            }
+            Ok(json!({ "content": [{ "type": "image", "data": base64(&bytes), "mimeType": mime }], "isError": false }))
+        }
+        "list_versions" => {
+            let note = need_id(args, "note")?;
+            let v = backend.versions(note)?;
+            Ok(json!({ "versions": v.iter().map(|v| json!({
+                "seq": v.seq, "at_ms": v.at_ms, "author": v.author.name, "agent": v.author.agent, "summary": v.summary,
+            })).collect::<Vec<_>>() }))
+        }
+        "create_note" if rights.create => {
+            let id = backend.create(arg_text(args, "text")?)?;
+            Ok(json!({ "id": id.to_string() }))
+        }
+        "change_text" | "add_item" | "move_item" | "check_item" | "delete_item" if rights.write => {
+            let note = need_id(args, "note")?;
+            let args = args.clone();
+            let tool = name.to_string();
+            backend.change(note, name, &mut |s| change(s, note, &tool, &args))
+        }
+        _ => Err(Error::Denied(format!("the connection has no right for {name}"))),
+    }
+}
+
+fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value> {
+    if s.note_of(note)? != Some(note) {
+        return Err(Error::Invalid("the note is not a note in the list, for example it is in the trash".into()));
+    }
+    match tool {
+        "change_text" => {
+            let item = arg_id(args, "item")?.unwrap_or(note);
+            in_note(s, note, item)?;
+            s.save_text(item, TextChange::Replace(arg_text(args, "text")?))?;
+            Ok(json!({ "changed": item.to_string() }))
+        }
+        "add_item" => {
+            let parent = arg_id(args, "parent")?.unwrap_or(note);
+            in_note(s, note, parent)?;
+            let pos = match arg_id(args, "after")? {
+                Some(after) => {
+                    in_note(s, note, after)?;
+                    if after == note {
+                        return Err(Error::Invalid("after is an item, not the note".into()));
+                    }
+                    Position::After(after)
+                }
+                None => Position::LastIn(parent),
+            };
+            let id = s.create(pos, arg_text(args, "text")?)?;
+            if args.get("task").and_then(Value::as_bool) == Some(true) {
+                s.set_state(id, State::Open)?;
+            }
+            Ok(json!({ "id": id.to_string() }))
+        }
+        "move_item" => {
+            let item = need_id(args, "item")?;
+            if item == note {
+                return Err(Error::Invalid("the note itself does not move".into()));
+            }
+            in_note(s, note, item)?;
+            let pos = match arg_id(args, "after")? {
+                Some(after) => {
+                    in_note(s, note, after)?;
+                    Position::After(after)
+                }
+                None => {
+                    let parent = arg_id(args, "parent")?.unwrap_or(note);
+                    in_note(s, note, parent)?;
+                    Position::LastIn(parent)
+                }
+            };
+            s.move_to(item, pos)?;
+            Ok(json!({ "moved": item.to_string() }))
+        }
+        "check_item" => {
+            let item = need_id(args, "item")?;
+            in_note(s, note, item)?;
+            let done = args.get("done").and_then(Value::as_bool).ok_or_else(|| Error::Invalid("done is necessary".into()))?;
+            s.set_state(item, if done { State::Done } else { State::Open })?;
+            Ok(json!({ "item": item.to_string(), "state": if done { "done" } else { "open" } }))
+        }
+        "delete_item" => {
+            let item = need_id(args, "item")?;
+            if item == note {
+                return Err(Error::Invalid("delete_item does not delete the note itself".into()));
+            }
+            in_note(s, note, item)?;
+            s.delete(item)?;
+            Ok(json!({ "deleted": item.to_string() }))
+        }
+        _ => Err(Error::Invalid(format!("no tool {tool}"))),
+    }
+}
+
+/// Runs a function in one transaction of the store: if it fails, the store does not change.
+pub fn in_batch(s: &mut Store, f: StoreFn<'_>) -> Result<Value> {
+    let mut failed = None;
+    let r = s.batch(|s| match f(s) {
+        Ok(v) => Ok(v),
+        Err(Error::Core(e)) => Err(e),
+        Err(e) => {
+            failed = Some(e);
+            Err(chaoz_core::Error::Position("the call failed"))
+        }
+    });
+    match (r, failed) {
+        (_, Some(e)) => Err(e),
+        (r, None) => r.map_err(Error::from),
+    }
+}
+
+/// Standard Base64 with padding (RFC 4648), for the images of `get_image`.
+pub fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= c.len() { A[(n >> shift & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}

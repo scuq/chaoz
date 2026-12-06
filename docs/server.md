@@ -5,7 +5,7 @@
 `chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
 It has TLS listeners on port 8443, accounts with passkeys or passwords, and OAuth 2.1 tokens for devices and agents.
 It keeps the notes and their versions in an encrypted store for each user.
-Owners share notes read-only or read-write. MCP endpoints do not exist yet.
+Owners share notes read-only or read-write. AI agents work on the notes through MCP endpoints.
 Put the server behind a reverse proxy that has the public certificate, and make the first account with `invite new`.
 
 ## Usage
@@ -104,7 +104,9 @@ An access token is valid for 10 minutes.
 Each refresh gives a new refresh token. A second use of an old refresh token revokes the connection.
 The store keeps only SHA-256 hashes of codes and tokens.
 A redirect address is an HTTPS address, or an HTTP address on a loopback address with a free port.
-The only scope is `account`: all notes of the user. The scopes of agents come with the MCP endpoints (ADR-030).
+A device token has the scope `account`: all notes of the user.
+An agent token has the scope `mcp:ID` of one MCP endpoint, and only the route of that endpoint takes it.
+Each other route refuses such a token with 403 and the error `insufficient_scope`.
 
 ### Sync of notes
 
@@ -183,6 +185,45 @@ A user who can read a note sees its history.
 A restore is the work of the device: it gets the content of a version and makes new changes, which sync as each other change.
 So the server checks the right to write at the batch of the restore.
 
+### MCP endpoints for AI agents
+
+An MCP endpoint lets an agent of Claude or ChatGPT work on the notes of a user over the internet (ADR-030).
+The agent speaks the Model Context Protocol (MCP) over HTTP at `/mcp/ID`, with JSON-RPC messages in POST requests.
+The server runs no model and calls no agent.
+
+The user makes an endpoint in the app, in Settings › AI Endpoints, or through `POST /v1/endpoints`.
+An endpoint has these properties:
+
+- A name, which the history and the consent page show.
+- A scope: all notes, the notes with one tag, or selected notes.
+- The notes that other users share with the user, in the scope or not.
+- The rights: read, change notes, and create notes. A new endpoint can only read.
+- An end date, or none.
+- A switch that turns the endpoint off at once.
+
+The agent signs in with OAuth.
+A request with no token gets 401 and a `WWW-Authenticate` header with the address of the metadata of the endpoint.
+The agent reads that metadata, registers itself, and sends the user to the consent page, which shows the endpoint and its rights.
+The token of the agent has the scope `mcp:ID`.
+For an agent that cannot do OAuth, `POST /v1/endpoints/ID/token` makes one long token that starts with `chaoz_mcp_`.
+A new token replaces the old one.
+If the endpoint is off or ended, or the administrator locked the account, a call gets 403 and the error `endpoint_off`.
+The removal of an endpoint revokes its OAuth connections.
+
+The tools are `search`, `list_notes`, `read_note`, `get_image`, and `list_versions`.
+With the right to change notes, also `change_text`, `add_item`, `move_item`, `check_item`, and `delete_item`.
+With the right to create notes, also `create_note`.
+A note out of the scope gives a tool error, as if the note does not exist.
+A note that the user can only read takes no change.
+A note that an agent creates goes into the scope of the endpoint: it gets the tag of the scope, or joins the selected notes.
+
+Each change of a tool is one batch, with a version before and after it.
+The author of the version is the name of the endpoint, marked as an agent.
+A shared note stays in the store of its owner, and the agent works on that store (ADR-031).
+A search reads at most 16 stores for 2 seconds.
+The audit log gets the entry `mcp_call` for each call of a tool, with the endpoint, the tool, and the note.
+`GET /v1/endpoints/ID/log` gives these entries to the app.
+
 ### Routes
 
 | Route | Answer |
@@ -204,6 +245,15 @@ So the server checks the right to write at the batch of the restore.
 | `GET /v1/shares/ID` | `{"owner":NAME,"role":ROLE,"members":[{"name":NAME,"role":ROLE}...]}` for the owner and each member. `role` is `owner`, `read`, or `write` |
 | `PUT /v1/shares/ID/members/NAME` | With the JSON body `{"role":"read"}` or `{"role":"write"}`: adds the user as a member, or changes the role. Only the owner |
 | `DELETE /v1/shares/ID/members/NAME` | Removes a member. The owner removes any member, and a member removes itself |
+| `GET /v1/endpoints` | `{"endpoints":[ENDPOINT...]}`: the MCP endpoints of the user. `ENDPOINT` has the fields `id`, `name`, `url`, `scope` (`all`, `tag`, or `notes`), `tag`, `notes`, `shared`, `write`, `create`, `ends_ms`, `enabled`, `has_token`, and `created_ms` |
+| `POST /v1/endpoints` | Makes an endpoint from the same fields and gives `ENDPOINT`. Only `name` is necessary. The default scope is `all` with no shared notes and no right to write |
+| `PATCH /v1/endpoints/ID` | Changes the fields in the body and gives `ENDPOINT`. `ends_ms` 0 removes the end date |
+| `DELETE /v1/endpoints/ID` | Removes the endpoint and revokes its connections |
+| `POST /v1/endpoints/ID/token` | `{"token":TEXT}`: a new long token for the endpoint. The server keeps only its hash |
+| `DELETE /v1/endpoints/ID/token` | Removes the long token |
+| `GET /v1/endpoints/ID/log` | `{"calls":[{"at_ms":N,"tool":NAME,"note":ID}...]}`: the calls of the endpoint, the newest first |
+| `POST /mcp/ID` | One MCP message of an agent. A request gets a JSON answer, and a notification gets 202. `GET` and `DELETE` get 405 |
+| `GET /.well-known/oauth-protected-resource/mcp/ID` | The metadata of the endpoint as a resource (RFC 9728) |
 | `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
 | `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
@@ -439,7 +489,11 @@ You cannot undo it. If the user can change their mind, make a backup first.
 - A move of an item between two notes is in the batches of both notes. If the server takes the first batch and refuses the second, the client sends both again.
 - An item in the trash keeps its text changes on the device until a restore (F028).
 - A live channel with no token gets only the heartbeat.
+- The provider of an agent reads each note that the agent reads. The scope of the endpoint is the only limit.
+- The text of a shared note can hold instructions that mislead an agent. Add shared notes and the right to write only for an agent that you trust.
+- A long token gives each holder the rights of the endpoint until you remove the token. If the agent can do OAuth, use OAuth.
+- The server offers no stream of MCP messages from the server. Agents that need one do not work.
 
 ## See also
 
-`docs/principles.md`, ADR-026, ADR-027, ADR-028, ADR-029, ADR-031
+`docs/principles.md`, ADR-026, ADR-027, ADR-028, ADR-029, ADR-030, ADR-031

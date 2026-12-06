@@ -14,6 +14,7 @@ name = "chaoz_server"
 
 [dependencies]
 argon2 = "0.6.0"
+chaoz-mcp = { path = "../mcp" }
 chaoz-core = { path = "../core", features = ["sqlcipher"] }
 axum = { version = "0.8.9", features = ["ws", "http2"] }
 bytes = "1.12.2"

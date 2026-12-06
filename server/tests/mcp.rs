@@ -1,0 +1,247 @@
+//! F035: MCP endpoints of the server. An MCP client speaks JSON-RPC over HTTP/1.1, HTTP/2, and
+//! HTTP/3 to an endpoint, with the long token and with an OAuth token of the endpoint.
+
+use bytes::Buf;
+use chaoz_core::{Batch, ItemId, Position, Source, State, Store, TextChange};
+use chaoz_server::accounts::{self, SignIn};
+use chaoz_server::config::{Config, Registration};
+use chaoz_server::keys::MasterKey;
+use chaoz_server::oauth;
+use chaoz_server::serve::{self, Running};
+use chaoz_server::sync::BATCH_TYPE;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+type AnyResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CALLBACK: &str = "http://127.0.0.1/callback";
+
+async fn start(dir: &Path) -> Running {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let config = Config {
+        listen: format!("127.0.0.1:{port}").parse().unwrap(),
+        data_dir: dir.to_path_buf(),
+        public_url: format!("https://localhost:{port}"),
+        registration: Registration::Open,
+        live_heartbeat_seconds: 1,
+        ..Config::default()
+    };
+    serve::start(config, &MasterKey::generate().unwrap()).await.unwrap()
+}
+
+fn account(server: &Running, name: &str) -> String {
+    let id = uuid::Builder::from_random_bytes(chaoz_server::keys::random().unwrap()).into_uuid().to_string();
+    let signin = SignIn::Password { hash: accounts::hash_password("correct horse battery staple").unwrap(), totp_secret: vec![1; 20], totp_step: 0 };
+    server.state.store.signup(&id, name, None, true, &signin).map_err(|_| "signup").unwrap();
+    id
+}
+
+fn connect(server: &Running, user_id: &str, name: &str, scope: &str) -> String {
+    let store = &server.state.store;
+    let client = store.register_client(name, &[CALLBACK.to_string()]).unwrap();
+    let code = store.new_code(user_id, &client, CALLBACK, &oauth::challenge(VERIFIER), scope, name).unwrap();
+    store.exchange_code(&code, &client, CALLBACK, VERIFIER).map_err(|_| "exchange").unwrap().access
+}
+
+fn http(server: &Running, h1: bool) -> reqwest::Client {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let b = reqwest::Client::builder()
+        .tls_certs_only([reqwest::Certificate::from_pem(server.cert_pem.as_bytes()).unwrap()])
+        .resolve("localhost", server.addr)
+        .timeout(Duration::from_secs(30));
+    if h1 { b.http1_only() } else { b }.build().unwrap()
+}
+
+fn url(server: &Running, path: &str) -> String {
+    format!("{}{path}", server.state.origin)
+}
+
+/// One JSON-RPC message over HTTP/1.1 or HTTP/2. Gives the status, the HTTP version, and the answer.
+async fn post(c: &reqwest::Client, server: &Running, path: &str, token: &str, msg: &Value) -> (u16, reqwest::Version, Value, Option<String>) {
+    let res = c.post(url(server, path)).bearer_auth(token).header("accept", "application/json, text/event-stream").json(msg).send().await.unwrap();
+    let (status, version) = (res.status().as_u16(), res.version());
+    let challenge = res.headers().get("www-authenticate").map(|v| v.to_str().unwrap().to_string());
+    (status, version, res.json().await.unwrap_or(Value::Null), challenge)
+}
+
+/// One JSON-RPC message over HTTP/3 with quinn and h3.
+async fn post_h3(server: &Running, path: &str, token: &str, msg: &Value) -> AnyResult<(u16, Value)> {
+    let mut roots = rustls::RootCertStore::empty();
+    use rustls::pki_types::pem::PemObject;
+    for cert in rustls::pki_types::CertificateDer::pem_slice_iter(server.cert_pem.as_bytes()) {
+        roots.add(cert?)?;
+    }
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider)).with_safe_default_protocol_versions()?.with_root_certificates(roots).with_no_client_auth();
+    tls.alpn_protocols = vec![b"h3".to_vec()];
+    let quic = quinn::crypto::rustls::QuicClientConfig::try_from(tls)?;
+    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse()?)?;
+    endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(quic)));
+    let conn = endpoint.connect(server.addr, "localhost")?.await?;
+    let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(conn)).await?;
+    let drive = tokio::spawn(async move { std::future::poll_fn(|cx| driver.poll_close(cx)).await });
+    let body = serde_json::to_vec(msg)?;
+    let req = http::Request::post(url(server, path))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(())?;
+    let mut stream = sender.send_request(req).await?;
+    stream.send_data(bytes::Bytes::from(body)).await?;
+    stream.finish().await?;
+    let res = stream.recv_response().await?;
+    assert_eq!(res.version(), http::Version::HTTP_3);
+    let mut out = Vec::new();
+    while let Some(mut chunk) = stream.recv_data().await? {
+        out.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+    }
+    drop(sender);
+    drive.abort();
+    endpoint.close(0u32.into(), b"done");
+    Ok((res.status().as_u16(), serde_json::from_slice(&out).unwrap_or(Value::Null)))
+}
+
+fn call(name: &str, args: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": name, "arguments": args } })
+}
+
+/// A device: sends the batches of its notes.
+async fn send(c: &reqwest::Client, server: &Running, token: &str, s: &mut Store) {
+    for note in s.changed_notes(0, Source::Own).unwrap() {
+        let batch = s.export_note(note, 0, Source::Own).unwrap();
+        let res = c.post(url(server, &format!("/v1/sync/notes/{note}"))).bearer_auth(token).header("content-type", BATCH_TYPE).body(batch.encode()).send().await.unwrap();
+        assert_eq!(res.status(), 200);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_version() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server")).await;
+    let alice = account(&server, "alice");
+    let bob = account(&server, "bob");
+    let laptop = connect(&server, &alice, "Laptop", oauth::SCOPE_ACCOUNT);
+    let bobs = connect(&server, &bob, "Laptop", oauth::SCOPE_ACCOUNT);
+    let (h1, h2) = (http(&server, true), http(&server, false));
+
+    // Alice has a note with the tag #work and a diary. Bob shares a note #work with her.
+    let mut a = Store::open(dir.path().join("a.db"))?;
+    let plan = a.create(Position::LastIn(ItemId::ROOT), "Plan #work\n\nship it")?;
+    let task = a.create(Position::LastIn(plan), "write the release notes")?;
+    a.set_state(task, State::Open)?;
+    let diary = a.create(Position::LastIn(ItemId::ROOT), "Diary\n\nsecret")?;
+    send(&h2, &server, &laptop, &mut a).await;
+    let mut b = Store::open(dir.path().join("b.db"))?;
+    let team = b.create(Position::LastIn(ItemId::ROOT), "Team #work")?;
+    send(&h2, &server, &bobs, &mut b).await;
+    let res = h2.put(url(&server, &format!("/v1/shares/{team}/members/alice"))).bearer_auth(&bobs).json(&json!({ "role": "write" })).send().await?;
+    assert_eq!(res.status(), 200);
+
+    // The app makes an endpoint: the notes #work with shared notes, with write and create.
+    let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "Claude", "scope": "tag", "tag": "work", "shared": true, "write": true, "create": true })).send().await?;
+    let ep: Value = res.json().await?;
+    let id = ep["id"].as_str().unwrap().to_string();
+    assert_eq!(ep["url"], format!("{}/mcp/{id}", server.state.origin));
+    let res = h2.post(url(&server, &format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop).send().await?;
+    let token = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    let path = format!("/mcp/{id}");
+
+    // initialize over the three HTTP versions.
+    let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let (status, version, answer, _) = post(&h1, &server, &path, &token, &init).await;
+    assert_eq!((status, version), (200, reqwest::Version::HTTP_11));
+    assert_eq!(answer["result"]["protocolVersion"], "2025-06-18");
+    let (status, version, answer, _) = post(&h2, &server, &path, &token, &init).await;
+    assert_eq!((status, version), (200, reqwest::Version::HTTP_2));
+    assert_eq!(answer["result"]["serverInfo"]["name"], "chaoz");
+    let (status, answer) = post_h3(&server, &path, &token, &init).await?;
+    assert_eq!(status, 200);
+    assert_eq!(answer["result"]["protocolVersion"], "2025-06-18");
+    let res = h2.post(url(&server, &path)).bearer_auth(&token).json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).send().await?;
+    assert_eq!(res.status(), 202);
+
+    // The scope: the notes #work of Alice and the shared note of Bob, not the diary.
+    let (_, _, list, _) = post(&h2, &server, &path, &token, &call("list_notes", json!({}))).await;
+    let titles: Vec<&str> = list["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert!(titles.contains(&"Plan #work") && titles.contains(&"Team #work"));
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": diary.to_string() }))).await;
+    assert_eq!(out["result"]["isError"], true, "a call out of the scope fails");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("search", json!({ "query": "secret" }))).await;
+    assert!(out["result"]["structuredContent"]["hits"].as_array().unwrap().is_empty());
+    let (_, _, out, _) = post(&h1, &server, &path, &token, &call("search", json!({ "query": "release" }))).await;
+    assert_eq!(out["result"]["structuredContent"]["hits"][0]["item"], task.to_string());
+
+    // Changes: each is a change set with a version before and after it.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("check_item", json!({ "note": plan.to_string(), "item": task.to_string(), "done": true }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, out) = post_h3(&server, &path, &token, &call("change_text", json!({ "note": team.to_string(), "text": "Team #work\n\nAI: agenda added" }))).await?;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "Release checklist #work" }))).await;
+    let created = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    // A new note with no tag gets the tag of the scope, so the agent reads it after the call.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "Notes of the call" }))).await;
+    let untagged = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": untagged }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    assert!(out["result"]["structuredContent"]["text"].as_str().unwrap().ends_with("\n#work"), "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_versions", json!({ "note": plan.to_string() }))).await;
+    let v = out["result"]["structuredContent"]["versions"].as_array().unwrap().clone();
+    assert_eq!(v.len(), 2, "{v:?}");
+    assert_eq!((v[0]["author"].as_str(), v[0]["agent"].as_bool()), (Some("Claude"), Some(true)));
+    assert_eq!(v[1]["author"], "alice on Laptop");
+
+    // The devices get the changes: the shared note of Bob is in the store of Bob.
+    let res = h2.get(url(&server, &format!("/v1/sync/notes/{team}?since=0"))).bearer_auth(&bobs).send().await?;
+    let batch = Batch::decode(&res.bytes().await?, usize::MAX)?;
+    b.import_batch(&batch)?;
+    assert_eq!(b.get(team)?.text, "Team #work\n\nAI: agenda added");
+    let res = h2.get(url(&server, "/v1/sync/notes?since=0")).bearer_auth(&laptop).send().await?;
+    let changed: Value = res.json().await?;
+    assert!(changed["notes"].as_array().unwrap().iter().any(|n| n == &json!(created)));
+
+    // A read-only endpoint has no tool that writes, and the note does not change.
+    let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "Reader" })).send().await?;
+    let reader: Value = res.json().await?;
+    let rid = reader["id"].as_str().unwrap().to_string();
+    assert_eq!((reader["write"].as_bool(), reader["scope"].as_str()), (Some(false), Some("all")));
+    // An agent with OAuth: a token with the scope of this endpoint.
+    let oauth_token = connect(&server, &alice, "ChatGPT", &format!("mcp:{rid}"));
+    let rpath = format!("/mcp/{rid}");
+    let (_, _, out, _) = post(&h2, &server, &rpath, &oauth_token, &call("change_text", json!({ "note": plan.to_string(), "text": "x" }))).await;
+    assert_eq!(out["error"]["code"], -32602);
+    let (_, _, out, _) = post(&h2, &server, &rpath, &oauth_token, &call("read_note", json!({ "note": diary.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["text"], "Diary\n\nsecret");
+    // The token of an endpoint works only there.
+    let (status, _, _, challenge) = post(&h2, &server, &path, &oauth_token, &init).await;
+    assert_eq!(status, 401);
+    assert!(challenge.unwrap().contains(&format!("/.well-known/oauth-protected-resource/mcp/{id}")));
+    let res = h2.get(url(&server, "/v1/sync/notes?since=0")).bearer_auth(&oauth_token).send().await?;
+    assert_eq!(res.status(), 403);
+    let res = h2.get(url(&server, &format!("/.well-known/oauth-protected-resource/mcp/{rid}"))).send().await?;
+    assert_eq!(res.json::<Value>().await?["resource"], format!("{}/mcp/{rid}", server.state.origin));
+
+    // The switch turns the endpoint off at once.
+    let res = h2.patch(url(&server, &format!("/v1/endpoints/{rid}"))).bearer_auth(&laptop).json(&json!({ "enabled": false })).send().await?;
+    assert_eq!(res.status(), 200);
+    let (status, ..) = post(&h2, &server, &rpath, &oauth_token, &init).await;
+    assert_eq!(status, 403);
+    // Bob cannot see or change the endpoints of Alice.
+    let res = h2.get(url(&server, &format!("/v1/endpoints/{id}/log"))).bearer_auth(&bobs).send().await?;
+    assert_eq!(res.status(), 404);
+
+    // The log of the endpoint: each call, with the tool and the note.
+    let res = h2.get(url(&server, &format!("/v1/endpoints/{id}/log"))).bearer_auth(&laptop).send().await?;
+    let calls: Value = res.json().await?;
+    let tools: Vec<&str> = calls["calls"].as_array().unwrap().iter().map(|c| c["tool"].as_str().unwrap()).collect();
+    assert!(tools.contains(&"check_item") && tools.contains(&"read_note"), "{tools:?}");
+    assert!(calls["calls"].as_array().unwrap().iter().any(|c| c["note"] == json!(diary.to_string())), "the refused call is in the log too");
+    let _ = TextChange::Replace("");
+    server.stop().await;
+    Ok(())
+}
