@@ -1,6 +1,6 @@
 <script>
   // The sidebar: the fixed views of the notes, then the tags (Sidebar.swift of the app).
-  let { entry, tags, onselect } = $props();
+  let { entry, tags, onselect, children } = $props();
 
   const fixed = [
     ["all", "All Notes", "M4 5h16v14H4zM7 10h10M7 14h6"],
@@ -43,6 +43,7 @@
       {/each}
     </ul>
   {/if}
+  {@render children?.()}
 </nav>
 
 <style>

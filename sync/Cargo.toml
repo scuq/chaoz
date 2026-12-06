@@ -11,13 +11,17 @@ name = "chaoz_sync"
 [dependencies]
 chaoz-core = { path = "../core" }
 data-encoding = "2"
-getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
-ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 url = "2"
+
+# The blocking client and the sign-in of the app and the command-line tool. A build for
+# WebAssembly has only the steps with no network (F054).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+getrandom = "0.4"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

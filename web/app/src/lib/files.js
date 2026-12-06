@@ -49,6 +49,16 @@ export async function write(hash, bytes) {
   await dir.removeEntry(`${hash}.part`);
 }
 
+/// The bytes of an attachment, or null with no file.
+export async function read(hash) {
+  try {
+    const file = await (await (await directory(false)).getFileHandle(hash)).getFile();
+    return new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
 const addresses = new Map();
 
 /// An address of the page for the bytes of an attachment, for an image. Rejects if the browser

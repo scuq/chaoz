@@ -1,7 +1,10 @@
 //! Where a device keeps its sign-in: the macOS Keychain, a file, or memory for tests.
 
-use crate::{Error, Result};
+#[cfg(not(target_family = "wasm"))]
+use crate::Error;
+use crate::Result;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -43,8 +46,10 @@ impl Vault for MemoryVault {
 }
 
 /// The sign-in in a JSON file that only the user can read: for a system with no keychain.
+#[cfg(not(target_family = "wasm"))]
 pub struct FileVault(pub PathBuf);
 
+#[cfg(not(target_family = "wasm"))]
 impl Vault for FileVault {
     fn load(&self) -> Result<Option<Account>> {
         match std::fs::read(&self.0) {

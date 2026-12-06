@@ -5,6 +5,7 @@ import init, * as core from "../core/pkg/chaoz_web_core.js";
 import module from "../core/pkg/chaoz_web_core_bg.wasm?url";
 import { title, preview, imageHashes } from "./lib/preview.js";
 import * as files from "./lib/files.js";
+import * as sync from "./lib/sync.js";
 
 const DIRECTORY = ".chaoz";
 const STORE = "notes.db";
@@ -30,6 +31,13 @@ const api = {
     return a;
   },
   attachment: (hash) => core.attachment(hash),
+  /// The sign-in of the page, and the state of the sync for a tab that starts.
+  signIn: (account, access) => sync.signIn(account, access),
+  signOut: (removeNotes) => sync.signOut(removeNotes),
+  syncNow: () => (sync.kick(0), sync.current()),
+  syncState: () => sync.current(),
+  /// A large attachment that the sync left for the moment the user opens its note.
+  getAttachment: (note, hash) => sync.attachment(note, hash),
   /// One change of the editor: `del` UTF-16 units at `at` become `insert`.
   save(id, at, del, insert) {
     core.save(id, at, del, insert);
@@ -53,6 +61,8 @@ try {
   core.known_attachments(await files.list());
   const pool = performance.now();
   core.open(STORE);
+  // The sync starts after the store is open, so after the gate of the page (ADR-036).
+  sync.start(core, (message) => postMessage(message));
   postMessage({ ready: { version: core.version(), module_ms: loaded - started, files_ms: pool - loaded, open_ms: performance.now() - pool } });
 } catch (e) {
   // A worker of a different page still holds the files of the store: the page tries again.
@@ -61,6 +71,8 @@ try {
 }
 
 let queue = Promise.resolve();
+// The calls that change the store on this device.
+const LOCAL = new Set(["create", "attach", "save", "setText"]);
 
 // The index work of the core waits until the user pauses for two seconds (ADR-013).
 let resting = 0;
@@ -75,7 +87,9 @@ onmessage = (e) => {
     // The page goes away: give the files of the store back. Safari keeps a page that the user
     // left, and a worker that lives on keeps the store closed for the next page (F046).
     // After the calls that still run.
-    queue = queue.then(() => {
+    queue = queue.then(async () => {
+      // A sync that runs ends before its next request: it has the store.
+      await sync.stop();
       core.close();
       // The page waits for this before the next tab opens the store.
       postMessage({ stopped: true });
@@ -88,6 +102,8 @@ onmessage = (e) => {
   queue = queue.then(async () => {
     try {
       postMessage({ id, result: await api[method](...args) });
+      // A change of the user goes to the server soon.
+      if (LOCAL.has(method)) sync.changed();
     } catch (err) {
       postMessage({ id, error: String(err) });
     }

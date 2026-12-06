@@ -5,6 +5,8 @@
   import { allowed, guide } from "./lib/gate.js";
   import { saver } from "./lib/saver.js";
   import { measureKeys } from "./lib/editor.js";
+  import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
+  import Account from "./Account.svelte";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
   import NoteView from "./NoteView.svelte";
@@ -29,6 +31,23 @@
   // On a narrow screen one part shows at a time.
   let part = $state("list"); // sidebar, list, note
   const save = saver(call, (s) => (saved = s));
+  // The state of the sync, from the worker.
+  let sync = $state({ signedIn: false, user: "", phase: "off", step: "", done: 0, of: 0, pending: false, full: false, waiting: [], usage: null, last: 0, problem: "" });
+  let accountProblem = $state("");
+
+  async function signIn() {
+    accountProblem = "";
+    try {
+      await beginSignIn();
+    } catch (e) {
+      accountProblem = `The sign-in did not start: ${e.message}`;
+    }
+  }
+
+  async function signOut() {
+    sync = await call("signOut", false);
+  }
+
 
   async function refresh() {
     const midnight = new Date().setHours(0, 0, 0, 0);
@@ -118,10 +137,21 @@
       const times = await start({
         // A different tab changed the store.
         change: changed,
+        event: (m) => m.event === "sync" && (sync = m.state),
         role: (r) => (document.documentElement.dataset.role = r),
       });
       await refresh();
+      sync = await call("syncState");
       phase = "ready";
+      // The server sent the user back after the consent: the device gets its tokens.
+      if (signInAnswer()) {
+        try {
+          const got = await finishSignIn();
+          sync = await call("signIn", got.account, got.access);
+        } catch (e) {
+          accountProblem = `The sign-in failed: ${e.message}`;
+        }
+      }
       // The times of the start, for the tests and the benchmarks.
       document.documentElement.dataset.ready = JSON.stringify({ ...times, page_ms: performance.now() });
     } catch (e) {
@@ -142,6 +172,7 @@
         view: () => noteView?.view(),
         idle: () => save.idle(),
         select,
+        sync: () => $state.snapshot(sync),
         measureKeys: () => measureKeys(noteView.view()),
         /// Opens a note at an offset: the time until the editor is there, and until its frame.
         async open(id, at = 0) {
@@ -176,7 +207,9 @@
 
 {#if phase === "ready"}
   <div class="window" data-part={part}>
-    <Sidebar {entry} {tags} onselect={view} />
+    <Sidebar {entry} {tags} onselect={view}>
+      <Account {sync} problem={accountProblem} onsignin={signIn} onsignout={signOut} onsync={() => call("syncNow")} />
+    </Sidebar>
     <NoteList {rows} {selected} onselect={select} onmenu={() => (part = "sidebar")} oncreate={create} />
     <NoteView
       bind:this={noteView}

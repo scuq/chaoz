@@ -17,7 +17,7 @@ const channel = new BroadcastChannel(LOCK);
 const WRITES = new Set(["create", "attach", "save", "setText"]);
 // The changes that are not the same when they run twice. After a change of the owner such a
 // call is not sent again, because the old owner may have done it.
-const ONCE = new Set(["create", "attach", "save"]);
+const ONCE = new Set(["create", "attach", "save", "signIn"]);
 // A worker of a page that just went away can still hold the files for a moment.
 const BUSY_TRIES = 30;
 const BUSY_WAIT = 100;
@@ -30,7 +30,7 @@ let times = null;
 let seq = 0;
 // id -> method: the calls of other tabs that the worker has not answered yet.
 const relays = new Map();
-let handlers = { change() {}, role() {} };
+let handlers = { change() {}, role() {}, event() {} };
 let ready = null;
 // id -> { ok, no, method, args, sent }: the calls of this tab with no answer yet.
 const waiting = new Map();
@@ -47,6 +47,7 @@ function startWorker() {
       if (m.ready) return ok([w, m.ready]);
       if (m.fatal) return no(Object.assign(new Error(m.fatal), { busy: m.busy }));
       if (m.stopped) return w.stopped?.();
+      if (m.event) return heard(m);
       answer(m);
     };
   });
@@ -73,6 +74,14 @@ function settle(m) {
   waiting.delete(m.id);
   if (m.error) return w.no(new Error(m.error));
   w.ok(m.result);
+}
+
+/// A message of the worker that is no answer: the state of the sync, or a change of the store
+/// that the sync made. Each tab hears it.
+function heard(m) {
+  if (m.event === "store-changed") return changed("sync");
+  channel.postMessage({ type: "event", event: m });
+  handlers.event(m);
 }
 
 /// Tells each tab, this one too, that the tab `by` changed the store.
@@ -198,6 +207,9 @@ channel.onmessage = (e) => {
     case "changed":
       handlers.change(m.by === me);
       break;
+    case "event":
+      handlers.event(m.event);
+      break;
     case "offer":
       // The owner is hidden. A visible tab takes the store.
       if (!document.hidden && !owns()) channel.postMessage({ type: "want" });
@@ -222,7 +234,8 @@ function visibility() {
 
 /// Opens the store for this tab: as the owner, or through the tab that owns it. Gives the times
 /// of the start of the worker. `change(mine)` runs after each change of the store, with true
-/// if this tab made it, `role` with
+/// if this tab made it, `event(message)` for a message of the worker such as the state of the
+/// sync, `role` with
 /// "owner", "other", or "waiting" when the owner changes. An error has `busy` true if the files
 /// of the store stay in use.
 export function start(on = {}) {

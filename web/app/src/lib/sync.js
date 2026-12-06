@@ -1,0 +1,270 @@
+// The sync of the web client, in the worker (F054). The steps of a sync are in the core, the
+// same as in the app. This module gives them the requests with the token of the device, keeps
+// the sign-in, and decides when a sync runs: at the start, after a change of the store, when
+// the server says that a different device changed something, and when the network comes back.
+
+import * as files from "./files.js";
+
+// The sign-in of this device: a file on OPFS, as the keychain of the app. Its refresh token is
+// a secret. A page script of this origin can read it, and the policy of the page allows only
+// the scripts of the server.
+const VAULT = ".chaoz-account";
+// A new access token this long before the old one ends.
+const MARGIN = 30_000;
+const AFTER_CHANGE = 1000;
+const AGAIN_AFTER_ERROR = 15_000;
+const LIVE_AGAIN = 5000;
+
+let core = null;
+let post = () => {};
+let account = null; // { server, user, client_id, refresh }
+let access = null; // { token, until }
+let running = null;
+let wanted = false;
+let timer = 0;
+let live = null;
+let stopped = false;
+let state = { signedIn: false, user: "", phase: "off", step: "", done: 0, of: 0, pending: false, full: false, waiting: [], usage: null, last: 0, problem: "" };
+
+function show(change) {
+  state = { ...state, ...change };
+  post({ event: "sync", state });
+}
+
+async function vaultFile(create) {
+  const root = await navigator.storage.getDirectory();
+  return root.getFileHandle(VAULT, { create });
+}
+
+async function vaultRead() {
+  try {
+    const file = await (await vaultFile(false)).getFile();
+    return JSON.parse(await file.text());
+  } catch {
+    return null;
+  }
+}
+
+async function vaultWrite(value) {
+  if (!value) {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry(VAULT).catch(() => {});
+    return;
+  }
+  const handle = await (await vaultFile(true)).createSyncAccessHandle();
+  try {
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    handle.truncate(0);
+    handle.write(bytes, { at: 0 });
+    handle.flush();
+  } finally {
+    handle.close();
+  }
+}
+
+class SignInAgain extends Error {}
+
+/// A valid access token. A refresh gives a new refresh token, which goes to the file at once:
+/// the server ends the connection when an old refresh token comes again.
+async function token() {
+  if (access && Date.now() + MARGIN < access.until) return access.token;
+  const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: account.refresh, client_id: account.client_id });
+  const res = await fetch(`${account.server}/oauth/token`, { method: "POST", body: form });
+  if (res.status === 400 || res.status === 401) throw new SignInAgain("the server does not know this device any more");
+  if (res.status !== 200) throw new Error(`the server answered ${res.status}: no new token`);
+  const t = await res.json();
+  account = { ...account, refresh: t.refresh_token };
+  await vaultWrite(account);
+  access = { token: t.access_token, until: Date.now() + t.expires_in * 1000 };
+  return access.token;
+}
+
+/// One request with the token of the device. An answer 401 gets one new token and one more try.
+async function request(method, path, body) {
+  for (const again of [true, false]) {
+    const headers = { authorization: `Bearer ${await token()}` };
+    if (method === "POST") headers["content-type"] = "application/vnd.chaoz.batch";
+    if (method === "PUT") headers["content-type"] = "application/octet-stream";
+    const res = await fetch(account.server + path, { method, headers, body: body ?? undefined, cache: "no-store" });
+    if (res.status === 401 && again) {
+      access = null;
+      continue;
+    }
+    if (res.status === 401) throw new SignInAgain("the server refused the token");
+    return { status: res.status, total: Number(res.headers.get("x-chaoz-total")) || 0, body: new Uint8Array(await res.arrayBuffer()) };
+  }
+}
+
+/// Writes the attachments that the sync got to their files.
+async function writeStaged() {
+  for (const [hash, data] of core.take_staged()) {
+    try {
+      await files.write(hash, data);
+    } catch {
+      core.forget_attachment(hash);
+    }
+  }
+}
+
+async function once() {
+  show({ phase: "syncing", step: "", done: 0, of: 0, problem: "" });
+  core.sync_resume();
+  try {
+    const report = await core.sync(
+      account.server,
+      request,
+      (hash) => files.read(hash),
+      (step, done, of) => show({ step, done, of }),
+    );
+    await writeStaged();
+    if (report.changed.length || report.refused.length) post({ event: "store-changed" });
+    show({ phase: "idle", step: "", pending: core.sync_pending(account.server), full: report.full, waiting: report.waiting, usage: report.usage ?? state.usage, last: Date.now() });
+    return true;
+  } catch (e) {
+    await writeStaged().catch(() => {});
+    if (stopped) return false;
+    if (e instanceof SignInAgain) {
+      show({ phase: "signin", problem: e.message });
+      return false;
+    }
+    // No network, or the server is not there: the changes wait on the device.
+    const offline = e instanceof TypeError || !navigator.onLine;
+    show({ phase: offline ? "offline" : "error", problem: offline ? "" : String(e.message ?? e), pending: safePending() });
+    return false;
+  }
+}
+
+function safePending() {
+  try {
+    return core.sync_pending(account.server);
+  } catch {
+    return state.pending;
+  }
+}
+
+/// Asks for a sync after `delay` ms. One sync runs at a time, and a request during a sync gives
+/// one more sync after it.
+export function kick(delay = 0) {
+  if (!account || stopped || state.phase === "signin") return;
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    if (running) {
+      wanted = true;
+      return;
+    }
+    running = once();
+    const fine = await running;
+    running = null;
+    if (wanted) {
+      wanted = false;
+      kick(0);
+    } else if (!fine && state.phase !== "signin") {
+      kick(AGAIN_AFTER_ERROR);
+    }
+  }, delay);
+}
+
+/// The live channel: the server says when a different device changed a note of the user.
+async function listen() {
+  while (account && !stopped && state.phase !== "signin") {
+    const stop = new AbortController();
+    live = stop;
+    try {
+      const res = await fetch(`${account.server}/v1/live/events`, { headers: { authorization: `Bearer ${await token()}` }, signal: stop.signal, cache: "no-store" });
+      if (res.status === 200) {
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let rest = "";
+        let event = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const lines = (rest + value).split("\n");
+          rest = lines.pop();
+          for (const line of lines) {
+            if (line.startsWith("event:")) event = line.slice(6).trim();
+            else if (line.startsWith("data:") && event === "change") kick(0);
+          }
+        }
+      } else if (res.status === 401) {
+        access = null;
+      }
+    } catch (e) {
+      if (e instanceof SignInAgain) return show({ phase: "signin", problem: e.message });
+    }
+    live = null;
+    if (stopped) return;
+    await new Promise((ok) => setTimeout(ok, LIVE_AGAIN));
+  }
+}
+
+function begin() {
+  show({ signedIn: true, user: account.user, phase: "idle", pending: safePending() });
+  kick(0);
+  listen();
+}
+
+/// Starts the sync of this worker, if the device has a sign-in.
+export async function start(theCore, thePost) {
+  core = theCore;
+  post = thePost;
+  stopped = false;
+  addEventListener("online", () => kick(0));
+  account = await vaultRead();
+  if (account) begin();
+  else show({ signedIn: false, phase: "off" });
+}
+
+/// The store changed on this device: a sync soon.
+export function changed() {
+  if (!account) return;
+  if (!state.pending) show({ pending: true });
+  kick(AFTER_CHANGE);
+}
+
+/// The page finished a sign-in: the account, and its first access token.
+export async function signIn(next, first) {
+  account = next;
+  access = first ? { token: first.token, until: Date.now() + first.expires_in * 1000 } : null;
+  await vaultWrite(account);
+  begin();
+  return state;
+}
+
+/// Ends the connection on the server and forgets the sign-in. The notes stay on the device,
+/// or go with `removeNotes`.
+export async function signOut(removeNotes) {
+  if (!account) return state;
+  const old = account;
+  live?.abort();
+  clearTimeout(timer);
+  core.sync_stop();
+  await running?.catch(() => {});
+  // The server can be unreachable: the device forgets the connection all the same.
+  await fetch(`${old.server}/oauth/revoke`, { method: "POST", body: new URLSearchParams({ token: old.refresh, client_id: old.client_id }) }).catch(() => {});
+  account = null;
+  access = null;
+  await vaultWrite(null);
+  core.sync_signed_out(old.server, !!removeNotes);
+  if (removeNotes) post({ event: "store-changed" });
+  show({ signedIn: false, user: "", phase: "off", pending: false, full: false, waiting: [], usage: null, problem: "" });
+  return state;
+}
+
+/// Gets one large attachment that the sync left for later.
+export async function attachment(note, hash) {
+  if (!account) return false;
+  const got = await core.sync_attachment(account.server, note, hash, request);
+  await writeStaged();
+  return got;
+}
+
+export const current = () => state;
+
+/// The worker closes: the sync that runs ends before its next request.
+export async function stop() {
+  stopped = true;
+  clearTimeout(timer);
+  live?.abort();
+  core?.sync_stop();
+  await running?.catch(() => {});
+}

@@ -18,6 +18,7 @@ bench = ["dep:rand"]
 
 [dependencies]
 chaoz-core = { path = "../../../core" }
+chaoz-sync = { path = "../../../sync" }
 rand = { version = "0.9", optional = true }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

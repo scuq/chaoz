@@ -50,7 +50,7 @@ pub fn first_open(name: &str) -> Result<String, JsValue> {
     let s = Store::open_with(name, options()).map_err(err)?;
     let n = s.recent(50).map_err(err)?.len();
     let ms = now() - t;
-    STORE.with(|c| *c.borrow_mut() = Some(s));
+    STORE.with(|c| *c.borrow_mut() = Some(std::rc::Rc::new(std::sync::Mutex::new(s))));
     Ok(format!("open_ms={ms:.2} recent={n}"))
 }
 

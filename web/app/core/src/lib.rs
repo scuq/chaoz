@@ -11,10 +11,13 @@ use rsqlite_vfs::VfsFilesManager;
 use sqlite_wasm_rs::WasmOsCallback;
 use sqlite_wasm_vfs::sahpool::{OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil, install};
 use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Mutex;
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "bench")]
 mod bench;
+mod sync;
 
 #[wasm_bindgen]
 extern "C" {
@@ -24,7 +27,9 @@ extern "C" {
 
 thread_local! {
     pub(crate) static POOL: RefCell<Option<&'static OpfsSAHPoolUtil>> = const { RefCell::new(None) };
-    pub(crate) static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+    /// The store. The steps of the sync take it with a lock, as in the app: in a worker the lock
+    /// is always free, and no step keeps it while it waits for the server.
+    pub(crate) static STORE: RefCell<Option<Rc<Mutex<Store>>>> = const { RefCell::new(None) };
     /// The hashes of the attachments that have a file on OPFS, or wait in STAGED for it.
     static KNOWN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// New attachments that the worker must write to OPFS.
@@ -72,8 +77,14 @@ pub(crate) fn options() -> Options {
     }
 }
 
+pub(crate) fn store() -> Result<Rc<Mutex<Store>>, JsValue> {
+    STORE.with(|s| s.borrow().clone()).ok_or_else(|| err("open the store first"))
+}
+
 fn with_store<T>(f: impl FnOnce(&mut Store) -> chaoz_core::Result<T>) -> Result<T, JsValue> {
-    STORE.with(|s| f(s.borrow_mut().as_mut().ok_or_else(|| err("open the store first"))?).map_err(err))
+    let store = store()?;
+    let mut s = store.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut s).map_err(err)
 }
 
 fn id(text: &str) -> Result<ItemId, JsValue> {
@@ -109,7 +120,7 @@ pub fn open(name: &str) -> Result<f64, JsValue> {
     close();
     let t = now();
     let s = Store::open_with(name, options()).map_err(err)?;
-    STORE.with(|c| *c.borrow_mut() = Some(s));
+    STORE.with(|c| *c.borrow_mut() = Some(Rc::new(Mutex::new(s))));
     Ok(now() - t)
 }
 
