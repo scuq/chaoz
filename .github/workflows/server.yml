@@ -45,7 +45,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: server/Dockerfile
+          file: server/Containerfile
           platforms: linux/arm64
           load: true
           tags: chaoz-server:test

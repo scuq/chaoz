@@ -316,7 +316,7 @@ The test does not cover the ACME lines and the HTTP/3 lines of the public side.
 
 1. Build the image from the root of the repository.
 
-       docker build -f server/Dockerfile -t chaoz-server .
+       docker build -f server/Containerfile -t chaoz-server .
 
    The workflow `.github/workflows/server.yml` builds the same image for linux/arm64 on each push to `main`.
    It starts the image, gets `/healthz`, and pushes `ghcr.io/OWNER/chaoz-server` with the tags of the commit and `main`.

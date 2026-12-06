@@ -1,7 +1,8 @@
 # The image of chaoz-server: one static binary and nothing else.
-# Build from the root of the repository: docker build -f server/Dockerfile -t chaoz-server .
+# Build from the root of the repository: docker build -f server/Containerfile -t chaoz-server .
+# docs/dependencies.md lists the versions. scripts/deps.py check reports newer ones.
 
-FROM rust:1-alpine AS build
+FROM rust:1.100.1-alpine3.24 AS build
 # perl and make build the OpenSSL that SQLCipher uses for the encryption of the database.
 RUN apk add --no-cache musl-dev perl make linux-headers
 WORKDIR /src

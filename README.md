@@ -15,6 +15,7 @@ Build the core and the app as Build and test says, then run the app.
 chaoz is one fast store for the notes, outlines, tickets, and drawings of one person who is not organized.
 The first scope is a notepad and an outliner for macOS, on a core in Rust.
 Read [docs/principles.md](docs/principles.md) for the plan and the principles, and [docs/research.md](docs/research.md) for the model tools.
+[docs/dependencies.md](docs/dependencies.md) lists each image, library, and tool with its version, and `scripts/deps.py check` finds newer and vulnerable versions.
 
 <img src="docs/screenshots/main-dark.png" alt="The main window: the sidebar, the note list, and a note with headings, tasks, and tags." width="800">
 

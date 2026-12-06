@@ -15,7 +15,7 @@ use std::time::Duration;
 
 type AnyResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const IMAGE: &str = "traefik:v3.6";
+const IMAGE: &str = "traefik:v3.6.25";
 
 fn docker(args: &[&str]) -> AnyResult<String> {
     let out = Command::new("docker").args(args).output()?;
