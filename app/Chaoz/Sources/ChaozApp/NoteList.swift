@@ -1,4 +1,5 @@
 import AppKit
+import ChaozCore
 
 /// The sidebar: a search field over the list of notes. An empty search shows the newest notes.
 @MainActor
@@ -11,6 +12,18 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         let changed: Date
         /// The hashes of up to three images of the note (F032).
         var images: [String] = []
+        /// The owner and the role of a shared note, for example "alice · read-only" (F033).
+        var shared: String = ""
+    }
+
+    /// The text of a shared note in the list and in the status line (F033).
+    static func sharedText(_ m: ShareMark?) -> String {
+        guard let m else { return "" }
+        switch m.role {
+        case .owner: return m.members == 1 ? "Shared with 1 user" : "Shared with \(m.members) users"
+        case .read: return "\(m.owner) · read-only"
+        case .write: return "\(m.owner) · can edit"
+        }
     }
 
     /// The small image of an attachment, by its hash.
@@ -121,7 +134,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         cell.title.stringValue = r.title
         cell.detail.stringValue = r.detail
         cell.detail.isHidden = r.detail.isEmpty
-        cell.date.stringValue = dateText(r.changed)
+        cell.date.stringValue = r.shared.isEmpty ? dateText(r.changed) : "\(dateText(r.changed))  ·  \(r.shared)"
         cell.show(images: r.images.compactMap { thumbnail?($0) })
         return cell
     }

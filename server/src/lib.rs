@@ -9,6 +9,7 @@ pub mod config;
 pub mod keys;
 pub mod oauth;
 pub mod serve;
+pub mod share;
 pub mod store;
 pub mod sync;
 pub mod tls;

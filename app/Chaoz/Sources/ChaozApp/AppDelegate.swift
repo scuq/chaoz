@@ -33,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     let sync = SyncController()
     /// Note › History of the open note (F034).
     private var historyWindow: HistoryWindow?
+    /// Note › Share of the open note (F033).
+    private var shareWindow: ShareWindow?
     /// A short message in the status line, for example after Save Version.
     private var flash: String?
     private var watcher: StoreWatcher?
@@ -449,7 +451,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             guard let item = try? store.get(id: id) else { return nil }
             return NoteList.Row(id: id, title: Self.title(item.text), detail: snippets[id] ?? NotePreview.preview(item.text),
                                 changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000),
-                                images: NotePreview.imageHashes(item.text))
+                                images: NotePreview.imageHashes(item.text),
+                                shared: NoteList.sharedText((try? store.shareMark(note: id)) ?? nil))
         }
         list.show(rows, selected: current)
     }
@@ -634,6 +637,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var statusNote: String {
         var parts: [String] = []
         if let flash { parts.append(flash) }
+        if let id = current, let mark = (try? store?.shareMark(note: id)) ?? nil {
+            parts.append(mark.role == .owner ? NoteList.sharedText(mark) : "Shared by \(mark.owner)")
+        }
         if let id = current, (try? store?.isReadOnly(id: id)) == true { parts.append("Read-only") }
         let s = sync.statusText
         if !s.isEmpty { parts.append(s) }
@@ -722,6 +728,12 @@ extension AppDelegate: NSMenuItemValidation {
             return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
         }
         if item.action == #selector(showHistory(_:)) { return sync.signedIn && historyNote != nil }
+        if item.action == #selector(shareNote(_:)) { return sync.signedIn && historyNote != nil }
+        // Only the owner moves a shared note to the trash (ADR-029).
+        if item.action == #selector(deleteNote(_:)) {
+            guard let id = current else { return false }
+            return ((try? store.shareMark(note: id)) ?? nil).map { $0.role == .owner } ?? true
+        }
         if item.action == #selector(goBack(_:)) { return history.canGoBack }
         if item.action == #selector(goForward(_:)) { return history.canGoForward }
         if item.action == #selector(putBack(_:)) {
@@ -949,6 +961,25 @@ extension AppDelegate {
             self.flash = nil
             self.updateStatus()
         }
+    }
+
+    @objc func shareNote(_ sender: Any?) {
+        guard let note = historyNote, let item = try? store.get(id: note) else { return }
+        shareWindow?.close()
+        let title = item.text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "Untitled"
+        let w = ShareWindow(title: title.isEmpty ? "Untitled" : title)
+        w.reload = { [weak self] done in self?.sync.shareInfo(of: note, done: done) }
+        w.share = { [weak self] user, role, done in self?.sync.share(note, with: user, role: role, done: done) }
+        w.remove = { [weak self] user, done in self?.sync.unshare(note, user: user, done: done) }
+        w.leave = { [weak self] done in
+            self?.sync.leave(note) { e in
+                if e == nil, self?.current == note { self?.current = nil }
+                done(e)
+            }
+        }
+        shareWindow = w
+        w.showWindow(nil)
+        w.refresh()
     }
 
     @objc func saveVersion(_ sender: Any?) {

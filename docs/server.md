@@ -4,8 +4,8 @@
 
 `chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
 It has TLS listeners on port 8443, accounts with passkeys or passwords, and OAuth 2.1 tokens for devices and agents.
-It keeps the notes and their versions in one encrypted store for each user, and syncs batches of one note.
-Sharing and MCP endpoints do not exist yet.
+It keeps the notes and their versions in an encrypted store for each user.
+Owners share notes read-only or read-write. MCP endpoints do not exist yet.
 Put the server behind a reverse proxy that has the public certificate, and make the first account with `invite new`.
 
 ## Usage
@@ -115,7 +115,8 @@ Each route of sync needs an access token.
 
 The central database has the directory of the notes: the owner of each note.
 The first batch of a new note makes the sender its owner.
-A user reads and writes only the notes that the user owns. A note of a different user answers as a note that does not exist.
+A user reads the notes that the user owns and the notes that other users share with the user.
+A note that the user cannot read answers as a note that does not exist.
 
 The server checks each batch before the merge:
 
@@ -139,6 +140,26 @@ After a merge, the live channel tells each other connection of the same user whi
 A connection that missed messages gets the message `resync` and asks for the changed notes again.
 The server keeps at most `limits.open_stores` stores open and closes the store that was not used for the longest time.
 Each store has one lock, so a long merge of one user does not stop a different user.
+
+### Shares of notes
+
+The owner of a note shares it with other users of the server (F033).
+A member has the role `read` or `write`.
+The central database has one row for each member of a note.
+The note stays in the store of its owner.
+The server gives the batches of a member to the store of the owner and checks the role at each request:
+
+- A member with the role `read` reads the note, its attachments, and its versions, and changes nothing.
+- A member with the role `write` also sends batches, attachments, and Save Version.
+- Only the owner moves a shared note, also to the trash. The answer to a different user has the error `owner_only`.
+- The personal data of a member, pin, archive, and the place in the list, stays in the store of the member.
+
+The owner adds a member by the name of the account, changes a role, and removes a member.
+A member can leave a note.
+The end of a share stops the sync of the note for the member at once, because the next request gets a refusal.
+The device of the member keeps its copy as a read-only note.
+The live channel tells each member of each change of the note and of each change of the share.
+The audit log gets the entries `share`, `share_removed`, and `share_left`.
 
 ### Versions of a note
 
@@ -179,6 +200,10 @@ So the server checks the right to write at the batch of the restore.
 | `GET /v1/sync/notes/ID/versions` | `{"versions":[{"seq":N,"at_ms":N,"author":TEXT,"agent":BOOL,"summary":TEXT}...]}`: the versions of the note, the newest first |
 | `POST /v1/sync/notes/ID/versions` | Save Version: `{"seq":N,"new":BOOL}`. `new` is false if the note did not change after the last version. Needs the right to write |
 | `GET /v1/sync/notes/ID/versions/N` | The content of the version `N` in the binary form of the core, with the content type `application/vnd.chaoz.version` |
+| `GET /v1/sync/shared` | `{"with_me":[{"note":ID,"owner":NAME,"role":ROLE,"version":N}...],"by_me":[{"note":ID,"members":N}...]}`: the notes that other users share with the user, with the version of the store of the owner. Also the notes of the user with members |
+| `GET /v1/shares/ID` | `{"owner":NAME,"role":ROLE,"members":[{"name":NAME,"role":ROLE}...]}` for the owner and each member. `role` is `owner`, `read`, or `write` |
+| `PUT /v1/shares/ID/members/NAME` | With the JSON body `{"role":"read"}` or `{"role":"write"}`: adds the user as a member, or changes the role. Only the owner |
+| `DELETE /v1/shares/ID/members/NAME` | Removes a member. The owner removes any member, and a member removes itself |
 | `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
 | `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |

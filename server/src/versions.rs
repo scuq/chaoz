@@ -71,8 +71,7 @@ pub fn after_merge(state: &AppState, s: &mut chaoz_core::Store, notes: &[ItemId]
 
 /// The owner of a note that the user can read, else a refusal as for a note that does not exist.
 fn owner_of(state: &AppState, b: &Bearer, note: ItemId) -> std::result::Result<String, Refusal> {
-    readable(state, &b.user, note)?;
-    Ok(state.store.note_owner(note)?.unwrap_or_default())
+    readable(state, &b.user, note)
 }
 
 /// The versions of a note, the newest first.

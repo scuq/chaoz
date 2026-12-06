@@ -5,8 +5,9 @@
 //!   encrypts it with a key from the master key and the user id (HKDF).
 //! - The server keeps a limited number of stores open. A mutex of each store makes each write to
 //!   one store go through one owner. A store of one user never waits for a store of a different user.
-//! - The directory gives the owner of each note. A user can write only a note that the user owns,
-//!   or a new note, which the first batch gives to the user. Shares come with F033.
+//! - The directory gives the owner of each note and its members (F033). A user can write a note
+//!   that the user owns, a note with the role write, or a new note, which the first batch gives
+//!   to the user. The batches of a note go to the store of its owner.
 //! - The server checks a batch before the merge and refuses it as a whole, with a reason.
 //! - After a merge, the live channel tells the other connections of the user which note changed.
 
@@ -85,6 +86,7 @@ impl Store {
         drop(db);
         if let Some(id) = &id {
             self.delete_attachments(id)?;
+            self.delete_shares_of_owner(id)?;
         }
         let db = self.db();
         if let Some(id) = &id {
@@ -373,21 +375,21 @@ fn batch_response(bytes: Vec<u8>) -> Response {
     res
 }
 
-/// True if the user can read the note of the owner. Until F033 only the owner reads a note.
-pub fn can_read(_state: &AppState, user_id: &str, _note: ItemId, owner: &str) -> std::result::Result<bool, Refusal> {
-    Ok(owner == user_id)
+/// True if the user can read the note of the owner: the owner and each member (F033).
+pub fn can_read(state: &AppState, user_id: &str, note: ItemId, owner: &str) -> std::result::Result<bool, Refusal> {
+    Ok(owner == user_id || state.store.share_role(note, user_id)?.is_some())
 }
 
-/// True if the user can write the note of the owner.
-pub fn can_write(_state: &AppState, user_id: &str, _note: ItemId, owner: &str) -> std::result::Result<bool, Refusal> {
-    Ok(owner == user_id)
+/// True if the user can write the note of the owner: the owner and each member with the role write.
+pub fn can_write(state: &AppState, user_id: &str, note: ItemId, owner: &str) -> std::result::Result<bool, Refusal> {
+    Ok(owner == user_id || state.store.share_role(note, user_id)? == Some(crate::share::Role::Write))
 }
 
-/// The user of a note that the user can read. A note of a different user answers as a note that
-/// does not exist, so that an id tells nothing.
-pub(crate) fn readable(state: &AppState, user: &User, note: ItemId) -> std::result::Result<(), Refusal> {
+/// The owner of a note that the user can read. A note that the user cannot read answers as a
+/// note that does not exist, so that an id tells nothing.
+pub(crate) fn readable(state: &AppState, user: &User, note: ItemId) -> std::result::Result<String, Refusal> {
     match state.store.note_owner(note)? {
-        Some(owner) if owner == user.id => Ok(()),
+        Some(owner) if can_read(state, &user.id, note, &owner)? => Ok(owner),
         _ => Err(refuse(StatusCode::NOT_FOUND, "no_note", "no such note")),
     }
 }
@@ -436,8 +438,8 @@ async fn note_batch(state: AppState, headers: HeaderMap, id: String, since: Opti
     };
     let result = blocking(move || {
         let note = parse_note(&id)?;
-        readable(&state, &b.user, note)?;
-        let store = state.stores.get(&b.user.id)?;
+        let owner = readable(&state, &b.user, note)?;
+        let store = state.stores.get(&owner)?;
         let mut s = lock(&store);
         let batch = match since {
             Some(since) => s.export_note(note, since, Source::All)?,
@@ -481,9 +483,11 @@ async fn upload(State(state): State<AppState>, Extension(client): Extension<Clie
     .await;
     match result {
         Ok(report) => {
-            if report.moves.received + report.states + report.texts > 0 {
-                let note = ItemId::from_str(&id).ok();
-                let _ = state.hub.send(Changed { user_id: b.user.id.clone(), grant_id: b.grant.id.clone(), note, version: report.version });
+            if report.moves.received + report.states + report.texts > 0
+                && let Ok(note) = ItemId::from_str(&id)
+            {
+                let owner = state.store.note_owner(note).ok().flatten().unwrap_or_else(|| b.user.id.clone());
+                crate::share::tell(&state, &owner, note, &b.grant.id, report.version);
             }
             Json(json!({
                 "version": report.version,
@@ -525,27 +529,37 @@ pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: 
     let mut new = Vec::new();
     for n in &named {
         match state.store.note_owner(*n)? {
-            Some(owner) if owner == user.id => {}
+            Some(owner) if can_write(state, &user.id, *n, &owner)? => {}
             Some(_) => return Err(refuse(StatusCode::FORBIDDEN, "no_right", "the batch changes a note that the user cannot write")),
             None => new.push(*n),
         }
+    }
+    // The note goes to the store of its owner (ADR-031). A new note belongs to the sender.
+    let owner = state.store.note_owner(note)?.unwrap_or_else(|| user.id.clone());
+    // Only the owner moves a shared note: to the trash, or below a different item.
+    if owner != user.id && batch.moves.iter().any(|m| m.item == note) {
+        return Err(refuse(StatusCode::FORBIDDEN, "owner_only", "only the owner moves a shared note"));
     }
     let limits = &state.config.limits;
     if !new.is_empty() && state.store.note_count(&user.id)? + new.len() as u64 > limits.notes_per_account {
         return Err(refuse(StatusCode::FORBIDDEN, "limit_notes", format!("an account has at most {} notes", limits.notes_per_account)));
     }
-    if state.stores.size(&user.id)? + state.store.attachment_bytes(&user.id)? > limits.store_bytes {
+    if state.stores.size(&owner)? + state.store.attachment_bytes(&owner)? > limits.store_bytes {
         return Err(refuse(StatusCode::INSUFFICIENT_STORAGE, "limit_store", format!("the notes of an account have at most {} bytes", limits.store_bytes)));
     }
 
-    let store = state.stores.get(&user.id)?;
+    let store = state.stores.get(&owner)?;
     let mut s = lock(&store);
     // Each item that the batch changes must be in a note that the user can write now, or come
     // with a move of the batch. The sender of a move must be able to write the note that the
     // item is in on the server, also if the move names a different note.
     let moved: HashSet<ItemId> = batch.moves.iter().map(|m| m.item).collect();
     let writable = |n: ItemId| -> std::result::Result<bool, Refusal> {
-        Ok(named.contains(&n) || state.store.note_owner(n)?.as_deref() == Some(user.id.as_str()))
+        Ok(named.contains(&n)
+            || match state.store.note_owner(n)? {
+                Some(o) => can_write(state, &user.id, n, &o)?,
+                None => false,
+            })
     };
     for m in &batch.moves {
         if let Some(home) = s.home(m.item)?
@@ -610,7 +624,11 @@ async fn personal_up(State(state): State<AppState>, Extension(client): Extension
         }
         let notes: BTreeSet<ItemId> = batch.ops.iter().map(|o| o.note).collect();
         for n in notes {
-            if st.store.note_owner(n)?.as_deref() != Some(user.id.as_str()) {
+            let readable = match st.store.note_owner(n)? {
+                Some(owner) => can_read(&st, &user.id, n, &owner)?,
+                None => false,
+            };
+            if !readable {
                 return Err(refuse(StatusCode::FORBIDDEN, "no_note", "the personal data names a note that the server does not have for the user"));
             }
         }

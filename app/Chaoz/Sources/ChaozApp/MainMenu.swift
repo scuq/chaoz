@@ -132,6 +132,9 @@ enum MainMenu {
 
         // F034: the versions of a note on the server.
         let note = NSMenu(title: "Note")
+        // F033: the members of a note.
+        note.addItem(withTitle: "Share…", action: #selector(AppDelegate.shareNote(_:)), keyEquivalent: "")
+        note.addItem(.separator())
         note.addItem(withTitle: "Save Version", action: #selector(AppDelegate.saveVersion(_:)), keyEquivalent: "")
         note.addItem(withTitle: "History…", action: #selector(AppDelegate.showHistory(_:)), keyEquivalent: "")
         add(note, to: main)

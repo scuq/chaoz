@@ -190,6 +190,15 @@ The text gets `![name](att:HASH)` for an image and `[name](att:HASH)` for a file
 Attachments sync after the batch of their note. A device gets each attachment of up to 16 MB at once, and a larger one when the user opens its note.
 `chaoz export --dir` copies the attachments to `attachments/` next to the Markdown files.
 
+Note › Share shares a note with other users of the server (F033).
+Type the name of the account, select Can Read or Can Edit, and click Share.
+The same window changes a role and removes a member.
+A member sees the owner and the role in the note list and the status line, and can leave the note.
+The sidebar filter Shared shows the notes that you share and the notes that other users share with you.
+The app and the tool do not change a read-only note.
+Only the owner moves a shared note to the trash.
+If the owner ends the share, your Mac keeps a read-only copy of the note.
+
 The server keeps the versions of each note (F034).
 It makes a version when a different device edits the note, and after a pause of 5 minutes in the edits.
 It also makes a version before and after each change of an agent.
@@ -217,7 +226,7 @@ The accounts work: a user signs in with a passkey, or with a password and a one-
 Devices and agents get OAuth 2.1 tokens that the user can revoke.
 It keeps the notes of each user in an encrypted store of that user and takes and gives batches of one note.
 It keeps the versions of each note, so that a user restores an old version, also after the change of an agent.
-Sharing and MCP endpoints do not exist yet.
+Owners share notes with other users, read-only or read-write. MCP endpoints do not exist yet.
 Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 
     cargo run -p chaoz-server -- key new > master.key

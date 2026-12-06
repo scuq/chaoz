@@ -260,3 +260,119 @@ async fn a_large_attachment_syncs_and_no_other_user_gets_it() {
     }
     server.stop().await;
 }
+
+/// F033: Alice shares a note with Bob (write) and Carol (read). The server holds each user to the role.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_note_syncs_with_each_role_and_the_end_of_a_share_stops_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    for name in ["alice", "bob", "carol"] {
+        account(&server, name);
+    }
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let (alice, _) = sign_in(&server, "alice", "Laptop", step).await;
+    let (bob, _) = sign_in(&server, "bob", "Laptop", step).await;
+    let (carol, _) = sign_in(&server, "carol", "Laptop", step).await;
+    let (alice, bob, carol) = (Arc::new(alice), Arc::new(bob), Arc::new(carol));
+    let open = |name: &str| Arc::new(Mutex::new(Store::open(dir.path().join(name)).unwrap()));
+    let (a, b, c) = (open("alice.db"), open("bob.db"), open("carol.db"));
+    let call = |client: &Arc<Client>, f: Box<dyn FnOnce(&Client) -> chaoz_sync::Result<()> + Send>| {
+        let client = client.clone();
+        tokio::task::spawn_blocking(move || f(&client))
+    };
+
+    let (note, item) = {
+        let mut s = a.lock().unwrap();
+        let note = s.create(Position::LastIn(ItemId::ROOT), "Team plan").unwrap();
+        (note, s.create(Position::LastIn(note), "book a room").unwrap())
+    };
+    let private = a.lock().unwrap().create(Position::LastIn(ItemId::ROOT), "Diary").unwrap();
+    sync(&alice, &a).await;
+    call(&alice, Box::new(move |c| c.share(note, "bob", "write"))).await.unwrap().unwrap();
+    call(&alice, Box::new(move |c| c.share(note, "carol", "read"))).await.unwrap().unwrap();
+    let info = tokio::task::spawn_blocking({
+        let c = carol.clone();
+        move || c.share_info(note)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!((info.owner.as_str(), info.role.as_str(), info.members.len()), ("alice", "read", 2));
+
+    // Read and write: Bob and Carol get the note, not the diary of Alice.
+    let r = sync(&bob, &b).await;
+    assert!(r.changed.contains(&note));
+    sync(&carol, &c).await;
+    assert!(!dump(&b).contains("Diary") && dump(&b).contains("book a room"));
+    assert!(!b.lock().unwrap().is_read_only(note).unwrap());
+    assert!(c.lock().unwrap().is_read_only(note).unwrap());
+    assert_eq!(c.lock().unwrap().share_mark(note).unwrap().unwrap().owner, "alice");
+    b.lock().unwrap().save_text(item, TextChange::Replace("book room 4")).unwrap();
+    b.lock().unwrap().set_flag(note, Flag::Pinned, true).unwrap();
+    let r = sync(&bob, &b).await;
+    assert!(r.refused.is_empty() && r.waiting.is_empty(), "{r:?}");
+    sync(&alice, &a).await;
+    sync(&carol, &c).await;
+    assert_eq!(a.lock().unwrap().get(item).unwrap().text, "book room 4");
+    assert_eq!(c.lock().unwrap().get(item).unwrap().text, "book room 4");
+    assert!(!a.lock().unwrap().flag(note, Flag::Pinned).unwrap().0, "the pin of Bob is personal");
+    assert_eq!(a.lock().unwrap().notes(&chaoz_core::NoteFilter::Shared, 10).unwrap(), vec![note]);
+    assert!(matches!(c.lock().unwrap().save_text(item, TextChange::Replace("x")), Err(chaoz_core::Error::ReadOnly(_))));
+
+    // A refused write: a device of Carol that does not obey the mark.
+    c.lock().unwrap().set_read_only(note, false).unwrap();
+    c.lock().unwrap().save_text(item, TextChange::Replace("Carol was here")).unwrap();
+    let r = sync(&carol, &c).await;
+    assert_eq!(r.refused, vec![note]);
+    assert_eq!(c.lock().unwrap().get(item).unwrap().text, "book room 4");
+    assert!(c.lock().unwrap().is_read_only(note).unwrap());
+
+    // Only the owner moves a shared note to the trash: the server refuses the move of Bob.
+    b.lock().unwrap().delete(note).unwrap();
+    let r = sync(&bob, &b).await;
+    assert_eq!(r.refused, vec![note]);
+    assert!(!b.lock().unwrap().in_trash(note).unwrap());
+    assert!(!b.lock().unwrap().is_read_only(note).unwrap(), "the role write stays");
+
+    // A role change while Bob is offline: his edit goes back, and the note is read-only.
+    b.lock().unwrap().save_text(item, TextChange::Replace("offline edit of Bob")).unwrap();
+    call(&alice, Box::new(move |c| c.share(note, "bob", "read"))).await.unwrap().unwrap();
+    let r = sync(&bob, &b).await;
+    assert_eq!(r.refused, vec![note]);
+    assert_eq!(b.lock().unwrap().get(item).unwrap().text, "book room 4");
+    assert!(b.lock().unwrap().is_read_only(note).unwrap());
+    assert_eq!(b.lock().unwrap().share_mark(note).unwrap().unwrap().role, chaoz_core::ShareRole::Read);
+
+    // The end of a share: Carol keeps a read-only copy, and the server gives her nothing more.
+    call(&alice, Box::new(move |c| c.unshare(note, "carol"))).await.unwrap().unwrap();
+    let png = [&[0x89, b'P', b'N', b'G'][..], &[7u8; 64]].concat();
+    let hash = a.lock().unwrap().put_attachment(&png).unwrap().hash;
+    a.lock().unwrap().save_text(item, TextChange::Replace(&format!("after the end of the share ![plan](att:{hash})"))).unwrap();
+    sync(&alice, &a).await;
+    let (cc, cs, h) = (carol.clone(), c.clone(), hash.clone());
+    let got = tokio::task::spawn_blocking(move || cc.fetch_attachment(&cs, note, &h)).await.unwrap().unwrap();
+    assert!(!got, "the server gives no attachment of the note after the end of the share");
+    let bb = bob.clone();
+    let bs = b.clone();
+    assert!(tokio::task::spawn_blocking(move || bb.fetch_attachment(&bs, note, &hash)).await.unwrap().unwrap(), "Bob can still read it");
+    let r = sync(&carol, &c).await;
+    assert!(r.changed.contains(&note));
+    assert!(c.lock().unwrap().share_mark(note).unwrap().is_none());
+    assert!(c.lock().unwrap().is_read_only(note).unwrap());
+    assert_eq!(c.lock().unwrap().get(item).unwrap().text, "book room 4");
+    let cc = carol.clone();
+    let refused = tokio::task::spawn_blocking(move || cc.versions(note)).await.unwrap();
+    assert!(matches!(refused, Err(chaoz_sync::Error::Server { status: 404, .. })), "{refused:?}");
+    let _ = private;
+
+    // Bob leaves: his copy goes, and Alice has no member left.
+    let (bc, bs) = (bob.clone(), b.clone());
+    tokio::task::spawn_blocking(move || bc.leave(&bs, note)).await.unwrap().unwrap();
+    assert!(b.lock().unwrap().get(note).is_err());
+    let ac = alice.clone();
+    let info = tokio::task::spawn_blocking(move || ac.share_info(note)).await.unwrap().unwrap();
+    assert!(info.members.is_empty());
+    sync(&alice, &a).await;
+    assert!(a.lock().unwrap().share_mark(note).unwrap().is_none());
+    server.stop().await;
+}

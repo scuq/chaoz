@@ -147,6 +147,49 @@ final class SyncController {
         }
     }
 
+    // MARK: Shares (F033)
+
+    /// Runs a call of the client off the main thread and gives its result on the main thread.
+    private func call<T>(_ f: @escaping (SyncClient) throws -> T, done: @escaping (Result<T, Error>) -> Void) {
+        guard let client else { return done(.failure(ChaozError.SignIn(message: "not signed in"))) }
+        work.async {
+            let r = Result { try f(client) }
+            DispatchQueue.main.async { done(r) }
+        }
+    }
+
+    /// Sends the edits of this Mac, so that the server has the note, then gets its owner and members.
+    func shareInfo(of note: String, done: @escaping (Result<ShareInfo, Error>) -> Void) {
+        guard let store = host?.syncStore else { return }
+        host?.flushEdits()
+        call({ c in
+            _ = try c.push(store: store)
+            return try c.shareInfo(note: note)
+        }, done: done)
+    }
+
+    func share(_ note: String, with user: String, role: String, done: @escaping (Error?) -> Void) {
+        call({ try $0.share(note: note, user: user, role: role) }) { r in
+            done(r.failure)
+            self.syncNow()
+        }
+    }
+
+    func unshare(_ note: String, user: String, done: @escaping (Error?) -> Void) {
+        call({ try $0.unshare(note: note, user: user) }) { r in
+            done(r.failure)
+            self.syncNow()
+        }
+    }
+
+    func leave(_ note: String, done: @escaping (Error?) -> Void) {
+        guard let store = host?.syncStore else { return }
+        call({ try $0.leave(store: store, note: note) }) { r in
+            done(r.failure)
+            self.host?.syncApplied(changed: [])
+        }
+    }
+
     // MARK: History (F034)
 
     /// The versions of a note on the server, the newest first.
@@ -237,6 +280,14 @@ final class SyncController {
                 done()
             }
         }
+    }
+}
+
+extension Result {
+    /// The error of a failure, or nil.
+    var failure: Failure? {
+        if case .failure(let e) = self { return e }
+        return nil
     }
 }
 

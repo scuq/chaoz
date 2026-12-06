@@ -125,3 +125,19 @@ fn the_export_writes_the_attachments_next_to_the_markdown() {
     assert!(md.contains(&format!("![shot.png](attachments/{hash}.png)")), "{md}");
     assert_eq!(std::fs::read(out.join(format!("attachments/{hash}.png"))).unwrap(), png);
 }
+
+/// F033: a note that a different user shares read-only takes no change from the tool.
+#[test]
+fn a_read_only_note_takes_no_change_from_the_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("s.db");
+    let note = json(&db, &["add", "Team plan"])["id"].as_str().unwrap().to_string();
+    {
+        let mut s = Store::open(&db).unwrap();
+        s.set_read_only(ItemId::from_str(&note).unwrap(), true).unwrap();
+    }
+    let (ok, _, err) = chaoz(&db, &["add", "--in", &note, "my item"], None);
+    assert!(!ok, "the tool added an item to a read-only note");
+    assert!(err.contains("read-only"), "{err}");
+    assert!(json(&db, &["list", &note]).as_array().unwrap().is_empty());
+}

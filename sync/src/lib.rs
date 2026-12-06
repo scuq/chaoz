@@ -7,6 +7,9 @@
 //!   the server, and keeps the versions of both directions in the store (ADR-029, ADR-031).
 //! - A sync has three steps, so that an app does the network work off its main thread and the
 //!   short merge on it: `push`, `fetch`, and `apply`. `sync` does all three.
+//! - A note that a different user shares (F033) comes from the store of its owner, with a
+//!   version of that store for each note. The role read makes the note read-only. A note whose
+//!   share ended stays as a read-only copy. `leave` drops the copy.
 //! - The history of a note is on the server: `versions`, `version`, and `save_version`. A
 //!   restore is a change of the store (`Store::restore_note`) that the next push sends.
 //! - If the server refuses a batch because the user cannot write the note, the client takes the
@@ -161,12 +164,59 @@ pub struct Fetched {
     version: u64,
     batches: Vec<Batch>,
     personal: Option<PersonalBatch>,
+    /// The notes that other users share with the user, and the notes of the user with members.
+    shared: Option<SharedList>,
+    /// The batches of the notes that other users share, each from the store of its owner.
+    shared_batches: Vec<Batch>,
 }
 
 impl Fetched {
     pub fn is_empty(&self) -> bool {
-        self.batches.iter().all(Batch::is_empty) && self.personal.as_ref().is_none_or(|p| p.ops.is_empty())
+        self.batches.iter().all(Batch::is_empty)
+            && self.shared_batches.iter().all(Batch::is_empty)
+            && self.personal.as_ref().is_none_or(|p| p.ops.is_empty())
     }
+}
+
+/// A note that a different user shares with the user, as the server lists it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SharedWithMe {
+    pub note: String,
+    /// The name of the owner.
+    pub owner: String,
+    /// `read` or `write`.
+    pub role: String,
+    /// The version of the store of the owner.
+    pub version: u64,
+}
+
+/// A note of the user with members.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SharedByMe {
+    pub note: String,
+    pub members: u32,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct SharedList {
+    pub with_me: Vec<SharedWithMe>,
+    pub by_me: Vec<SharedByMe>,
+}
+
+/// One member of a note.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Member {
+    pub name: String,
+    pub role: String,
+}
+
+/// The owner and the members of a note, and the role of the user.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct ShareInfo {
+    pub owner: String,
+    /// `owner`, `read`, or `write`.
+    pub role: String,
+    pub members: Vec<Member>,
 }
 
 /// A message of the live channel.
@@ -299,7 +349,7 @@ impl Client {
                 }
                 400..=499 => {
                     let r: Refusal = serde_json::from_slice(&body).unwrap_or_default();
-                    if matches!(r.error.as_str(), "no_right" | "foreign_item") {
+                    if matches!(r.error.as_str(), "no_right" | "foreign_item" | "owner_only") {
                         let server = match self.call(None, &format!("/v1/sync/notes/{note}/snapshot"))? {
                             (200, bytes) => Batch::decode(&bytes, MAX_ANSWER as usize)?,
                             _ => Batch { note, since: 0, version: 0, moves: vec![], states: vec![], texts: vec![] },
@@ -351,7 +401,76 @@ impl Client {
         }
         let bytes = self.get_ok(&format!("/v1/sync/personal?since={got}"))?;
         fetched.personal = Some(PersonalBatch::decode(&bytes, MAX_ANSWER as usize)?);
+        // The notes that other users share: each has a version of the store of its owner.
+        let shared: SharedList = serde_json::from_slice(&self.get_ok("/v1/sync/shared")?)
+            .map_err(|e| Error::Server { status: 200, message: format!("a wrong list of shared notes: {e}") })?;
+        for n in &shared.with_me {
+            let note = ItemId::from_str(&n.note).map_err(|_| Error::Server { status: 200, message: "a wrong note id".into() })?;
+            let since = lock(store).peer(&self.shared_peer(note))?.got;
+            if n.version > since || since == 0 {
+                let bytes = self.get_ok(&format!("/v1/sync/notes/{note}?since={since}"))?;
+                fetched.shared_batches.push(Batch::decode(&bytes, MAX_ANSWER as usize)?);
+            }
+        }
+        fetched.shared = Some(shared);
         Ok(fetched)
+    }
+
+    /// The name of the peer of a note that a different user shares: the version of the store of
+    /// its owner.
+    fn shared_peer(&self, note: ItemId) -> String {
+        format!("{} shared {note}", self.origin)
+    }
+
+    /// The owner, the role of the user, and the members of a note (F033).
+    pub fn share_info(&self, note: ItemId) -> Result<ShareInfo> {
+        serde_json::from_slice(&self.get_ok(&format!("/v1/shares/{note}"))?).map_err(|e| Error::Server { status: 200, message: e.to_string() })
+    }
+
+    /// Shares a note of the user with a user, or changes the role: `read` or `write`.
+    pub fn share(&self, note: ItemId, user: &str, role: &str) -> Result<()> {
+        let body = serde_json::json!({ "role": role }).to_string();
+        self.json_call("PUT", &format!("/v1/shares/{note}/members/{user}"), Some(body))
+    }
+
+    /// Removes a member from a note of the user.
+    pub fn unshare(&self, note: ItemId, user: &str) -> Result<()> {
+        self.json_call("DELETE", &format!("/v1/shares/{note}/members/{user}"), None)
+    }
+
+    /// Leaves a note that a different user shares: the server removes the user from the members,
+    /// and this store drops its copy of the note.
+    pub fn leave(&self, store: &Mutex<Store>, note: ItemId) -> Result<()> {
+        let me = self.user();
+        self.json_call("DELETE", &format!("/v1/shares/{note}/members/{me}"), None)?;
+        let mut s = lock(store);
+        s.drop_note(note)?;
+        s.remove_peer(&self.shared_peer(note))?;
+        Ok(())
+    }
+
+    /// A request with a JSON body or none, for the routes of the shares.
+    fn json_call(&self, method: &str, path: &str, body: Option<String>) -> Result<()> {
+        for again in [true, false] {
+            let auth = format!("Bearer {}", self.token()?);
+            let url = format!("{}{path}", self.origin);
+            let mut res = match (method, &body) {
+                ("PUT", Some(b)) => self.agent.put(url).header("authorization", &auth).content_type("application/json").send(b.as_bytes())?,
+                _ => self.agent.delete(url).header("authorization", &auth).call()?,
+            };
+            let status = res.status().as_u16();
+            if status == 401 && again {
+                lock(&self.session).access = None;
+                continue;
+            }
+            let answer = res.body_mut().with_config().limit(MAX_ANSWER).read_to_vec()?;
+            return match status {
+                200 => Ok(()),
+                401 => Err(Error::SignIn("the server refused the token".into())),
+                _ => Err(server_error(status, &answer)),
+            };
+        }
+        unreachable!("the loop returns")
     }
 
     /// Merges the changes of `fetch` into the store. Gives the notes that changed.
@@ -371,8 +490,67 @@ impl Client {
                 }
             }
         }
+        for batch in &fetched.shared_batches {
+            let r = s.import_batch(batch)?;
+            if r.moves.received + r.states + r.texts > 0 && !changed.contains(&batch.note) {
+                changed.push(batch.note);
+            }
+            let peer = self.shared_peer(batch.note);
+            let now = s.peer(&peer)?;
+            s.set_peer(&peer, PeerState { got: batch.version.max(now.got), ..now })?;
+        }
+        if let Some(list) = &fetched.shared {
+            for note in self.apply_shares(&mut s, list)? {
+                if !changed.contains(&note) {
+                    changed.push(note);
+                }
+            }
+        }
         let now = s.peer(&self.origin)?;
         s.set_peer(&self.origin, PeerState { got: fetched.version.max(now.got), ..now })?;
+        Ok(changed)
+    }
+
+    /// Writes the share marks of the list. A note with the role read is read-only, a note with
+    /// the role write is not. A note whose share ended stays on the device as a read-only copy
+    /// (ADR-029). Gives the notes whose mark changed.
+    fn apply_shares(&self, s: &mut Store, list: &SharedList) -> Result<Vec<ItemId>> {
+        let mut changed = Vec::new();
+        let mut now = std::collections::HashSet::new();
+        let mut set = |s: &mut Store, note: ItemId, mark: chaoz_core::ShareMark| -> Result<()> {
+            now.insert(note);
+            // The role decides, also after a refusal that took back a move of a member.
+            let read_only = mark.role == chaoz_core::ShareRole::Read;
+            let was = s.is_read_only(note)?;
+            if mark.role != chaoz_core::ShareRole::Owner && was != read_only {
+                s.set_read_only(note, read_only)?;
+            }
+            if s.share_mark(note)?.as_ref() != Some(&mark) || (mark.role != chaoz_core::ShareRole::Owner && was != read_only) {
+                s.set_share_mark(note, Some(&mark))?;
+                changed.push(note);
+            }
+            Ok(())
+        };
+        for n in &list.with_me {
+            let Ok(note) = ItemId::from_str(&n.note) else { continue };
+            let role = if n.role == "write" { chaoz_core::ShareRole::Write } else { chaoz_core::ShareRole::Read };
+            set(s, note, chaoz_core::ShareMark { owner: n.owner.clone(), role, members: 0 })?;
+        }
+        for n in &list.by_me {
+            let Ok(note) = ItemId::from_str(&n.note) else { continue };
+            set(s, note, chaoz_core::ShareMark { owner: String::new(), role: chaoz_core::ShareRole::Owner, members: n.members })?;
+        }
+        for (note, mark) in s.share_marks()? {
+            if now.contains(&note) {
+                continue;
+            }
+            if mark.role != chaoz_core::ShareRole::Owner {
+                s.set_read_only(note, true)?;
+                s.remove_peer(&self.shared_peer(note))?;
+            }
+            s.set_share_mark(note, None)?;
+            changed.push(note);
+        }
         Ok(changed)
     }
 

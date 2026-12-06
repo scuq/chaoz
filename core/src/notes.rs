@@ -66,6 +66,8 @@ pub enum NoteFilter {
     Trash,
     /// Notes with this tag or a tag below it: "area" also gives "area/project". Case is ignored.
     Tag(String),
+    /// Notes that the user shares, or that a different user shares with the user (F033).
+    Shared,
 }
 
 pub(crate) const SCHEMA: &str = "
@@ -285,6 +287,7 @@ impl Store {
             NoteFilter::Archived => ("", "a.value = 1".to_string(), root.to_string()),
             NoteFilter::ChangedSince(_) => ("", "coalesce(a.value, 0) = 0 AND i.changed >= ?2".to_string(), root.to_string()),
             NoteFilter::Trash => ("", "1".to_string(), trash),
+            NoteFilter::Shared => ("", "coalesce(a.value, 0) = 0 AND i.id IN (SELECT note FROM share_marks)".to_string(), root.to_string()),
             NoteFilter::Tag(_) => (TAGGED, "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM note)".to_string(), root.to_string()),
             NoteFilter::Untagged => (
                 "SELECT item FROM tags",

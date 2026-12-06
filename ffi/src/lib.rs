@@ -118,6 +118,8 @@ pub enum NoteFilter {
     Trash,
     /// Notes with this tag or a tag below it; case is ignored.
     Tag { tag: String },
+    /// Notes that the user shares or that other users share with the user (F033).
+    Shared,
 }
 
 impl From<NoteFilter> for core::NoteFilter {
@@ -131,6 +133,7 @@ impl From<NoteFilter> for core::NoteFilter {
             NoteFilter::Archived => core::NoteFilter::Archived,
             NoteFilter::Trash => core::NoteFilter::Trash,
             NoteFilter::Tag { tag } => core::NoteFilter::Tag(tag),
+            NoteFilter::Shared => core::NoteFilter::Shared,
         }
     }
 }
@@ -551,6 +554,19 @@ impl ChaozStore {
         Ok(self.lock().attachments_of(id(&note)?)?)
     }
 
+    /// The owner and the role of a shared note, or none for a note that is not shared (F033).
+    pub fn share_mark(&self, note: String) -> Result<Option<ShareMark>> {
+        Ok(self.lock().share_mark(id(&note)?)?.map(|m| ShareMark {
+            owner: m.owner,
+            role: match m.role {
+                core::ShareRole::Owner => ShareRole::Owner,
+                core::ShareRole::Read => ShareRole::Read,
+                core::ShareRole::Write => ShareRole::Write,
+            },
+            members: m.members,
+        }))
+    }
+
     /// The note as it is now, as the content of a version: for Undo of a restore, and to compare
     /// a version with the note (F034).
     pub fn note_version(&self, note: String) -> Result<Arc<NoteVersion>> {
@@ -579,6 +595,41 @@ pub struct AttachmentInfo {
     pub hash: String,
     pub size: u64,
     pub mime: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ShareRole {
+    /// The note of the user, with members.
+    Owner,
+    Read,
+    Write,
+}
+
+/// What the device knows of a shared note (F033).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ShareMark {
+    /// The name of the owner. Empty for a note of the user.
+    pub owner: String,
+    pub role: ShareRole,
+    /// The members of a note of the user.
+    pub members: u32,
+}
+
+/// One member of a note.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ShareMember {
+    pub name: String,
+    /// `read` or `write`.
+    pub role: String,
+}
+
+/// The owner, the role of the user, and the members of a note, from the server.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ShareInfo {
+    pub owner: String,
+    /// `owner`, `read`, or `write`.
+    pub role: String,
+    pub members: Vec<ShareMember>,
 }
 
 /// The content of one version of a note (F034).
@@ -758,6 +809,33 @@ impl SyncClient {
     /// Gets one attachment of any size, for a note that the user opens.
     pub fn fetch_attachment(&self, store: Arc<ChaozStore>, note: String, hash: String) -> Result<bool> {
         Ok(self.client.fetch_attachment(&store.store, id(&note)?, &hash)?)
+    }
+
+    /// The owner, the role of the user, and the members of a note (F033).
+    pub fn share_info(&self, note: String) -> Result<ShareInfo> {
+        let i = self.client.share_info(id(&note)?)?;
+        Ok(ShareInfo {
+            owner: i.owner,
+            role: i.role,
+            members: i.members.into_iter().map(|m| ShareMember { name: m.name, role: m.role }).collect(),
+        })
+    }
+
+    /// Shares a note of the user with a user, or changes the role: `read` or `write`.
+    pub fn share(&self, note: String, user: String, role: String) -> Result<()> {
+        Ok(self.client.share(id(&note)?, &user, &role)?)
+    }
+
+    /// Removes a member from a note of the user.
+    pub fn unshare(&self, note: String, user: String) -> Result<()> {
+        Ok(self.client.unshare(id(&note)?, &user)?)
+    }
+
+    /// Leaves a note of a different user: this store drops its copy.
+    pub fn leave(&self, store: Arc<ChaozStore>, note: String) -> Result<()> {
+        self.client.leave(&store.store, id(&note)?)?;
+        store.notify(vec![note]);
+        Ok(())
     }
 
     /// The versions of a note on the server, the newest first.
