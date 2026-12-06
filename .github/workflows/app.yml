@@ -37,8 +37,22 @@ jobs:
       - name: Versions
         run: scripts/version.py check
       - name: Tests
-        # The same command as "test" in .project/config.
-        run: cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && swift test -c release --package-path app/ChaozEditor && swift test --package-path app/Chaoz
+        # The same command as "test" in .project/config. The log goes to a file for the next step.
+        run: |
+          set -o pipefail
+          (cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && swift test -c release --package-path app/ChaozEditor && swift test --package-path app/Chaoz) 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Failed tests as annotations
+        # An annotation shows without a sign-in to GitHub, the log of a step does not.
+        if: failure()
+        run: |
+          log="$RUNNER_TEMP/tests.log"
+          # One annotation: the lines in the text, with % and the line ends escaped.
+          note() { cut -c1-300 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }'; }
+          grep -nE "panicked at|FAILED|error(\[|:)|Test Case .* failed|failed \(" "$log" | cut -d: -f1 | head -8 > "$RUNNER_TEMP/fail.txt" || true
+          while read -r n; do
+            echo "::error title=Test failure at log line $n::$(sed -n "$((n > 3 ? n - 3 : 1)),$((n + 6))p" "$log" | note)"
+          done < "$RUNNER_TEMP/fail.txt"
+          echo "::error title=End of the test log::$(tail -15 "$log" | note)"
       - name: Cache of the benchmark store
         uses: actions/cache@v4
         with:
