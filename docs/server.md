@@ -3,10 +3,10 @@
 ## BLUF
 
 `chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
-It has TLS listeners on port 8443, accounts with passkeys or passwords, and OAuth 2.1 tokens for devices and agents.
-It keeps the notes and their versions in an encrypted store for each user.
-Owners share notes read-only or read-write. AI agents work on the notes through MCP endpoints.
-Put the server behind a reverse proxy that has the public certificate, and make the first account with `invite new`.
+It has TLS on port 8443, accounts with passkeys or passwords, and OAuth 2.1 for devices and agents.
+It keeps the notes and their versions encrypted. Owners share notes, and AI agents use MCP endpoints.
+The pages on `/admin` show the users and their storage, and control the accounts and the registration.
+Put the server behind a reverse proxy, then sign in on `/admin` with the one-time password.
 
 ## Usage
 
@@ -22,6 +22,7 @@ Put the server behind a reverse proxy that has the public certificate, and make 
     chaoz-server [--config FILE] account unlock NAME
     chaoz-server [--config FILE] account reset NAME [--days N]
     chaoz-server [--config FILE] account delete NAME --yes
+    chaoz-server [--config FILE] admin reset
     chaoz-server [--config FILE] audit [--limit N]
 
 `serve` runs the server and is the default.
@@ -34,9 +35,10 @@ Put the server behind a reverse proxy that has the public certificate, and make 
 `account list` prints each account with its role and its state.
 `account lock` ends the sessions of an account and stops its tokens. `account unlock` opens it again.
 `account reset` removes each way to sign in of an account and prints a link that sets a new one.
+`admin reset` prints a new one-time password of the admin account and removes its authenticator app.
 `audit` prints the newest entries of the audit log, 50 by default.
 
-The `invite` and `account` commands work while the server runs.
+The `invite`, `account`, and `admin` commands work while the server runs.
 
 ## Description
 
@@ -73,8 +75,8 @@ A copy of the data directory shows no content without the master key.
 ### Accounts and sign-in
 
 The setting `registration` controls who makes an account (ADR-028).
-With `invite`, a person needs a link from `invite new`. With `open`, each visitor makes an account. With `closed`, no one does.
-The first account is the administrator.
+With `invite`, a person needs a link from `invite new` or from the admin pages. With `open`, each visitor makes an account. With `closed`, no one does.
+The administrator can change the setting on `/admin`, and that choice wins over the configuration.
 
 A user signs in with a passkey, or with a password and a time-based one-time password (TOTP) of an authenticator app.
 The server makes no account with a password only: the account starts after the first right TOTP code.
@@ -92,6 +94,42 @@ A wrong password, an unknown name, and a locked account give the same answer.
 
 The page `/account` shows the devices and the agent connections of the user, each with a button to revoke it.
 It also shows the passkeys, new recovery codes on request, and the last events of the account.
+
+### Administration
+
+The admin account has the name `admin` and is not a user (ADR-033).
+At the first start the server makes it and prints its one-time password to stdout.
+The store keeps only the Argon2id hash of the password.
+
+1. Open `/admin/login` and type the one-time password. Leave the code empty.
+2. Type a new password two times. It must have 12 to 200 characters.
+3. Add the account to your authenticator app, and type its code.
+
+After that, each sign-in on `/admin` needs the password and a TOTP code.
+The admin account cannot sign in on `/login`, gets no OAuth grant, and has no notes.
+If you lose the password or the authenticator app, run `admin reset` on the server.
+
+The page `/admin` shows each user with these values:
+
+- The state of the account: on or off.
+- Signed in: yes if the user has a browser session, or a connection that was used in the last 15 minutes.
+- The browser sessions and the device and agent connections.
+- The time of the last use of a connection.
+- The storage: the store file of the user and the attachments of the user.
+
+The administrator turns an account off and on, sets the registration, and makes invite links.
+An account that is off has no session and gets no token, as with `account lock`.
+The audit log keeps each action of the administrator.
+
+Each request to `/admin` passes these checks:
+
+- If `admin_allow` has networks, an address outside them gets 404.
+- After `limits.admin_failures` wrong sign-ins from one address, each less than 15 minutes after the one before, the address gets 403 for `limits.admin_lockout_seconds`.
+- Each address has `limits.admin_requests_per_minute` requests to `/admin` in one minute.
+
+Wrong sign-ins also make the next sign-in of the admin account wait, as on `/login`.
+The admin session has its own cookie with `SameSite=Strict` and ends after 30 minutes.
+Each form has the token of the session and must come from the origin of the server.
 
 ### Tokens for devices and agents
 
@@ -266,6 +304,9 @@ The audit log gets the entry `mcp_call` for each call of a tool, with the endpoi
 | `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
 | `GET /register`, `GET /login`, `GET /account` | The pages to make an account, to sign in, and to see the account |
+| `GET /admin/login`, `POST /admin/login`, `POST /admin/setup` | The sign-in of the admin account, and its first setup with a new password and TOTP |
+| `GET /admin` | The users with their state, sessions, connections, last activity, and storage, and the registration |
+| `POST /admin/users/state`, `POST /admin/registration`, `POST /admin/invite`, `POST /admin/logout` | The actions of the administrator: an account on or off, the registration, an invite link, and the sign-out |
 | `GET /.well-known/oauth-authorization-server` | The metadata of the authorization server (RFC 8414) |
 | `GET /.well-known/oauth-protected-resource` | The metadata of the resource (RFC 9728) |
 | `POST /oauth/register` | The registration of a client (RFC 7591). A client has no secret |
@@ -286,6 +327,7 @@ The environment wins.
 | `public_url` | `CHAOZ_SERVER_PUBLIC_URL` | `https://localhost:8443` | The HTTPS address that clients use, at the proxy. Passkeys and tokens belong to it |
 | `registration` | `CHAOZ_SERVER_REGISTRATION` | `invite` | Who makes an account: `open`, `invite`, or `closed` |
 | `trusted_proxies` | `CHAOZ_SERVER_TRUSTED_PROXIES` | empty | The addresses or networks of the proxies, with commas in the variable |
+| `admin_allow` | `CHAOZ_SERVER_ADMIN_ALLOW` | empty | The networks that can open `/admin`, with commas in the variable. Empty: each address |
 | `master_key_file` | `CHAOZ_SERVER_MASTER_KEY_FILE` | none | The file with the master key: 64 hexadecimal characters |
 | none | `CHAOZ_SERVER_MASTER_KEY` | none | The master key itself. It wins over the file |
 | `cert_names` | `CHAOZ_SERVER_CERT_NAMES` | `chaoz-server`, `localhost` | The names in the self-signed certificate |
@@ -300,6 +342,9 @@ The environment wins.
 | `limits.version_days` | `CHAOZ_SERVER_VERSION_DAYS` | 30 | The days that the server keeps each version of a note. After that, it keeps one version for each day |
 | `limits.version_pause_seconds` | `CHAOZ_SERVER_VERSION_PAUSE_SECONDS` | 300 | The seconds with no edit after which the edits of one connection become a version |
 | `limits.open_stores` | `CHAOZ_SERVER_OPEN_STORES` | 64 | The stores of users that are open at one time |
+| `limits.admin_requests_per_minute` | `CHAOZ_SERVER_ADMIN_REQUESTS_PER_MINUTE` | 60 | The requests of one address to `/admin` in one minute. 0 is no limit |
+| `limits.admin_failures` | `CHAOZ_SERVER_ADMIN_FAILURES` | 5 | The wrong admin sign-ins from one address that lock it out of `/admin`. 0 is no lockout |
+| `limits.admin_lockout_seconds` | `CHAOZ_SERVER_ADMIN_LOCKOUT_SECONDS` | 3600 | The time of a lockout |
 | `live_heartbeat_seconds` | none | 15 | The seconds between two signs of life on the live channel |
 
 The server refuses to start with no master key, and with a master key file in the data directory.
@@ -425,13 +470,21 @@ The test does not cover the ACME lines and the HTTP/3 lines of the public side.
 
    The answer shows your address as `client`, not the address of the proxy.
 
-### Make the first account
+### Sign in as the administrator and make the first account
+
+    docker compose logs chaoz | grep "One-time password"
+
+The first start prints a line such as `admin account created. One-time password, shown only now: abcd-efgh-...`.
+Open `https://chaoz.cyberdyne.example/admin/login` and sign in with it, as the section Administration describes.
+Then select Make an invite link, or run `invite new` on the server:
 
     docker compose exec chaoz /chaoz-server invite new
 
 The command prints a link such as `https://chaoz.cyberdyne.example/register?invite=CODE`.
-Open the link in a browser and make the account. It is the administrator.
-Print one more link for each person who gets an account.
+Send one link to each person who gets an account.
+If the log no longer has the password, run `admin reset`:
+
+    docker compose exec chaoz /chaoz-server admin reset
 
 ### Help a user who cannot sign in
 
@@ -492,7 +545,10 @@ You cannot undo it. If the user can change their mind, make a backup first.
 - After `cert new`, the proxy refuses the server until it has the new `cert.pem`.
 - The UDP port of the proxy must be open for HTTP/3. A client with no UDP path uses HTTP/2.
 - The rate limit counts in memory. A restart of the server sets the counts to zero. The delays of the sign-in are in the database and stay.
-- With `registration = "open"`, the first visitor is the administrator, and the registration page shows if a name is taken. Make the first account with `invite` first.
+- With `registration = "open"`, the registration page shows if a name is taken.
+- The one-time password of the admin account is in the log of the container until the first sign-in. Sign in on `/admin` soon after the first start.
+- The lockout of `/admin` counts the client address. With no `trusted_proxies`, the proxy is the address of all clients, and wrong sign-ins of one client lock out all of them. A lockout does not close the pages of the users.
+- An attacker on the address of the administrator can lock the administrator out for `limits.admin_lockout_seconds`. Use `admin_allow`, or wait, or run `admin reset` on the server, which does not end a lockout.
 - A person who knows the name of an account can make its owner wait, 15 minutes at most for each try. A passkey sign-in has no delay for a name.
 - With no `trusted_proxies`, all users behind the proxy have one address and one delay.
 - The passkey pages need a current browser. The tests use an authenticator in software, not a browser.

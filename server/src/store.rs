@@ -57,6 +57,7 @@ impl Store {
                  created_ms INTEGER NOT NULL) WITHOUT ROWID;",
         )?;
         db.execute_batch(crate::accounts::SCHEMA)?;
+        crate::accounts::migrate(&db)?;
         db.execute_batch(crate::oauth::SCHEMA)?;
         db.execute_batch(crate::sync::SCHEMA)?;
         db.execute_batch(crate::attach::SCHEMA)?;

@@ -17,3 +17,7 @@ td form { margin: 0; }
 .secret { font-family: ui-monospace, monospace; word-break: break-all; }
 img.qr { width: 14rem; height: 14rem; background: #fff; padding: 0.5rem; border-radius: 6px; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
+/* The user table of /admin needs more width than a form. */
+main:has(table.wide) { max-width: 72rem; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+select { display: block; font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 6px; }

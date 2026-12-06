@@ -30,8 +30,8 @@ const SESSION_SECONDS: u32 = 12 * 3600;
 /// A step that the user did not finish goes after this time.
 const PENDING_TIME: Duration = Duration::from_secs(600);
 const MAX_PENDING: usize = 10_000;
-const MIN_PASSWORD: usize = 12;
-const MAX_PASSWORD: usize = 200;
+pub(crate) const MIN_PASSWORD: usize = 12;
+pub(crate) const MAX_PASSWORD: usize = 200;
 const INVITE_DAYS: u32 = 7;
 
 const WRONG: &str = "The name, the password, or the code is wrong.";
@@ -64,6 +64,9 @@ pub enum Step {
     /// The browser makes one more passkey for an account.
     PasskeyAdd { user_id: String, state: PasskeyRegistration },
     PasskeyLogin { state: DiscoverableAuthentication },
+    /// The admin account signed in with its one-time password and must set a new password and
+    /// a TOTP secret (ADR-033).
+    AdminSetup { secret: Vec<u8>, tries: u8 },
 }
 
 /// The steps that wait, in memory. A restart of the server ends them.
@@ -73,7 +76,7 @@ pub struct Pending {
 }
 
 impl Pending {
-    fn put(&self, step: Step) -> Result<String> {
+    pub(crate) fn put(&self, step: Step) -> Result<String> {
         let id = accounts::token()?;
         let mut steps = self.steps.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -85,7 +88,7 @@ impl Pending {
         Ok(id)
     }
 
-    fn take(&self, id: &str) -> Option<Step> {
+    pub(crate) fn take(&self, id: &str) -> Option<Step> {
         let (at, step) = self.steps.lock().unwrap_or_else(|e| e.into_inner()).remove(id)?;
         (at.elapsed() < PENDING_TIME).then_some(step)
     }
@@ -183,17 +186,17 @@ fn json_error(status: StatusCode, text: &str) -> Response {
     (status, Json(json!({ "error": text }))).into_response()
 }
 
-fn error_line(error: Option<&str>) -> String {
+pub(crate) fn error_line(error: Option<&str>) -> String {
     error.map(|e| format!("<p class=\"error\" role=\"alert\">{}</p>", esc(e))).unwrap_or_default()
 }
 
-fn too_many(wait: i64) -> Response {
+pub(crate) fn too_many(wait: i64) -> Response {
     let mut res = message(StatusCode::TOO_MANY_REQUESTS, "Too many wrong tries", &format!("Wait {wait} seconds, then try again."));
     res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(wait.max(1)));
     res
 }
 
-fn time_text(ms: i64) -> String {
+pub(crate) fn time_text(ms: i64) -> String {
     match time::OffsetDateTime::from_unix_timestamp(ms / 1000) {
         Ok(t) => format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute()),
         Err(_) => String::new(),
@@ -218,7 +221,7 @@ pub fn session(state: &AppState, headers: &HeaderMap) -> Result<Option<Session>>
 }
 
 /// False if a different site sent the request. A browser gives the origin with each form.
-fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
+pub(crate) fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
     headers.get(header::ORIGIN).is_none_or(|o| o.as_bytes() == state.origin.as_bytes())
 }
 
@@ -252,7 +255,7 @@ fn safe_next(next: Option<&str>) -> &str {
     }
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(work).await.map_err(|e| Error::Store(format!("a task stopped: {e}")))
 }
 
@@ -260,7 +263,7 @@ fn new_user_id() -> Result<String> {
     Ok(uuid::Builder::from_random_bytes(keys::random()?).into_uuid().to_string())
 }
 
-fn unix_seconds() -> u64 {
+pub(crate) fn unix_seconds() -> u64 {
     (now_ms() / 1000).max(0) as u64
 }
 
@@ -282,7 +285,7 @@ fn gate(state: &AppState, invite: Option<&str>) -> Result<Gate> {
         Some(code) => state.store.invite(code)?.map(|user| (code.to_string(), user)),
         None => None,
     };
-    Ok(match (target, state.config.registration) {
+    Ok(match (target, state.registration()?) {
         (Some((code, Some(user))), _) => Gate::Reset(user, code),
         (_, Registration::Closed) => Gate::Closed,
         (Some((code, None)), _) => Gate::New(Some(code)),
@@ -384,13 +387,18 @@ fn register_target(state: &AppState, gate: Gate, name: &str) -> Result<std::resu
     })
 }
 
-fn totp_page(state: &AppState, pending: &str, name: &str, secret: &[u8], error: Option<&str>) -> Response {
+/// The QR code of a TOTP secret for the authenticator app, as an image in the page.
+pub(crate) fn totp_qr(state: &AppState, name: &str, secret: &[u8]) -> String {
     let host = url::Url::parse(&state.origin).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
     let uri = totp::uri(&format!("chaoz {host}"), name, secret);
-    let qr = qrcode::QrCode::new(uri.as_bytes())
+    qrcode::QrCode::new(uri.as_bytes())
         .map(|code| code.render::<qrcode::render::svg::Color<'_>>().min_dimensions(224, 224).build())
         .map(|svg| format!("<p><img class=\"qr\" alt=\"QR code of the secret\" src=\"data:image/svg+xml;base64,{}\"></p>", BASE64.encode(svg.as_bytes())))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn totp_page(state: &AppState, pending: &str, name: &str, secret: &[u8], error: Option<&str>) -> Response {
+    let qr = totp_qr(state, name, secret);
     let body = format!(
         "{error}<p>Add this account to your authenticator app. Scan the QR code, or type the secret.</p>
 {qr}
@@ -474,7 +482,7 @@ async fn register_totp(State(state): State<AppState>, Extension(addr): Extension
         let pending = state.pending.put(Step::Totp { user_id, name: name.clone(), invite, password_hash, secret: secret.clone(), tries: tries + 1 })?;
         return Ok(totp_page(&state, &pending, &name, &secret, Some("The code is wrong. Type the code that the app shows now.")));
     };
-    let open = state.config.registration == Registration::Open;
+    let open = state.registration()? == Registration::Open;
     let signin = SignIn::Password { hash: password_hash, totp_secret: secret, totp_step: step };
     match state.store.signup(&user_id, &name, invite.as_deref(), open, &signin) {
         Ok((user, codes)) => {
@@ -555,7 +563,7 @@ async fn register_passkey_finish(State(state): State<AppState>, Extension(addr):
     let Some((id, data)) = finish_passkey(&state, &req.credential, &reg)? else {
         return refused("The server did not accept the passkey.");
     };
-    let open = state.config.registration == Registration::Open;
+    let open = state.registration()? == Registration::Open;
     match state.store.signup(&user_id, &name, invite.as_deref(), open, &SignIn::Passkey { id, data }) {
         Ok((user, codes)) => {
             state.store.audit(&user.name, &addr.0.to_string(), "sign_in_set", "passkey")?;
@@ -614,7 +622,8 @@ struct LoginForm {
 /// The user, if the password and the second factor are right. An account with no password
 /// signs in here with a recovery code only. Each path does the work of one password check.
 async fn password_sign_in(state: &AppState, creds: Option<Credentials>, password: String, code: &str) -> Result<Option<User>> {
-    let Some(c) = creds.filter(|c| !c.user.locked) else {
+    // The admin account signs in only on /admin (ADR-033).
+    let Some(c) = creds.filter(|c| !c.user.locked && !c.user.admin) else {
         blocking(move || accounts::verify_no_password(&password)).await?;
         return Ok(None);
     };
@@ -782,7 +791,7 @@ async fn account_page(State(state): State<AppState>, headers: HeaderMap) -> Web 
         .map(|e| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>", time_text(e.at_ms), esc(&e.action.replace('_', " ")), esc(&e.detail), esc(&e.addr)))
         .collect();
     let body = format!(
-        "<p>You are signed in as <strong>{name}</strong>{admin}.</p>
+        "<p>You are signed in as <strong>{name}</strong>.</p>
 <h2>Devices and agent connections</h2>
 {connections}
 <h2>Ways to sign in</h2>
@@ -798,7 +807,6 @@ async fn account_page(State(state): State<AppState>, headers: HeaderMap) -> Web 
 <form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button>Sign out</button></form>
 <script src=\"/assets/passkey.js\" defer></script>",
         name = esc(&s.user.name),
-        admin = if s.user.admin { ", the administrator" } else { "" },
         password = if has_password { "yes" } else { "no" },
     );
     Ok(page_with(StatusCode::OK, "Your account", &format!("<meta name=\"csrf\" content=\"{csrf}\">"), &body))

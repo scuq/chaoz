@@ -1,0 +1,463 @@
+//! The pages of the administrator on /admin (ADR-033): the users with their sessions, their
+//! last activity, and their storage, accounts that the administrator turns off and on, the
+//! registration, and invites.
+//!
+//! The admin account has its own cookie, which ends after 30 minutes and goes only to requests
+//! from this site. Each request to /admin passes three checks first: the list of permitted
+//! networks, the lockout of an address after wrong sign-ins, and a rate limit of its own.
+
+use crate::accounts::{self, ACCOUNT_FREE_TRIES, ADMIN_NAME, Session};
+use crate::app::{AppState, ClientAddr, Verdict};
+use crate::config::Registration;
+use crate::store::{Store, now_ms};
+use crate::web::{self, MAX_PASSWORD, MIN_PASSWORD, Step, Web, error_line, esc, message, page, see_other};
+use crate::{Result, keys, totp};
+use axum::extract::{Form, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Router};
+use rusqlite::params;
+use serde::Deserialize;
+use std::time::Instant;
+
+/// The cookie of an admin session. It is not the cookie of a user session.
+const COOKIE: &str = "__Host-chaoz-admin";
+/// The admin session ends after this time, also with activity.
+const SESSION_SECONDS: u32 = 30 * 60;
+/// Wrong admin sign-ins count for a lockout if each comes less than this time after the one
+/// before.
+const LOCKOUT_WINDOW_MS: i64 = 15 * 60 * 1000;
+/// The throttle key of the admin account, for the growing delay of ADR-028.
+const ACCOUNT_KEY: &str = "admin-account";
+/// A user with a session, or with a connection used in this time, shows as signed in.
+const ACTIVE_MS: i64 = 15 * 60 * 1000;
+
+const WRONG: &str = "The password or the code is wrong.";
+
+pub fn routes(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/admin", get(overview))
+        .route("/admin/login", get(login_page).post(login))
+        .route("/admin/setup", post(setup))
+        .route("/admin/logout", post(logout))
+        .route("/admin/users/state", post(user_state))
+        .route("/admin/registration", post(registration))
+        .route("/admin/invite", post(invite))
+        .route_layer(middleware::from_fn_with_state(state, guard))
+}
+
+fn lockout_key(addr: &ClientAddr) -> String {
+    format!("admin-addr:{}", addr.0)
+}
+
+/// The checks before each request to /admin.
+async fn guard(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, req: Request, next: Next) -> Response {
+    let allow = &state.config.admin_allow;
+    if !allow.is_empty() && !allow.iter().any(|n| n.contains(&addr.0)) {
+        // The page does not show that /admin is there.
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+    match state.store.throttle_wait(&lockout_key(&addr), now_ms()) {
+        Ok(0) => {}
+        Ok(wait) => {
+            let mut res = message(StatusCode::FORBIDDEN, "This address is locked out", &format!("Too many wrong sign-ins came from this address. Try again in {} minutes.", (wait + 59) / 60));
+            res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(wait));
+            return res;
+        }
+        Err(e) => return web::AppError::from(e).into_response(),
+    }
+    if let Verdict::Limited { first, retry_seconds } = state.admin_limiter.check(addr.0, Instant::now()) {
+        if first {
+            let _ = state.store.audit("server", &addr.0.to_string(), "admin_rate_limited", "");
+        }
+        let mut res = (StatusCode::TOO_MANY_REQUESTS, "too many requests").into_response();
+        res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(retry_seconds));
+        return res;
+    }
+    let mut res = next.run(req).await;
+    res.headers_mut().insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
+    res
+}
+
+// ---- The session ----
+
+fn cookie_value(headers: &HeaderMap) -> Option<&str> {
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|pair| {
+        let (name, value) = pair.trim().split_once('=')?;
+        (name == COOKIE).then_some(value)
+    })
+}
+
+fn session(state: &AppState, headers: &HeaderMap) -> Result<Option<Session>> {
+    match cookie_value(headers) {
+        Some(v) => state.store.admin_session(v),
+        None => Ok(None),
+    }
+}
+
+/// The admin session of a form, or the answer that refuses the form.
+fn form_session(state: &AppState, headers: &HeaderMap, csrf: &str) -> Result<std::result::Result<Session, Response>> {
+    let Some(s) = session(state, headers)? else {
+        return Ok(Err(see_other("/admin/login")));
+    };
+    if !web::form_ok(state, headers, &s, Some(csrf)) {
+        return Ok(Err(message(StatusCode::FORBIDDEN, "The request is not valid", "The form does not come from a page of this session.")));
+    }
+    Ok(Ok(s))
+}
+
+fn start_session(state: &AppState, addr: &ClientAddr, user_id: &str, how: &str) -> Web {
+    let cookie = state.store.new_session_for(user_id, i64::from(SESSION_SECONDS) * 1000)?;
+    state.store.audit(ADMIN_NAME, &addr.0.to_string(), "admin_signed_in", how)?;
+    state.store.throttle_clear(&lockout_key(addr))?;
+    state.store.throttle_clear(ACCOUNT_KEY)?;
+    let mut res = see_other("/admin");
+    let text = format!("{COOKIE}={cookie}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}");
+    if let Ok(v) = HeaderValue::from_str(&text) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    Ok(res)
+}
+
+// ---- Sign-in ----
+
+fn login_form(status: StatusCode, error: Option<&str>) -> Response {
+    let body = format!(
+        "{error}<form method=\"post\" action=\"/admin/login\">
+<label>Password <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required autofocus></label>
+<label>Code of the authenticator app <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9]{{6}}\">
+<small>Leave it empty at the first sign-in with the one-time password.</small></label>
+<p><button>Sign in</button></p></form>",
+        error = error_line(error)
+    );
+    page(status, "Administration", &body)
+}
+
+async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Web {
+    if session(&state, &headers)?.is_some() {
+        return Ok(see_other("/admin"));
+    }
+    Ok(login_form(StatusCode::OK, None))
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    password: String,
+    #[serde(default)]
+    code: String,
+}
+
+/// A wrong sign-in: the delay of the account, and the count of the address for the lockout.
+fn failed(state: &AppState, addr: &ClientAddr, now: i64) -> Result<Response> {
+    let limits = &state.config.limits;
+    let lock_ms = i64::try_from(limits.admin_lockout_seconds).unwrap_or(i64::MAX / 2).saturating_mul(1000);
+    state.store.throttle_fail(ACCOUNT_KEY, ACCOUNT_FREE_TRIES, now)?;
+    state.store.audit(ADMIN_NAME, &addr.0.to_string(), "admin_sign_in_failed", "")?;
+    if state.store.lockout_fail(&lockout_key(addr), limits.admin_failures, LOCKOUT_WINDOW_MS, lock_ms, now)? {
+        state.store.audit("server", &addr.0.to_string(), "admin_address_locked_out", &format!("{} seconds", limits.admin_lockout_seconds))?;
+    }
+    Ok(login_form(StatusCode::UNAUTHORIZED, Some(WRONG)))
+}
+
+async fn login(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(f): Form<LoginForm>) -> Web {
+    if !web::origin_ok(&state, &headers) {
+        return Ok(message(StatusCode::FORBIDDEN, "The request is not valid", "The form comes from a different site."));
+    }
+    let now = now_ms();
+    let wait = state.store.throttle_wait(ACCOUNT_KEY, now)?;
+    if wait > 0 {
+        // A try in the time of a delay counts also, so that an attack locks its address out.
+        failed(&state, &addr, now)?;
+        return Ok(web::too_many(wait));
+    }
+    let Some((creds, must_change)) = state.store.admin_credentials()? else {
+        let password = f.password;
+        web::blocking(move || accounts::verify_no_password(&password)).await?;
+        return Ok(failed(&state, &addr, now)?);
+    };
+    let Some(hash) = creds.password_hash.clone() else {
+        return Ok(failed(&state, &addr, now)?);
+    };
+    let password = f.password;
+    if !web::blocking(move || accounts::verify_password(&password, &hash)).await? {
+        return Ok(failed(&state, &addr, now)?);
+    }
+    if must_change {
+        // The one-time password is right: the administrator sets a password and TOTP now.
+        let secret = keys::random::<{ totp::SECRET_LEN }>()?.to_vec();
+        let pending = state.pending.put(Step::AdminSetup { secret: secret.clone(), tries: 0 })?;
+        state.store.audit(ADMIN_NAME, &addr.0.to_string(), "admin_one_time_password_used", "")?;
+        return Ok(setup_page(&state, &pending, &secret, StatusCode::OK, None));
+    }
+    let Some(secret) = creds.totp_secret else {
+        return Ok(failed(&state, &addr, now)?);
+    };
+    let Some(step) = totp::verify(&secret, &f.code, web::unix_seconds(), creds.totp_step) else {
+        return Ok(failed(&state, &addr, now)?);
+    };
+    state.store.set_totp_step(&creds.user.id, step)?;
+    start_session(&state, &addr, &creds.user.id, "password and TOTP")
+}
+
+fn setup_page(state: &AppState, pending: &str, secret: &[u8], status: StatusCode, error: Option<&str>) -> Response {
+    let body = format!(
+        "{error}<p>The one-time password works only once. Set the password of the admin account, and add the account to your authenticator app.</p>
+<form method=\"post\" action=\"/admin/setup\"><input type=\"hidden\" name=\"pending\" value=\"{pending}\">
+<label>New password <input type=\"password\" name=\"password\" autocomplete=\"new-password\" minlength=\"{MIN_PASSWORD}\" maxlength=\"{MAX_PASSWORD}\" required autofocus>
+<small>{MIN_PASSWORD} to {MAX_PASSWORD} characters.</small></label>
+<label>New password again <input type=\"password\" name=\"password_again\" autocomplete=\"new-password\" required></label>
+{qr}
+<p>Secret: <code id=\"totp-secret\" class=\"secret\">{secret}</code></p>
+<label>Code of the app, 6 digits <input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" pattern=\"[0-9]{{6}}\" required></label>
+<p><button>Save and sign in</button></p></form>",
+        error = error_line(error),
+        pending = esc(pending),
+        qr = web::totp_qr(state, ADMIN_NAME, secret),
+        secret = totp::secret_text(secret),
+    );
+    page(status, "Set up the admin account", &body)
+}
+
+#[derive(Deserialize)]
+struct SetupForm {
+    pending: String,
+    password: String,
+    password_again: String,
+    code: String,
+}
+
+async fn setup(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(f): Form<SetupForm>) -> Web {
+    if !web::origin_ok(&state, &headers) {
+        return Ok(message(StatusCode::FORBIDDEN, "The request is not valid", "The form comes from a different site."));
+    }
+    let Some(Step::AdminSetup { secret, tries }) = state.pending.take(&f.pending) else {
+        return Ok(message(StatusCode::BAD_REQUEST, "Start again", "This step is too old, or it had too many wrong codes. Sign in again with the one-time password."));
+    };
+    let Some((creds, true)) = state.store.admin_credentials()? else {
+        return Ok(see_other("/admin/login"));
+    };
+    let again = |state: &AppState, text: &str| -> Web {
+        if tries >= 4 {
+            return Ok(message(StatusCode::BAD_REQUEST, "Start again", "Too many wrong tries. Sign in again with the one-time password."));
+        }
+        let pending = state.pending.put(Step::AdminSetup { secret: secret.clone(), tries: tries + 1 })?;
+        Ok(setup_page(state, &pending, &secret, StatusCode::BAD_REQUEST, Some(text)))
+    };
+    let count = f.password.chars().count();
+    if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&count) {
+        return again(&state, &format!("The password must have {MIN_PASSWORD} to {MAX_PASSWORD} characters."));
+    }
+    if f.password != f.password_again {
+        return again(&state, "The two passwords are not the same.");
+    }
+    let (new, old) = (f.password.clone(), creds.password_hash.clone().unwrap_or_default());
+    if web::blocking(move || accounts::verify_password(&new, &old)).await? {
+        return again(&state, "The new password must not be the one-time password.");
+    }
+    let Some(step) = totp::verify(&secret, &f.code, web::unix_seconds(), 0) else {
+        return again(&state, "The code is wrong. Type the code that the app shows now.");
+    };
+    let password = f.password;
+    let hash = web::blocking(move || accounts::hash_password(&password)).await??;
+    state.store.set_admin_signin(&hash, &secret, step)?;
+    state.store.audit(ADMIN_NAME, &addr.0.to_string(), "admin_sign_in_set", "password and TOTP")?;
+    start_session(&state, &addr, &creds.user.id, "first sign-in")
+}
+
+#[derive(Deserialize)]
+struct CsrfForm {
+    csrf: String,
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap, Form(f): Form<CsrfForm>) -> Web {
+    let s = match form_session(&state, &headers, &f.csrf)? {
+        Ok(s) => s,
+        Err(res) => return Ok(res),
+    };
+    state.store.end_session(&s.hash)?;
+    let mut res = see_other("/admin/login");
+    res.headers_mut().append(header::SET_COOKIE, HeaderValue::from_static("__Host-chaoz-admin=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"));
+    Ok(res)
+}
+
+// ---- The overview ----
+
+/// One user as the administrator sees it.
+pub struct UserRow {
+    pub name: String,
+    pub id: String,
+    pub locked: bool,
+    pub created_ms: i64,
+    /// Browser sessions that have not ended.
+    pub sessions: i64,
+    /// Device and agent connections that are not revoked.
+    pub connections: i64,
+    /// The last use of a connection, in ms. 0: never.
+    pub last_used_ms: i64,
+}
+
+impl Store {
+    /// Each user with no admin right, in the order of the names.
+    pub fn admin_users(&self) -> Result<Vec<UserRow>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT u.name, u.id, u.locked, u.created_ms,
+                (SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_ms > ?1),
+                (SELECT count(*) FROM grants g WHERE g.user_id = u.id AND g.revoked_ms IS NULL),
+                (SELECT coalesce(max(g.last_used_ms), 0) FROM grants g WHERE g.user_id = u.id)
+             FROM users u WHERE u.admin = 0 ORDER BY u.name",
+        )?;
+        let rows = q.query_map(params![now_ms()], |r| {
+            Ok(UserRow {
+                name: r.get(0)?,
+                id: r.get(1)?,
+                locked: r.get(2)?,
+                created_ms: r.get(3)?,
+                sessions: r.get(4)?,
+                connections: r.get(5)?,
+                last_used_ms: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// Bytes as text for people: B, KiB, MiB, or GiB.
+pub fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut v = bytes as f64;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", UNITS[unit]) }
+}
+
+async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
+    let Some(s) = session(&state, &headers)? else {
+        return Ok(see_other("/admin/login"));
+    };
+    let csrf = esc(&s.csrf);
+    let now = now_ms();
+    let current = state.registration()?;
+    let options: String = [Registration::Open, Registration::Invite, Registration::Closed]
+        .iter()
+        .map(|r| format!("<option value=\"{v}\"{sel}>{v}</option>", v = r.as_str(), sel = if *r == current { " selected" } else { "" }))
+        .collect();
+    let users = state.store.admin_users()?;
+    let mut total = 0u64;
+    let mut rows = String::new();
+    for u in &users {
+        let bytes = state.stores.size(&u.id)? + state.store.attachment_bytes(&u.id)?;
+        total += bytes;
+        let active = u.sessions > 0 || (u.last_used_ms > 0 && now - u.last_used_ms < ACTIVE_MS);
+        let (label, value, button) = if u.locked { ("off", "on", "Turn on") } else { ("on", "off", "Turn off") };
+        rows.push_str(&format!(
+            "<tr data-user=\"{name}\"><td>{name}</td><td>{label}</td><td>{active}</td><td>{sessions}</td><td>{connections}</td><td>{last}</td><td class=\"num\">{size}</td><td>{created}</td>\
+<td><form method=\"post\" action=\"/admin/users/state\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"{name}\">\
+<input type=\"hidden\" name=\"state\" value=\"{value}\"><button>{button}</button></form></td></tr>\n",
+            name = esc(&u.name),
+            active = if active { "yes" } else { "no" },
+            sessions = u.sessions,
+            connections = u.connections,
+            last = if u.last_used_ms > 0 { web::time_text(u.last_used_ms) } else { "never".into() },
+            size = size_text(bytes),
+            created = web::time_text(u.created_ms),
+        ));
+    }
+    let body = format!(
+        "<p>Signed in as <strong>{ADMIN_NAME}</strong>. The session ends after 30 minutes.</p>
+<form method=\"post\" action=\"/admin/logout\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button>Sign out</button></form>
+<h2>Registration</h2>
+<form method=\"post\" action=\"/admin/registration\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">
+<label>Who can make an account <select name=\"mode\" id=\"registration\">{options}</select></label>
+<small>Open: each visitor. Invite: each person with an invite link. Closed: no one.</small>
+<p><button>Save</button></p></form>
+<form method=\"post\" action=\"/admin/invite\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button>Make an invite link</button></form>
+<h2>Users</h2>
+<p>{count} users, {total} in all. Signed in: a browser session, or a connection used in the last 15 minutes.</p>
+<table class=\"wide\"><thead><tr><th>Name</th><th>Account</th><th>Signed in</th><th>Sessions</th><th>Connections</th><th>Last connection</th><th>Storage</th><th>Created</th><th></th></tr></thead>
+<tbody>
+{rows}</tbody></table>",
+        count = users.len(),
+        total = size_text(total),
+    );
+    Ok(page(StatusCode::OK, "Administration", &body))
+}
+
+// ---- Actions ----
+
+#[derive(Deserialize)]
+struct StateForm {
+    csrf: String,
+    name: String,
+    state: String,
+}
+
+async fn user_state(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(f): Form<StateForm>) -> Web {
+    if let Err(res) = form_session(&state, &headers, &f.csrf)? {
+        return Ok(res);
+    }
+    let locked = match f.state.as_str() {
+        "off" => true,
+        "on" => false,
+        _ => return Ok(message(StatusCode::BAD_REQUEST, "The request is not valid", "The state must be on or off.")),
+    };
+    if !state.store.set_locked(&f.name, locked)? {
+        return Ok(message(StatusCode::NOT_FOUND, "No such user", "No user has this name."));
+    }
+    let action = if locked { "account_locked" } else { "account_unlocked" };
+    state.store.audit(&f.name, &addr.0.to_string(), action, "by the administrator")?;
+    Ok(see_other("/admin"))
+}
+
+#[derive(Deserialize)]
+struct RegistrationForm {
+    csrf: String,
+    mode: String,
+}
+
+async fn registration(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(f): Form<RegistrationForm>) -> Web {
+    if let Err(res) = form_session(&state, &headers, &f.csrf)? {
+        return Ok(res);
+    }
+    let Some(mode) = Registration::parse(&f.mode) else {
+        return Ok(message(StatusCode::BAD_REQUEST, "The request is not valid", "The registration must be open, invite, or closed."));
+    };
+    state.store.set_registration(mode)?;
+    state.store.audit(ADMIN_NAME, &addr.0.to_string(), "registration_set", mode.as_str())?;
+    Ok(see_other("/admin"))
+}
+
+async fn invite(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(f): Form<CsrfForm>) -> Web {
+    if let Err(res) = form_session(&state, &headers, &f.csrf)? {
+        return Ok(res);
+    }
+    let code = state.store.new_invite(None, web::DEFAULT_INVITE_DAYS)?;
+    state.store.audit(ADMIN_NAME, &addr.0.to_string(), "invite_made", "")?;
+    let link = web::invite_link(&state.origin, &code);
+    let body = format!(
+        "<p>Send this link to one person. It makes one account and is valid for {days} days.</p>
+<p><code id=\"invite-link\">{link}</code></p>
+<p><a href=\"/admin\">Back to the administration</a></p>",
+        days = web::DEFAULT_INVITE_DAYS,
+        link = esc(&link),
+    );
+    Ok(page(StatusCode::OK, "Invite link", &body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_text_for_people() {
+        assert_eq!(size_text(0), "0 B");
+        assert_eq!(size_text(1023), "1023 B");
+        assert_eq!(size_text(1536), "1.5 KiB");
+        assert_eq!(size_text(5 << 30), "5.0 GiB");
+    }
+}

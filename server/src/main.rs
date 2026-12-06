@@ -44,6 +44,11 @@ enum Command {
         #[command(subcommand)]
         command: AccountCommand,
     },
+    /// The admin account of the pages on /admin.
+    Admin {
+        #[command(subcommand)]
+        command: AdminCommand,
+    },
     /// Print the newest entries of the audit log.
     Audit {
         #[arg(long, default_value_t = 50)]
@@ -65,7 +70,7 @@ enum KeyCommand {
 
 #[derive(Subcommand)]
 enum InviteCommand {
-    /// Print a link that makes one account. The first account is the administrator.
+    /// Print a link that makes one account.
     New {
         /// The days that the link is valid.
         #[arg(long, default_value_t = web::DEFAULT_INVITE_DAYS)]
@@ -96,6 +101,13 @@ enum AccountCommand {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum AdminCommand {
+    /// Print a new one-time password of the admin account, remove its authenticator app, and
+    /// end its sessions. The next sign-in on /admin sets a new password and TOTP.
+    Reset,
 }
 
 #[derive(Subcommand)]
@@ -180,7 +192,7 @@ fn run(cli: Cli) -> Result<()> {
             match command {
                 AccountCommand::List => {
                     for u in store.users()? {
-                        println!("{}\t{}\t{}", u.name, if u.admin { "administrator" } else { "user" }, if u.locked { "locked" } else { "active" });
+                        println!("{}\t{}", u.name, if u.locked { "locked" } else { "active" });
                     }
                 }
                 AccountCommand::Lock { name } => {
@@ -214,6 +226,14 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Command::Admin { command: AdminCommand::Reset } => {
+            let store = Store::open(&config.data_dir, &master)?;
+            let password = store.reset_admin()?;
+            store.audit("admin", "", "admin_reset", "by the operator")?;
+            println!("admin one-time password: {password}");
+            println!("Sign in at {}/admin, then set a new password and the authenticator app.", origin(&config)?);
+            Ok(())
+        }
         Command::Audit { limit } => {
             for e in Store::open(&config.data_dir, &master)?.audit_log(limit)? {
                 println!("{}\t{}\t{}\t{}\t{}", e.at_ms, e.actor, e.addr, e.action, e.detail);
@@ -238,9 +258,11 @@ async fn serve_until_signal(config: Config, master: &MasterKey) -> Result<()> {
     println!("public address: {public_url}");
     println!("certificate: {}{}", running.cert_path.display(), if running.self_signed { " (self-signed)" } else { "" });
     println!("sha256 fingerprint: {}", running.fingerprint);
-    println!("registration: {:?}", running.state.config.registration);
-    if running.state.store.users()?.is_empty() {
-        println!("no account: `chaoz-server invite new` prints a link for the first account, the administrator");
+    println!("registration: {}", running.state.registration()?.as_str());
+    if let Some(password) = &running.admin_password {
+        // The only copy of the password: the store keeps its hash (ADR-033).
+        println!("admin account created. One-time password, shown only now: {password}");
+        println!("Sign in at {public_url}/admin now, then set a new password and the authenticator app.");
     }
     if proxies == 0 {
         println!("no trusted proxy: the server ignores the Forwarded and X-Forwarded-For headers");

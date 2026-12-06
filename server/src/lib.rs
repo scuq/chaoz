@@ -3,6 +3,7 @@
 //! certificate that it makes itself, and keeps its data encrypted on the disk.
 
 pub mod accounts;
+pub mod admin;
 pub mod attach;
 pub mod app;
 pub mod config;

@@ -29,8 +29,12 @@ pub struct Config {
     pub cert_file: Option<PathBuf>,
     pub key_file: Option<PathBuf>,
     pub limits: Limits,
-    /// Who can make an account (ADR-028).
+    /// Who can make an account (ADR-028). The administrator can change it on /admin, and that
+    /// choice wins (ADR-033).
     pub registration: Registration,
+    /// The networks that can open /admin. Empty: each address (ADR-033).
+    #[serde(deserialize_with = "nets")]
+    pub admin_allow: Vec<IpNet>,
     /// Seconds between two signs of life on the live channel, so that a proxy keeps it open.
     pub live_heartbeat_seconds: u64,
 }
@@ -45,6 +49,25 @@ pub enum Registration {
     Invite,
     /// No one.
     Closed,
+}
+
+impl Registration {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "open" => Some(Registration::Open),
+            "invite" => Some(Registration::Invite),
+            "closed" => Some(Registration::Closed),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Registration::Open => "open",
+            Registration::Invite => "invite",
+            Registration::Closed => "closed",
+        }
+    }
 }
 
 /// The limits for each client address and for each account.
@@ -72,6 +95,13 @@ pub struct Limits {
     pub version_days: u64,
     /// The seconds with no edit after which a run of edits of one author becomes a version.
     pub version_pause_seconds: u64,
+    /// The requests of one address to /admin in one minute. 0 means no limit (ADR-033).
+    pub admin_requests_per_minute: u32,
+    /// Wrong admin sign-ins from one address, each less than 15 minutes after the one before,
+    /// that lock the address out of /admin. 0 means no lockout.
+    pub admin_failures: u32,
+    /// The seconds that a locked-out address cannot open /admin.
+    pub admin_lockout_seconds: u64,
 }
 
 impl Default for Limits {
@@ -87,6 +117,9 @@ impl Default for Limits {
             part_bytes: 8 * 1024 * 1024,
             version_days: 30,
             version_pause_seconds: 300,
+            admin_requests_per_minute: 60,
+            admin_failures: 5,
+            admin_lockout_seconds: 3600,
         }
     }
 }
@@ -98,6 +131,7 @@ impl Default for Config {
             data_dir: PathBuf::from("data"),
             public_url: "https://localhost:8443".into(),
             trusted_proxies: Vec::new(),
+            admin_allow: Vec::new(),
             master_key_file: None,
             cert_names: vec!["chaoz-server".into(), "localhost".into()],
             cert_file: None,
@@ -141,6 +175,9 @@ impl Config {
         if let Some(v) = get("CHAOZ_SERVER_TRUSTED_PROXIES") {
             self.trusted_proxies = list(&v).map(|s| parse_net(s)).collect::<Result<_>>()?;
         }
+        if let Some(v) = get("CHAOZ_SERVER_ADMIN_ALLOW") {
+            self.admin_allow = list(&v).map(|s| parse_net(s)).collect::<Result<_>>()?;
+        }
         if let Some(v) = get("CHAOZ_SERVER_MASTER_KEY_FILE") {
             self.master_key_file = Some(v.into());
         }
@@ -181,12 +218,16 @@ impl Config {
             self.limits.version_pause_seconds = v.parse().map_err(|e| bad("CHAOZ_SERVER_VERSION_PAUSE_SECONDS", e))?;
         }
         if let Some(v) = get("CHAOZ_SERVER_REGISTRATION") {
-            self.registration = match v.as_str() {
-                "open" => Registration::Open,
-                "invite" => Registration::Invite,
-                "closed" => Registration::Closed,
-                _ => return Err(bad("CHAOZ_SERVER_REGISTRATION", "must be open, invite, or closed")),
-            };
+            self.registration = Registration::parse(&v).ok_or_else(|| bad("CHAOZ_SERVER_REGISTRATION", "must be open, invite, or closed"))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_ADMIN_REQUESTS_PER_MINUTE") {
+            self.limits.admin_requests_per_minute = v.parse().map_err(|e| bad("CHAOZ_SERVER_ADMIN_REQUESTS_PER_MINUTE", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_ADMIN_FAILURES") {
+            self.limits.admin_failures = v.parse().map_err(|e| bad("CHAOZ_SERVER_ADMIN_FAILURES", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_ADMIN_LOCKOUT_SECONDS") {
+            self.limits.admin_lockout_seconds = v.parse().map_err(|e| bad("CHAOZ_SERVER_ADMIN_LOCKOUT_SECONDS", e))?;
         }
         if self.cert_file.is_some() != self.key_file.is_some() {
             return Err(Error::Config("cert_file and key_file must come together".into()));

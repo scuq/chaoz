@@ -28,6 +28,8 @@ pub struct Running {
     pub cert_path: PathBuf,
     pub fingerprint: String,
     pub self_signed: bool,
+    /// The one-time password of the admin account, at the first start only (ADR-033).
+    pub admin_password: Option<String>,
     pub state: AppState,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
@@ -46,6 +48,10 @@ impl Running {
 /// Opens the store, loads or makes the certificate, and starts both listeners.
 pub async fn start(config: Config, master: &MasterKey) -> Result<Running> {
     let store = Arc::new(Store::open(&config.data_dir, master)?);
+    let admin_password = store.seed_admin()?;
+    if admin_password.is_some() {
+        store.audit("server", "", "admin_account_created", "")?;
+    }
     let had_cert = config.cert_file.is_some() || tls::cert_path(&config.data_dir).exists();
     let identity = tls::load_or_create(&config, master)?;
     if !had_cert {
@@ -76,6 +82,7 @@ pub async fn start(config: Config, master: &MasterKey) -> Result<Running> {
         cert_pem: identity.cert_pem,
         cert_path: identity.cert_path,
         self_signed: identity.self_signed,
+        admin_password,
         state,
         stop,
         tasks,

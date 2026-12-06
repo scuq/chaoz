@@ -218,13 +218,13 @@ async fn registration_follows_the_setting_of_the_operator() -> AnyResult<()> {
     assert_eq!(server.state.store.users()?.len(), 1);
     server.stop().await;
 
-    // Open: each visitor. The first account is the administrator.
+    // Open: each visitor. The first account is an ordinary account (ADR-033).
     let dir = tempfile::tempdir()?;
     let server = start(dir.path(), Registration::Open).await;
     signup(&server, &browser(&server), "alice", "").await;
     signup(&server, &browser(&server), "bob", "").await;
     let users = server.state.store.users()?;
-    assert_eq!(users.iter().map(|u| (u.name.as_str(), u.admin)).collect::<Vec<_>>(), [("alice", true), ("bob", false)]);
+    assert_eq!(users.iter().map(|u| (u.name.as_str(), u.admin)).collect::<Vec<_>>(), [("alice", false), ("bob", false)]);
 
     let http = browser(&server);
     for (name, password, why) in [("alice", PASSWORD, "not free"), ("Al ice", PASSWORD, "3 to 32 characters"), ("carol", "short", "12 to 200 characters")] {
@@ -263,7 +263,7 @@ async fn a_user_signs_in_with_a_password_and_a_second_factor() -> AnyResult<()> 
     assert_eq!(page.headers()["cache-control"], "no-store");
     assert!(page.headers()["content-security-policy"].to_str()?.contains("script-src 'self'"));
     let page = page.text().await?;
-    assert!(page.contains("signed in as <strong>alice</strong>, the administrator"), "{page}");
+    assert!(page.contains("signed in as <strong>alice</strong>."), "{page}");
     logout(&server, &http).await;
 
     // The cookie of the session is for this host, HTTPS, and no script.
@@ -578,7 +578,7 @@ async fn the_operator_resets_a_lost_second_factor() -> AnyResult<()> {
     let mut alice = signup(&server, &http, "mallory", &invite).await;
     assert_eq!(alice.name, "mallory", "the form asked for a different name");
     let after = store.user_named("alice")?.unwrap();
-    assert_eq!(after, before, "the same account, and the administrator as before");
+    assert_eq!(after, before, "the same account as before");
     assert!(store.user_named("mallory")?.is_none());
     assert_ne!(alice.secret, secret);
     logout(&server, &http).await;

@@ -1,0 +1,301 @@
+//! F041: the admin account and the pages on /admin (ADR-033). Each test starts a server on a
+//! free port of the loopback address and uses it as a browser does.
+
+use chaoz_server::accounts::{self, SignIn};
+use chaoz_server::config::{Config, Registration};
+use chaoz_server::keys::MasterKey;
+use chaoz_server::serve::{self, Running};
+use chaoz_server::totp;
+use data_encoding::BASE32_NOPAD;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+type AnyResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+const NEW_PASSWORD: &str = "a long admin password";
+const USER_PASSWORD: &str = "correct horse battery staple";
+
+async fn start(dir: &Path, master: &MasterKey, change: impl FnOnce(&mut Config)) -> Running {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut config = Config {
+        listen: format!("127.0.0.1:{port}").parse().unwrap(),
+        data_dir: dir.to_path_buf(),
+        public_url: format!("https://localhost:{port}"),
+        ..Config::default()
+    };
+    change(&mut config);
+    serve::start(config, master).await.unwrap()
+}
+
+fn url(server: &Running, path: &str) -> String {
+    format!("{}{path}", server.state.origin)
+}
+
+fn browser(server: &Running) -> reqwest::Client {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .tls_certs_only([reqwest::Certificate::from_pem(server.cert_pem.as_bytes()).unwrap()])
+        .resolve("localhost", server.addr)
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap()
+}
+
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).unwrap_or_else(|| panic!("no {start:?} in:\n{text}")) + start.len();
+    &text[from..from + text[from..].find(end).unwrap()]
+}
+
+fn field<'a>(page: &'a str, name: &str) -> &'a str {
+    between(page, &format!("name=\"{name}\" value=\""), "\"")
+}
+
+fn now_step() -> u64 {
+    totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs())
+}
+
+/// The authenticator app of the admin account.
+struct App {
+    secret: Vec<u8>,
+    step: u64,
+}
+
+impl App {
+    /// A code that the server did not see before.
+    fn code(&mut self) -> String {
+        self.step = (self.step + 1).max(now_step());
+        totp::code(&self.secret, self.step)
+    }
+}
+
+async fn admin_login(server: &Running, http: &reqwest::Client, password: &str, code: &str) -> reqwest::Response {
+    http.post(url(server, "/admin/login")).form(&[("password", password), ("code", code)]).send().await.unwrap()
+}
+
+async fn setup(server: &Running, http: &reqwest::Client, page: &str, password: &str, code: &str) -> reqwest::Response {
+    let form = [("pending", field(page, "pending")), ("password", password), ("password_again", password), ("code", code)];
+    http.post(url(server, "/admin/setup")).form(&form).send().await.unwrap()
+}
+
+/// Signs in with the one-time password and sets up the account. The browser is signed in then.
+async fn first_sign_in(server: &Running, http: &reqwest::Client) -> App {
+    let password = server.admin_password.clone().expect("the first start prints the password");
+    let res = admin_login(server, http, &password, "").await;
+    assert_eq!(res.status(), 200);
+    let page = res.text().await.unwrap();
+    let secret = BASE32_NOPAD.decode(between(&page, "id=\"totp-secret\" class=\"secret\">", "<").as_bytes()).unwrap();
+    let step = now_step();
+    let res = setup(server, http, &page, NEW_PASSWORD, &totp::code(&secret, step)).await;
+    assert_eq!(res.status(), 303);
+    App { secret, step }
+}
+
+async fn csrf(server: &Running, http: &reqwest::Client) -> String {
+    let page = http.get(url(server, "/admin")).send().await.unwrap().text().await.unwrap();
+    field(&page, "csrf").to_string()
+}
+
+/// A user with a password and TOTP, made in the store as the registration does.
+fn user(server: &Running, name: &str) -> AnyResult<Vec<u8>> {
+    let secret = vec![7u8; 20];
+    let signin = SignIn::Password { hash: accounts::hash_password(USER_PASSWORD)?, totp_secret: secret.clone(), totp_step: 0 };
+    // An account id is a UUID: the name gives the last digits of a fixed one.
+    let id = format!("00000000-0000-4000-8000-{:012x}", name.bytes().fold(0u64, |a, b| a * 131 + u64::from(b)) & 0xffff_ffff_ffff);
+    server.state.store.signup(&id, name, None, true, &signin).map_err(|e| format!("{e:?}"))?;
+    Ok(secret)
+}
+
+async fn user_login(server: &Running, http: &reqwest::Client, name: &str, password: &str, code: &str) -> reqwest::Response {
+    let form = [("name", name), ("password", password), ("code", code), ("next", "")];
+    http.post(url(server, "/login")).form(&form).send().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_first_sign_in_sets_a_new_password_and_totp() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let master = MasterKey::generate()?;
+    let server = start(dir.path(), &master, |_| {}).await;
+    let one_time = server.admin_password.clone().unwrap();
+    let http = browser(&server);
+    let res = http.get(url(&server, "/admin")).send().await?;
+    assert_eq!(res.status(), 303);
+    assert_eq!(res.headers()["location"], "/admin/login");
+    assert_eq!(res.headers()["x-robots-tag"], "noindex, nofollow");
+
+    let res = admin_login(&server, &http, "not the password", "").await;
+    assert_eq!(res.status(), 401);
+    assert!(res.text().await?.contains("The password or the code is wrong."));
+
+    // The one-time password leads to the setup, not to a session.
+    let page = admin_login(&server, &http, &one_time, "").await.text().await?;
+    assert!(page.contains("Set up the admin account"), "{page}");
+    assert_eq!(http.get(url(&server, "/admin")).send().await?.status(), 303, "no session before the setup");
+    let secret = BASE32_NOPAD.decode(between(&page, "id=\"totp-secret\" class=\"secret\">", "<").as_bytes())?;
+    let res = setup(&server, &http, &page, "short", &totp::code(&secret, now_step())).await;
+    assert_eq!(res.status(), 400);
+    let page = res.text().await?;
+    assert!(page.contains("12 to 200 characters"), "{page}");
+    let res = setup(&server, &http, &page, &one_time, &totp::code(&secret, now_step())).await;
+    let page = res.text().await?;
+    assert!(page.contains("must not be the one-time password"), "{page}");
+    let res = setup(&server, &http, &page, NEW_PASSWORD, "000000").await;
+    let page = res.text().await?;
+    assert!(page.contains("The code is wrong"), "{page}");
+    let mut app = App { secret: secret.clone(), step: now_step() };
+    let res = setup(&server, &http, &page, NEW_PASSWORD, &totp::code(&secret, app.step)).await;
+    assert_eq!(res.status(), 303);
+    let cookie = res.headers()["set-cookie"].to_str()?.to_string();
+    assert!(cookie.starts_with("__Host-chaoz-admin=") && cookie.contains("SameSite=Strict") && cookie.contains("Max-Age=1800"), "{cookie}");
+    let page = http.get(url(&server, "/admin")).send().await?.text().await?;
+    assert!(page.contains("<h2>Users</h2>") && page.contains("Signed in as <strong>admin</strong>"), "{page}");
+
+    // The one-time password works no more. The new password needs a TOTP code.
+    let other = browser(&server);
+    assert_eq!(admin_login(&server, &other, &one_time, "").await.status(), 401);
+    assert_eq!(admin_login(&server, &other, NEW_PASSWORD, "").await.status(), 401, "TOTP is necessary");
+    let res = admin_login(&server, &other, NEW_PASSWORD, &app.code()).await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(res.headers()["location"], "/admin");
+
+    // The admin account has no user session: not on /login, and not with its cookie.
+    let res = user_login(&server, &browser(&server), "admin", NEW_PASSWORD, &app.code()).await;
+    assert_eq!(res.status(), 401);
+    let value = between(&cookie, "__Host-chaoz-admin=", ";");
+    let res = browser(&server).get(url(&server, "/account")).header("cookie", format!("__Host-chaoz={value}")).send().await?;
+    assert_eq!(res.status(), 303, "the admin cookie is no user session");
+    assert!(server.state.store.users()?.is_empty(), "the admin account is not a user");
+
+    // The next start prints no password.
+    server.stop().await;
+    let server = start(dir.path(), &master, |_| {}).await;
+    assert!(server.admin_password.is_none());
+    let log = server.state.store.audit_log(50)?;
+    for action in ["admin_account_created", "admin_one_time_password_used", "admin_sign_in_set", "admin_signed_in", "admin_sign_in_failed"] {
+        assert!(log.iter().any(|e| e.action == action), "no {action} in the audit log");
+    }
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_administrator_sees_users_turns_them_off_and_opens_the_registration() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), &MasterKey::generate()?, |c| c.registration = Registration::Invite).await;
+    let admin = browser(&server);
+    first_sign_in(&server, &admin).await;
+    let secret = user(&server, "alice")?;
+    user(&server, "bob")?;
+    let alice = browser(&server);
+    assert_eq!(user_login(&server, &alice, "alice", USER_PASSWORD, &totp::code(&secret, now_step())).await.status(), 303);
+
+    let page = admin.get(url(&server, "/admin")).send().await?.text().await?;
+    assert!(page.contains("2 users"), "{page}");
+    let row = between(&page, "<tr data-user=\"alice\">", "</tr>");
+    assert!(row.contains("<td>on</td><td>yes</td><td>1</td>"), "alice is on and signed in with one session: {row}");
+    assert!(row.contains("<td class=\"num\">") && row.contains(" B</td>"), "{row}");
+    let row = between(&page, "<tr data-user=\"bob\">", "</tr>");
+    assert!(row.contains("<td>on</td><td>no</td><td>0</td>"), "{row}");
+    assert!(!page.contains("data-user=\"admin\""), "the admin account is not in the list");
+
+    // Turn alice off: her session ends and she cannot sign in. Then turn her on again.
+    let token = csrf(&server, &admin).await;
+    let res = admin.post(url(&server, "/admin/users/state")).form(&[("csrf", token.as_str()), ("name", "alice"), ("state", "off")]).send().await?;
+    assert_eq!(res.status(), 303);
+    assert_eq!(alice.get(url(&server, "/account")).send().await?.status(), 303, "the session ended");
+    // A turned-off account checks no code, so the next sign-in can use the same code.
+    let next = totp::code(&secret, now_step() + 1);
+    assert_eq!(user_login(&server, &alice, "alice", USER_PASSWORD, &next).await.status(), 401);
+    let page = admin.get(url(&server, "/admin")).send().await?.text().await?;
+    assert!(between(&page, "<tr data-user=\"alice\">", "</tr>").contains("<td>off</td>"));
+    admin.post(url(&server, "/admin/users/state")).form(&[("csrf", token.as_str()), ("name", "alice"), ("state", "on")]).send().await?;
+    assert_eq!(user_login(&server, &alice, "alice", USER_PASSWORD, &next).await.status(), 303);
+    let res = admin.post(url(&server, "/admin/users/state")).form(&[("csrf", token.as_str()), ("name", "admin"), ("state", "off")]).send().await?;
+    assert_eq!(res.status(), 404, "the admin account cannot turn itself off");
+
+    // The registration: an invite is necessary, then the administrator opens it.
+    let visitor = browser(&server);
+    assert_eq!(visitor.get(url(&server, "/register")).send().await?.status(), 403);
+    let res = admin.post(url(&server, "/admin/registration")).form(&[("csrf", token.as_str()), ("mode", "open")]).send().await?;
+    assert_eq!(res.status(), 303);
+    assert_eq!(res.headers()["location"], "/admin");
+    assert_eq!(visitor.get(url(&server, "/register")).send().await?.status(), 200);
+    assert_eq!(server.state.registration()?, Registration::Open);
+    let res = admin.post(url(&server, "/admin/registration")).form(&[("csrf", token.as_str()), ("mode", "everyone")]).send().await?;
+    assert_eq!(res.status(), 400);
+    admin.post(url(&server, "/admin/registration")).form(&[("csrf", token.as_str()), ("mode", "closed")]).send().await?;
+    assert_eq!(visitor.get(url(&server, "/register")).send().await?.status(), 403);
+
+    // An invite link.
+    let page = admin.post(url(&server, "/admin/invite")).form(&[("csrf", token.as_str())]).send().await?.text().await?;
+    assert!(between(&page, "<code id=\"invite-link\">", "</code>").contains("/register?invite="), "{page}");
+
+    // A form with no token of the session, or from a different site, changes nothing.
+    let res = admin.post(url(&server, "/admin/registration")).form(&[("csrf", "wrong"), ("mode", "open")]).send().await?;
+    assert_eq!(res.status(), 403);
+    let res = admin
+        .post(url(&server, "/admin/registration"))
+        .header("origin", "https://cyberdyne.example")
+        .form(&[("csrf", token.as_str()), ("mode", "open")])
+        .send()
+        .await?;
+    assert_eq!(res.status(), 403);
+    let res = alice.post(url(&server, "/admin/registration")).form(&[("csrf", token.as_str()), ("mode", "open")]).send().await?;
+    assert_eq!(res.status(), 303, "a user session is no admin session");
+    assert_eq!(server.state.registration()?, Registration::Closed);
+
+    let log = server.state.store.audit_log(100)?;
+    for action in ["account_locked", "account_unlocked", "registration_set", "invite_made"] {
+        assert!(log.iter().any(|e| e.action == action), "no {action} in the audit log");
+    }
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrong_sign_ins_lock_the_address_out_of_admin() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), &MasterKey::generate()?, |c| {
+        c.limits.admin_failures = 3;
+        c.limits.admin_lockout_seconds = 3600;
+    })
+    .await;
+    let one_time = server.admin_password.clone().unwrap();
+    let http = browser(&server);
+    for _ in 0..3 {
+        assert_eq!(admin_login(&server, &http, "wrong password", "").await.status(), 401);
+    }
+    let res = http.get(url(&server, "/admin/login")).send().await?;
+    assert_eq!(res.status(), 403);
+    assert_eq!(res.headers()["retry-after"], "3600");
+    assert_eq!(admin_login(&server, &http, &one_time, "").await.status(), 403, "the right password also waits");
+    assert_eq!(http.get(url(&server, "/login")).send().await?.status(), 200, "the pages of the users stay open");
+    assert!(server.state.store.audit_log(50)?.iter().any(|e| e.action == "admin_address_locked_out"));
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn admin_has_its_own_rate_limit_and_list_of_networks() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), &MasterKey::generate()?, |c| c.limits.admin_requests_per_minute = 3).await;
+    let http = browser(&server);
+    for _ in 0..3 {
+        assert_eq!(http.get(url(&server, "/admin/login")).send().await?.status(), 200);
+    }
+    let res = http.get(url(&server, "/admin/login")).send().await?;
+    assert_eq!(res.status(), 429);
+    assert!(res.headers().contains_key("retry-after"));
+    assert_eq!(http.get(url(&server, "/login")).send().await?.status(), 200, "the limit is for /admin only");
+    server.stop().await;
+
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), &MasterKey::generate()?, |c| c.admin_allow = vec!["10.0.0.0/8".parse().unwrap()]).await;
+    let http = browser(&server);
+    assert_eq!(http.get(url(&server, "/admin/login")).send().await?.status(), 404, "the loopback address is not in the list");
+    assert_eq!(http.get(url(&server, "/login")).send().await?.status(), 200);
+    server.stop().await;
+    Ok(())
+}

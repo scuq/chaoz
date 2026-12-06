@@ -1,5 +1,6 @@
 //! The accounts of the server (ADR-028): users, their ways to sign in, invites, the sessions of
-//! the browser, and the delay after wrong tries. The store keeps a password as an Argon2id hash
+//! the browser, and the delay after wrong tries. The admin account is one more row of `users`
+//! with `admin = 1` (ADR-033). The store keeps a password as an Argon2id hash
 //! and each code or token as a SHA-256 hash.
 
 use crate::store::{Store, now_ms};
@@ -19,7 +20,8 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT,
     totp_secret BLOB,
     totp_step INTEGER NOT NULL DEFAULT 0,
-    created_ms INTEGER NOT NULL) WITHOUT ROWID;
+    created_ms INTEGER NOT NULL,
+    must_change INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS passkeys (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -44,6 +46,25 @@ CREATE TABLE IF NOT EXISTS throttle (
     last_ms INTEGER NOT NULL,
     until_ms INTEGER NOT NULL) WITHOUT ROWID;
 ";
+
+/// Changes of the tables above for a database of an older version.
+pub fn migrate(db: &Connection) -> Result<()> {
+    let has: bool = db.query_row("SELECT count(*) FROM pragma_table_info('users') WHERE name = 'must_change'", [], |r| r.get::<_, i64>(0))? > 0;
+    if !has {
+        db.execute_batch("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    // ADR-033: the first user was the administrator. Only the admin account is now.
+    db.execute("UPDATE users SET admin = 0 WHERE admin = 1 AND name != ?1", [ADMIN_NAME])?;
+    Ok(())
+}
+
+/// The name of the admin account (ADR-033).
+pub const ADMIN_NAME: &str = "admin";
+/// The characters of the one-time password of the admin account: 26 letters and digits, with no
+/// 0, 1, l, and o, which look alike.
+const ADMIN_PASSWORD_CHARS: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
+/// The length of the one-time password: 24 characters of 5 bits, 120 bits.
+const ADMIN_PASSWORD_LEN: usize = 24;
 
 /// The hours of a session of the browser.
 const SESSION_HOURS: i64 = 12;
@@ -119,9 +140,9 @@ pub fn digest(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// The names that the audit log uses for the server itself. No account has them, so that no
-/// user sees the entries of the server as the activity of an account.
-const RESERVED_NAMES: [&str; 2] = ["server", "unknown"];
+/// The names that the audit log uses for the server itself, and the admin account. No user
+/// registers them, so that no user sees the entries of the server as the activity of an account.
+const RESERVED_NAMES: [&str; 3] = ["server", "unknown", ADMIN_NAME];
 
 /// A name is 3 to 32 characters: small letters, digits, period, hyphen, underscore.
 pub fn valid_name(name: &str) -> bool {
@@ -156,6 +177,13 @@ pub fn delay_seconds(failures: u32, free: u32) -> i64 {
         return 0;
     }
     (1i64 << (failures - free).min(20)).min(MAX_DELAY_SECONDS)
+}
+
+/// A new one-time password of the admin account, in groups of four.
+fn admin_password() -> Result<String> {
+    let bytes = keys::random::<ADMIN_PASSWORD_LEN>()?;
+    let chars: Vec<u8> = bytes.iter().map(|b| ADMIN_PASSWORD_CHARS[(*b as usize) % ADMIN_PASSWORD_CHARS.len()]).collect();
+    Ok(chars.chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-"))
 }
 
 fn recovery_code() -> Result<String> {
@@ -197,10 +225,10 @@ impl Store {
         Ok(user_by(&self.db(), "name", name)?)
     }
 
-    /// All accounts, in the order of their names.
+    /// All accounts of users, in the order of their names. The admin account is not one.
     pub fn users(&self) -> Result<Vec<User>> {
         let db = self.db();
-        let mut q = db.prepare("SELECT id, name, admin, locked FROM users ORDER BY name")?;
+        let mut q = db.prepare("SELECT id, name, admin, locked FROM users WHERE admin = 0 ORDER BY name")?;
         let rows = q.query_map([], user_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -241,7 +269,7 @@ impl Store {
     }
 
     /// Makes an account, or with the invite of an account gives that account its way to sign in.
-    /// The first account is the administrator. Gives the account and its recovery codes.
+    /// Gives the account and its recovery codes.
     pub fn signup(&self, id: &str, name: &str, invite: Option<&str>, open: bool, signin: &SignIn) -> std::result::Result<(User, Vec<String>), SignupError> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -265,9 +293,8 @@ impl Store {
                 if user_by(&tx, "name", name)?.is_some() {
                     return Err(SignupError::NameTaken);
                 }
-                let admin = tx.query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))? == 0;
-                tx.execute("INSERT INTO users (id, name, admin, created_ms) VALUES (?1, ?2, ?3, ?4)", params![id, name, admin, now])?;
-                User { id: id.into(), name: name.into(), admin, locked: false }
+                tx.execute("INSERT INTO users (id, name, admin, created_ms) VALUES (?1, ?2, 0, ?3)", params![id, name, now])?;
+                User { id: id.into(), name: name.into(), admin: false, locked: false }
             }
         };
         match signin {
@@ -287,9 +314,9 @@ impl Store {
     /// there is no such account.
     pub fn set_locked(&self, name: &str, locked: bool) -> Result<bool> {
         let db = self.db();
-        let n = db.execute("UPDATE users SET locked = ?1 WHERE name = ?2", params![locked, name])?;
-        if locked {
-            db.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE name = ?1)", [name])?;
+        let n = db.execute("UPDATE users SET locked = ?1 WHERE name = ?2 AND admin = 0", params![locked, name])?;
+        if locked && n > 0 {
+            db.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE name = ?1 AND admin = 0)", [name])?;
         }
         Ok(n > 0)
     }
@@ -299,7 +326,7 @@ impl Store {
     pub fn reset_signin(&self, name: &str, days: u32) -> Result<Option<String>> {
         let user = {
             let db = self.db();
-            let Some(user) = user_by(&db, "name", name)? else { return Ok(None) };
+            let Some(user) = user_by(&db, "name", name)?.filter(|u| !u.admin) else { return Ok(None) };
             db.execute("UPDATE users SET password_hash = NULL, totp_secret = NULL, totp_step = 0 WHERE id = ?1", [&user.id])?;
             for table in ["passkeys", "recovery_codes", "sessions"] {
                 db.execute(&format!("DELETE FROM {table} WHERE user_id = ?1"), [&user.id])?;
@@ -374,26 +401,41 @@ impl Store {
 
     /// Starts a session of the browser and gives the value of its cookie.
     pub fn new_session(&self, user_id: &str) -> Result<String> {
+        self.new_session_for(user_id, SESSION_HOURS * 3600 * 1000)
+    }
+
+    /// Starts a session that ends after `ms` milliseconds.
+    pub fn new_session_for(&self, user_id: &str, ms: i64) -> Result<String> {
         let (cookie, csrf) = (token()?, token()?);
         let now = now_ms();
         let db = self.db();
         db.execute("DELETE FROM sessions WHERE expires_ms < ?1", [now])?;
         db.execute(
             "INSERT INTO sessions (hash, user_id, csrf, expires_ms) VALUES (?1, ?2, ?3, ?4)",
-            params![digest(&cookie), user_id, csrf, now + SESSION_HOURS * 3600 * 1000],
+            params![digest(&cookie), user_id, csrf, now + ms],
         )?;
         Ok(cookie)
     }
 
-    /// The session of a cookie, if it is not too old and the account is not locked.
+    /// The session of a user cookie, if it is not too old and the account is not locked. A
+    /// session of the admin account is never a user session (ADR-033).
     pub fn session(&self, cookie: &str) -> Result<Option<Session>> {
+        self.session_of(cookie, false)
+    }
+
+    /// The session of an admin cookie. A user session is never an admin session.
+    pub fn admin_session(&self, cookie: &str) -> Result<Option<Session>> {
+        self.session_of(cookie, true)
+    }
+
+    fn session_of(&self, cookie: &str, admin: bool) -> Result<Option<Session>> {
         let hash = digest(cookie);
         Ok(self
             .db()
             .query_row(
                 "SELECT u.id, u.name, u.admin, u.locked, s.csrf FROM sessions s JOIN users u ON u.id = s.user_id
-                 WHERE s.hash = ?1 AND s.expires_ms > ?2 AND u.locked = 0",
-                params![hash, now_ms()],
+                 WHERE s.hash = ?1 AND s.expires_ms > ?2 AND u.locked = 0 AND u.admin = ?3",
+                params![hash, now_ms(), admin],
                 |r| Ok(Session { user: user_row(r)?, csrf: r.get(4)?, hash: hash.clone() }),
             )
             .optional()?)
@@ -429,6 +471,103 @@ impl Store {
 
     pub fn throttle_clear(&self, key: &str) -> Result<()> {
         self.db().execute("DELETE FROM throttle WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    /// Counts a wrong try of this key for a lockout: after `max` wrong tries, each less than
+    /// `window_ms` after the one before, the key waits `lock_ms`. True if this try locked it.
+    pub fn lockout_fail(&self, key: &str, max: u32, window_ms: i64, lock_ms: i64, now: i64) -> Result<bool> {
+        let db = self.db();
+        let row: Option<(u32, i64)> = db.query_row("SELECT failures, last_ms FROM throttle WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let failures = match row {
+            Some((n, last)) if now - last < window_ms => n.saturating_add(1),
+            _ => 1,
+        };
+        let locked = max > 0 && failures >= max;
+        db.execute(
+            "INSERT INTO throttle (key, failures, last_ms, until_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (key) DO UPDATE SET failures = ?2, last_ms = ?3, until_ms = ?4",
+            params![key, if locked { 0 } else { failures }, now, if locked { now + lock_ms } else { 0 }],
+        )?;
+        Ok(locked)
+    }
+
+    /// Makes the admin account at the first start and gives its one-time password. None if the
+    /// account is there. An error if a user has the name of the admin account.
+    pub fn seed_admin(&self) -> Result<Option<String>> {
+        let db = self.db();
+        if let Some(u) = user_by(&db, "name", ADMIN_NAME)? {
+            if u.admin {
+                return Ok(None);
+            }
+            return Err(Error::Store(format!("the user {ADMIN_NAME} is not the admin account: delete or rename it first (ADR-033)")));
+        }
+        drop(db);
+        let password = admin_password()?;
+        let hash = hash_password(&password)?;
+        let id = uuid::Builder::from_random_bytes(keys::random()?).into_uuid().to_string();
+        self.db().execute(
+            "INSERT INTO users (id, name, admin, password_hash, created_ms, must_change) VALUES (?1, ?2, 1, ?3, ?4, 1)",
+            params![id, ADMIN_NAME, hash, now_ms()],
+        )?;
+        Ok(Some(password))
+    }
+
+    /// The admin account with its password hash and TOTP secret, and true if it must set a new
+    /// password and TOTP first.
+    pub fn admin_credentials(&self) -> Result<Option<(Credentials, bool)>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT id, name, admin, locked, password_hash, totp_secret, totp_step, must_change FROM users WHERE admin = 1 AND name = ?1",
+                [ADMIN_NAME],
+                |r| {
+                    Ok((
+                        Credentials { user: user_row(r)?, password_hash: r.get(4)?, totp_secret: r.get(5)?, totp_step: r.get::<_, i64>(6)?.max(0) as u64 },
+                        r.get::<_, bool>(7)?,
+                    ))
+                },
+            )
+            .optional()?)
+    }
+
+    /// Sets the new password and the TOTP secret of the admin account after its first sign-in.
+    pub fn set_admin_signin(&self, password_hash: &str, totp_secret: &[u8], totp_step: u64) -> Result<()> {
+        self.db().execute(
+            "UPDATE users SET password_hash = ?1, totp_secret = ?2, totp_step = ?3, must_change = 0 WHERE admin = 1 AND name = ?4",
+            params![password_hash, totp_secret, totp_step as i64, ADMIN_NAME],
+        )?;
+        Ok(())
+    }
+
+    /// Gives the admin account a new one-time password, removes its TOTP secret, and ends its
+    /// sessions. Makes the account if it is not there.
+    pub fn reset_admin(&self) -> Result<String> {
+        if let Some(password) = self.seed_admin()? {
+            return Ok(password);
+        }
+        let password = admin_password()?;
+        let hash = hash_password(&password)?;
+        let db = self.db();
+        db.execute(
+            "UPDATE users SET password_hash = ?1, totp_secret = NULL, totp_step = 0, must_change = 1, locked = 0 WHERE admin = 1 AND name = ?2",
+            params![hash, ADMIN_NAME],
+        )?;
+        db.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE admin = 1)", [])?;
+        Ok(password)
+    }
+
+    /// The registration that the administrator set, if any. It wins over the configuration.
+    pub fn registration(&self) -> Result<Option<crate::config::Registration>> {
+        let v: Option<String> = self.db().query_row("SELECT value FROM meta WHERE key = 'registration'", [], |r| r.get(0)).optional()?;
+        Ok(v.and_then(|v| crate::config::Registration::parse(&v)))
+    }
+
+    pub fn set_registration(&self, r: crate::config::Registration) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO meta (key, value) VALUES ('registration', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1",
+            [r.as_str()],
+        )?;
         Ok(())
     }
 }
@@ -477,7 +616,7 @@ mod tests {
         let (store, _dir) = store();
         let signin = SignIn::Password { hash, totp_secret: vec![1; 20], totp_step: 0 };
         let (user, codes) = store.signup("id-1", "alice", None, true, &signin).unwrap();
-        assert!(user.admin, "the first account is the administrator");
+        assert!(!user.admin, "the first account is an ordinary account (ADR-033)");
         assert_eq!(codes.len(), RECOVERY_CODES);
         assert_eq!(codes[0].len(), 19, "{}", codes[0]);
         let text: Vec<String> = store.db().prepare("SELECT hash FROM recovery_codes").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
@@ -492,8 +631,42 @@ mod tests {
         for good in ["alice", "a.b-c_9", "abc"] {
             assert!(valid_name(good), "{good}");
         }
-        for bad in ["server", "unknown", "ab", "Alice", "a b c", "alice@cyberdyne.example", "a<b>c", &"a".repeat(33)] {
+        for bad in ["server", "unknown", "admin", "ab", "Alice", "a b c", "alice@cyberdyne.example", "a<b>c", &"a".repeat(33)] {
             assert!(!valid_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_admin_account_starts_with_a_one_time_password() {
+        let (store, _dir) = store();
+        let password = store.seed_admin().unwrap().expect("the first start makes the account");
+        assert_eq!(password.len(), 29, "{password}");
+        assert!(store.seed_admin().unwrap().is_none(), "the next start keeps the account");
+        let (c, must_change) = store.admin_credentials().unwrap().unwrap();
+        assert!(must_change && c.user.admin && c.totp_secret.is_none());
+        assert!(verify_password(&password, c.password_hash.as_deref().unwrap()));
+        assert!(!store.set_locked(ADMIN_NAME, true).unwrap(), "the account commands of users do not reach the admin");
+        assert!(store.reset_signin(ADMIN_NAME, 1).unwrap().is_none());
+        let cookie = store.new_session(&c.user.id).unwrap();
+        assert!(store.session(&cookie).unwrap().is_none(), "an admin session is never a user session");
+        assert!(store.admin_session(&cookie).unwrap().is_some());
+        store.set_admin_signin("hash", &[1; 20], 7).unwrap();
+        assert!(!store.admin_credentials().unwrap().unwrap().1);
+        let again = store.reset_admin().unwrap();
+        assert_ne!(again, password);
+        assert!(store.admin_session(&cookie).unwrap().is_none(), "a reset ends the sessions");
+        assert!(store.admin_credentials().unwrap().unwrap().1, "after a reset the admin sets a password and TOTP again");
+    }
+
+    #[test]
+    fn an_address_is_locked_out_after_wrong_tries_in_a_short_time() {
+        let (store, _dir) = store();
+        let (window, lock) = (60_000, 3_600_000);
+        assert!(!store.lockout_fail("admin-addr:a", 3, window, lock, 0).unwrap());
+        assert!(!store.lockout_fail("admin-addr:a", 3, window, lock, 70_000).unwrap(), "after the window the count starts again");
+        assert!(!store.lockout_fail("admin-addr:a", 3, window, lock, 80_000).unwrap());
+        assert!(store.lockout_fail("admin-addr:a", 3, window, lock, 90_000).unwrap());
+        assert_eq!(store.throttle_wait("admin-addr:a", 90_000).unwrap(), 3600);
+        assert_eq!(store.throttle_wait("admin-addr:b", 90_000).unwrap(), 0);
     }
 }

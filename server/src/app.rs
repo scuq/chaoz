@@ -48,6 +48,8 @@ pub struct AppState {
     /// The attachments that wait for more parts.
     pub uploads: Arc<crate::attach::Uploads>,
     limiter: Arc<Limiter>,
+    /// The stricter limit of /admin (ADR-033).
+    pub(crate) admin_limiter: Arc<Limiter>,
     /// The port of the HTTP/3 listener, for the Alt-Svc header.
     port: u16,
 }
@@ -63,8 +65,14 @@ impl AppState {
         };
         let webauthn = webauthn_rs::WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name("chaoz").build()).map_err(|e| bad(e.to_string()))?;
         let limiter = Arc::new(Limiter::new(config.limits.requests_per_minute));
+        let admin_limiter = Arc::new(Limiter::new(config.limits.admin_requests_per_minute));
         let origin = url.origin().ascii_serialization();
-        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), stores, hub: crate::sync::hub(), uploads: Arc::default(), limiter, port })
+        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), stores, hub: crate::sync::hub(), uploads: Arc::default(), limiter, admin_limiter, port })
+    }
+
+    /// Who can make an account now: the choice of the administrator, else the configuration.
+    pub fn registration(&self) -> crate::Result<crate::config::Registration> {
+        Ok(self.store.registration()?.unwrap_or(self.config.registration))
     }
 }
 
@@ -81,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::versions::routes())
         .merge(crate::share::routes())
         .merge(crate::mcp::routes())
+        .merge(crate::admin::routes(state.clone()))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(state.config.limits.body_bytes))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
