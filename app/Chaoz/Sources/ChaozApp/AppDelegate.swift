@@ -695,6 +695,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         change { $0.hidesMarkdown.toggle() }
     }
 
+    /// The About window with the version of the app, its build number, and the version of the
+    /// core (ADR-032).
+    @objc func showAbout(_ sender: Any?) {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "none"
+        NSApp.orderFrontStandardAboutPanel(options: [.version: "build \(build), core \(coreVersion())"])
+    }
+
     @objc func openSettings(_ sender: Any?) {
         if settingsWindow == nil {
             let manage = NSButton(title: "Manage AI Endpoints…", target: self, action: #selector(showEndpoints(_:)))

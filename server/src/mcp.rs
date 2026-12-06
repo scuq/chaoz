@@ -613,6 +613,10 @@ impl Backend for ServerBackend {
         format!("{} of {}", self.endpoint.name, self.user.name)
     }
 
+    fn version(&self) -> String {
+        env!("CARGO_PKG_VERSION").into()
+    }
+
     fn list(&self, tag: Option<&str>, limit: usize) -> chaoz_mcp::Result<Vec<NoteRef>> {
         let mut out = Vec::new();
         {

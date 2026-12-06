@@ -159,6 +159,8 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let (status, version, answer, _) = post(&h2, &server, &path, &token, &init).await;
     assert_eq!((status, version), (200, reqwest::Version::HTTP_2));
     assert_eq!(answer["result"]["serverInfo"]["name"], "chaoz");
+    // The version of the server, not of the client core (ADR-032).
+    assert_eq!(answer["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     let (status, answer) = post_h3(&server, &path, &token, &init).await?;
     assert_eq!(status, 200);
     assert_eq!(answer["result"]["protocolVersion"], "2025-06-18");

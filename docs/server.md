@@ -320,6 +320,8 @@ The test does not cover the ACME lines and the HTTP/3 lines of the public side.
 
    The workflow `.github/workflows/server.yml` builds the same image for linux/arm64 on each push to `main`.
    It starts the image, gets `/healthz`, and pushes `ghcr.io/OWNER/chaoz-server` with the tags of the commit and `main`.
+   If the version in `server/Cargo.toml` has no git tag `server-vX.Y.Z` yet, it also pushes the tags `X.Y.Z` and `X.Y` and makes the git tag.
+   Pin the tag `X.Y.Z` in the deployment.
 
 2. Make the master key. The server runs as user 65532.
 

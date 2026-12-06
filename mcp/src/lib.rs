@@ -91,6 +91,11 @@ pub trait Backend {
     fn rights(&self) -> Rights;
     /// The name of the server and of the scope, for `initialize`.
     fn name(&self) -> String;
+    /// The version for `initialize`: of the client core by default, of the server on the server
+    /// (ADR-032).
+    fn version(&self) -> String {
+        env!("CARGO_PKG_VERSION").into()
+    }
     /// The notes in the scope, the newest change first, with a tag if one is given.
     fn list(&self, tag: Option<&str>, limit: usize) -> Result<Vec<NoteRef>>;
     fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>>;
@@ -136,7 +141,7 @@ pub fn handle(backend: &dyn Backend, msg: &Value) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "chaoz", "title": backend.name(), "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "chaoz", "title": backend.name(), "version": backend.version() },
                 "instructions": "The notes of chaoz. A note has a text in Markdown and can have items, an outline with tasks. Read a note before you change it. Each change makes a version that the user can restore.",
             }))
         }

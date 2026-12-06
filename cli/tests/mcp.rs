@@ -79,6 +79,8 @@ fn each_tool_works_over_stdio_and_undo_takes_the_changes_of_the_agent_back() {
     let mut a = Agent::start(&path, &[]);
     let init = a.rpc("initialize", json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "claude-code", "title": "Claude Code", "version": "1" } }));
     assert_eq!(init["result"]["serverInfo"]["name"], "chaoz");
+    // The version of the client core, which the crate of the tool shares (ADR-032).
+    assert_eq!(init["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     a.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
     let tools = a.rpc("tools/list", json!({}));
     assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 14, "{tools}");

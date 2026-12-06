@@ -9,13 +9,17 @@
 # Variables:
 #   CHAOZ_BENCH_SCALE          multiplies the editor budgets in the tests; the default is 1.
 #                              A runner is slower than the reference Mac of principle 1.
+# If the version of the app or of the client core has no tag app-vX.Y.Z or core-vX.Y.Z yet, a
+# successful build on main makes the tag (ADR-032).
 name: app
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write # the git tags of a release
 
 jobs:
   build:
@@ -30,6 +34,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
+      - name: Versions
+        run: scripts/version.py check
       - name: Tests
         # The same command as "test" in .project/config.
         run: cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && swift test -c release --package-path app/ChaozEditor && swift test --package-path app/Chaoz
@@ -80,3 +86,13 @@ jobs:
       - name: Remove the keychain
         if: always() && github.event_name != 'pull_request'
         run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+      - name: Release the versions
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          for part in core app; do
+            v="$(scripts/version.py release "$part")"
+            if [ -n "$v" ]; then
+              git tag "$part-v$v" "$GITHUB_SHA"
+              git push origin "$part-v$v"
+            fi
+          done

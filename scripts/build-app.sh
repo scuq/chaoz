@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export MACOSX_DEPLOYMENT_TARGET=27.0
 IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Stefan Nistelberger (6X9SR4MVJ7)}"
-VERSION="${VERSION:-0.1.0}"
+# The version of the app is in app/Chaoz/VERSION (ADR-032).
+VERSION="${VERSION:-$(cat app/Chaoz/VERSION)}"
 BUILD="$(git rev-list --count HEAD)"
 
 scripts/build-swift-core.sh

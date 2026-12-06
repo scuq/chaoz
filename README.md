@@ -298,6 +298,23 @@ Read [docs/server.md](docs/server.md) for the configuration, the accounts, and t
 
 The last command needs Docker.
 
+## Versions
+
+The server, the client core, and the app each have a semantic version (ADR-032).
+The server version is in `server/Cargo.toml`, and the app version is in `app/Chaoz/VERSION`.
+The client core version is in `core/Cargo.toml`, and the crates `ffi`, `sync`, `mcp`, and `cli` have the same version.
+Before 1.0.0, a change that breaks an interface increments the minor number, and each other change increments the patch number.
+Increment a version with the script, which also updates `Cargo.lock`:
+
+    scripts/version.py
+    scripts/version.py bump server patch
+    scripts/version.py check
+
+A successful build on `main` releases each version that has no git tag yet.
+It makes the tag `server-vX.Y.Z`, `core-vX.Y.Z`, or `app-vX.Y.Z`.
+For the server, it also pushes the image tags `X.Y.Z` and `X.Y`.
+The About window of the app shows the versions of the app and the core, and `/v1/info` shows the version of the server.
+
 ## Project records
 
 Decisions, phases, and features are in `.project/`.

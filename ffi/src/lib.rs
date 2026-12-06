@@ -68,6 +68,12 @@ fn id(s: &str) -> Result<core::ItemId> {
 }
 
 /// The id of the root. Each visible item is below it.
+/// The version of the client core (ADR-032): the crates core, ffi, sync, mcp, and cli.
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 #[uniffi::export]
 pub fn root_id() -> String {
     core::ItemId::ROOT.to_string()

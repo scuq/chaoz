@@ -7,7 +7,7 @@ enum MainMenu {
         let main = NSMenu()
 
         let appMenu = NSMenu(title: "chaoz")
-        appMenu.addItem(withTitle: "About chaoz", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About chaoz", action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
