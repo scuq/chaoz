@@ -673,14 +673,21 @@ async fn revoke_endpoint(State(state): State<AppState>, Extension(addr): Extensi
 
 /// The account and the connection of an access token.
 async fn account(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    match bearer(&state, &headers) {
-        Ok(b) => Json(json!({
+    let b = match bearer(&state, &headers) {
+        Ok(b) => b,
+        Err(res) => return res,
+    };
+    let id = b.user.id.clone();
+    let st = state.clone();
+    match crate::sync::blocking(move || Ok(crate::sync::usage(&st, &id)?)).await {
+        Ok(storage) => Json(json!({
             "name": b.user.name,
             "admin": b.user.admin,
             "connection": { "name": b.grant.name, "scope": b.grant.scope, "created_ms": b.grant.created_ms },
+            "storage": storage.json(),
         }))
         .into_response(),
-        Err(res) => res,
+        Err(r) => r.into_response(),
     }
 }
 

@@ -288,7 +288,8 @@ It keeps the notes of each user in an encrypted store of that user and takes and
 It keeps the versions of each note, so that a user restores an old version, also after the change of an agent.
 Owners share notes with other users, read-only or read-write.
 AI agents of Claude or ChatGPT work on the notes through MCP endpoints, with a scope and rights that the user sets.
-The first start makes the admin account and prints its one-time password. The admin pages on `/admin` show the users and their storage, turn accounts off and on, and open the registration.
+Each account has a storage limit, and the server has a total limit. The app and `chaoz sync` show the use, and a note that does not fit waits on the device.
+The first start makes the admin account and prints its one-time password. The admin pages on `/admin` show the users and their storage. They set the storage limit of each account, turn accounts off and on, and open the registration.
 Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 
     cargo run -p chaoz-server -- key new > master.key

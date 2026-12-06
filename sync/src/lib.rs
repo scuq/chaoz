@@ -14,6 +14,9 @@
 //!   restore is a change of the store (`Store::restore_note`) that the next push sends.
 //! - If the server refuses a batch because the user cannot write the note, the client takes the
 //!   changes back and marks the note read-only.
+//! - If the storage of the account or of the server is full (F042), the changes stay on the
+//!   device and go at a later sync. The answers of the server give the use and the limit of
+//!   the account: `Report::usage`.
 
 mod login;
 pub mod vault;
@@ -138,6 +141,37 @@ struct Refusal {
     reason: String,
 }
 
+/// The refusals for a full storage: of the account, or of the server.
+const FULL: [&str; 2] = ["limit_store", "limit_server"];
+/// HTTP 507 Insufficient Storage.
+const STATUS_FULL: u16 = 507;
+
+/// The storage of the account on the server (F042).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Usage {
+    /// The bytes that the notes and attachments of the account use.
+    pub used: u64,
+    /// The limit of the account in bytes.
+    pub limit: u64,
+    /// The bytes that the account can add now. Less than `limit - used` if the server is
+    /// nearly full.
+    pub room: u64,
+}
+
+impl Usage {
+    /// True if the room is less than a tenth of the limit: the client warns the user.
+    pub fn near(&self) -> bool {
+        self.room.saturating_mul(10) < self.limit
+    }
+}
+
+/// The part of an answer of the server with the storage of the account.
+#[derive(Deserialize, Default)]
+struct WithStorage {
+    #[serde(default)]
+    storage: Option<Usage>,
+}
+
 /// What one sync did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -156,12 +190,18 @@ pub struct Report {
     pub attachments_got: usize,
     /// Large attachments of changed notes that the device does not have yet: the note and the hash.
     pub attachments_missing: Vec<(ItemId, String)>,
+    /// True if the storage of the account or of the server is full: changes wait in `waiting`.
+    pub full: bool,
+    /// The storage of the account after the sync, if the server gave it.
+    pub usage: Option<Usage>,
 }
 
 /// The changes that `fetch` got from the server, for `apply`.
 #[derive(Debug, Default)]
 pub struct Fetched {
     version: u64,
+    /// The storage of the account, if the server gave it.
+    pub usage: Option<Usage>,
     batches: Vec<Batch>,
     personal: Option<PersonalBatch>,
     /// The notes that other users share with the user, and the notes of the user with members.
@@ -345,9 +385,20 @@ impl Client {
             match status {
                 200 => {
                     report.sent += 1;
-                    report.attachments_sent += self.send_attachments(store, note)?;
+                    if let Ok(WithStorage { storage: Some(u) }) = serde_json::from_slice(&body) {
+                        report.usage = Some(u);
+                    }
+                    if let Err(w) = self.send_attachments(store, note).map(|n| report.attachments_sent += n) {
+                        match w {
+                            Error::Server { status: STATUS_FULL, message } => {
+                                report.full = true;
+                                report.waiting.push(format!("{note}: {message}"));
+                            }
+                            e => return Err(e),
+                        }
+                    }
                 }
-                400..=499 => {
+                STATUS_FULL | 400..=499 => {
                     let r: Refusal = serde_json::from_slice(&body).unwrap_or_default();
                     if matches!(r.error.as_str(), "no_right" | "foreign_item" | "owner_only") {
                         let server = match self.call(None, &format!("/v1/sync/notes/{note}/snapshot"))? {
@@ -359,6 +410,7 @@ impl Client {
                         s.set_read_only(note, true)?;
                         report.refused.push(note);
                     } else {
+                        report.full |= FULL.contains(&r.error.as_str());
                         report.waiting.push(format!("{note}: {}", if r.reason.is_empty() { format!("answer {status}") } else { r.reason }));
                     }
                 }
@@ -391,10 +443,12 @@ impl Client {
         struct Changed {
             version: u64,
             notes: Vec<String>,
+            #[serde(default)]
+            storage: Option<Usage>,
         }
         let list: Changed = serde_json::from_slice(&self.get_ok(&format!("/v1/sync/notes?since={got}"))?)
             .map_err(|e| Error::Server { status: 200, message: format!("a wrong list of notes: {e}") })?;
-        let mut fetched = Fetched { version: list.version, ..Fetched::default() };
+        let mut fetched = Fetched { version: list.version, usage: list.storage, ..Fetched::default() };
         for note in list.notes {
             let bytes = self.get_ok(&format!("/v1/sync/notes/{note}?since={got}"))?;
             fetched.batches.push(Batch::decode(&bytes, MAX_ANSWER as usize)?);
@@ -597,6 +651,7 @@ impl Client {
     pub fn sync(&self, store: &Mutex<Store>) -> Result<Report> {
         let mut report = self.push(store)?;
         let fetched = self.fetch(store)?;
+        report.usage = fetched.usage.or(report.usage);
         report.changed = self.apply(store, fetched)?;
         let (got, missing) = self.get_attachments(store, &report.changed)?;
         report.attachments_got = got;
@@ -604,7 +659,14 @@ impl Client {
         Ok(report)
     }
 
-    /// Sends the attachments of a note that the server does not have. Gives their number.
+    /// The storage of the account on the server.
+    pub fn usage(&self) -> Result<Usage> {
+        let account: WithStorage = serde_json::from_slice(&self.get_ok("/v1/account")?).map_err(|e| Error::Server { status: 200, message: format!("a wrong answer of the account: {e}") })?;
+        account.storage.ok_or_else(|| Error::Server { status: 200, message: "the server gives no storage of the account".into() })
+    }
+
+    /// Sends the attachments of a note that the server does not have. Gives their number. If
+    /// the storage is full, the error is `Error::Server` with status 507.
     pub fn send_attachments(&self, store: &Mutex<Store>, note: ItemId) -> Result<usize> {
         let hashes = lock(store).attachments_of(note)?;
         let mut sent = 0;

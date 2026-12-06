@@ -9,6 +9,8 @@
 //!   that the user owns, a note with the role write, or a new note, which the first batch gives
 //!   to the user. The batches of a note go to the store of its owner.
 //! - The server checks a batch before the merge and refuses it as a whole, with a reason.
+//! - The storage of an account has a limit, and the storage of all accounts together has one
+//!   (F042). The answers of the sync give the use and the limit of the account.
 //! - After a merge, the live channel tells the other connections of the user which note changed.
 
 use crate::accounts::User;
@@ -194,6 +196,19 @@ impl UserStores {
         Ok(store_files(&store_path(&self.dir, user_id)?).iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum())
     }
 
+    /// The bytes of the stores of all users on the disk.
+    pub fn total_size(&self) -> Result<u64> {
+        let mut total = 0;
+        for entry in std::fs::read_dir(self.dir.join(USERS_DIR))? {
+            if let Ok(m) = entry?.metadata()
+                && m.is_file()
+            {
+                total += m.len();
+            }
+        }
+        Ok(total)
+    }
+
     /// Closes the store of a user and removes its files.
     pub fn delete(&self, user_id: &str) -> Result<()> {
         self.open.lock().unwrap_or_else(|e| e.into_inner()).stores.remove(user_id);
@@ -304,6 +319,68 @@ pub fn hub() -> broadcast::Sender<Changed> {
     broadcast::channel(HUB_SIZE).0
 }
 
+// ---------- the storage limits (F042) ----------
+
+/// The storage of an account: the store of its notes and its attachments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// The bytes that the account uses.
+    pub used: u64,
+    /// The limit of the account in bytes.
+    pub limit: u64,
+    /// The bytes that the account can add now: less than `limit - used` if the server is
+    /// near its total limit.
+    pub room: u64,
+}
+
+impl Usage {
+    pub fn json(&self) -> serde_json::Value {
+        json!({ "used": self.used, "limit": self.limit, "room": self.room })
+    }
+}
+
+/// The bytes of the notes and attachments of all accounts.
+pub fn total_used(state: &AppState) -> Result<u64> {
+    Ok(state.stores.total_size()? + state.store.all_attachment_bytes()?)
+}
+
+/// The storage limit of an account: the value of the administrator, else the default.
+pub fn limit_of(state: &AppState, user_id: &str) -> Result<u64> {
+    Ok(state.store.store_limit(user_id)?.unwrap_or(state.config.limits.store_bytes))
+}
+
+/// The storage of an account and the room that it has.
+pub fn usage(state: &AppState, user_id: &str) -> Result<Usage> {
+    let used = state.stores.size(user_id)? + state.store.attachment_bytes(user_id)?;
+    let limit = limit_of(state, user_id)?;
+    let mut room = limit.saturating_sub(used);
+    let total = state.config.limits.total_bytes;
+    if total > 0 {
+        room = room.min(total.saturating_sub(total_used(state)?));
+    }
+    Ok(Usage { used, limit, room })
+}
+
+/// Refuses a change that adds `bytes` to the storage of the owner, if it passes the limit of
+/// the owner or the total limit of the server.
+pub fn check_room(state: &AppState, owner: &str, bytes: u64) -> std::result::Result<(), Refusal> {
+    let used = state.stores.size(owner)? + state.store.attachment_bytes(owner)?;
+    let limit = limit_of(state, owner)?;
+    if used + bytes > limit {
+        let text = crate::admin::size_text;
+        return Err(refuse(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "limit_store",
+            format!("The storage of the account on the server is full: {} of {}. The changes stay on the device until there is room.", text(used), text(limit)),
+        ));
+    }
+    let total = state.config.limits.total_bytes;
+    if total > 0 && total_used(state)? + bytes > total {
+        return Err(refuse(StatusCode::INSUFFICIENT_STORAGE, "limit_server", "The server is full. The changes stay on the device until there is room."));
+    }
+    Ok(())
+}
+
 // ---------- the routes ----------
 
 pub fn routes() -> Router<AppState> {
@@ -412,7 +489,7 @@ async fn changed_notes(State(state): State<AppState>, headers: HeaderMap, Query(
                 own.push(n.to_string());
             }
         }
-        Ok(json!({ "version": version, "notes": own }))
+        Ok(json!({ "version": version, "notes": own, "storage": usage(&state, &b.user.id)?.json() }))
     })
     .await;
     match result {
@@ -477,12 +554,14 @@ async fn upload(State(state): State<AppState>, Extension(client): Extension<Clie
     let path_id = id.clone();
     let result = blocking(move || {
         let note = parse_note(&path_id)?;
-        let batch = Batch::decode(&bytes?, st.config.limits.batch_bytes)?;
-        accept(&st, &user, &author, note, &batch)
+        let bytes = bytes?;
+        let batch = Batch::decode(&bytes, st.config.limits.batch_bytes)?;
+        let report = accept(&st, &user, &author, note, &batch, bytes.len() as u64)?;
+        Ok((report, usage(&st, &user.id)?))
     })
     .await;
     match result {
-        Ok(report) => {
+        Ok((report, storage)) => {
             if report.moves.received + report.states + report.texts > 0
                 && let Ok(note) = ItemId::from_str(&id)
             {
@@ -495,6 +574,7 @@ async fn upload(State(state): State<AppState>, Extension(client): Extension<Clie
                 "skipped": report.moves.skipped,
                 "states": report.states,
                 "texts": report.texts,
+                "storage": storage.json(),
             }))
             .into_response()
         }
@@ -512,8 +592,9 @@ fn ahead(stamp: Stamp, now_ms: u64) -> bool {
     wall_ms(stamp.ts) > now_ms + MAX_AHEAD_MS
 }
 
-/// Checks a batch and merges it in the store of the user. A refusal changes nothing.
-pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: ItemId, batch: &Batch) -> std::result::Result<ImportReport, Refusal> {
+/// Checks a batch of `size` bytes and merges it in the store of the user. A refusal changes
+/// nothing.
+pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: ItemId, batch: &Batch, size: u64) -> std::result::Result<ImportReport, Refusal> {
     if batch.note != note {
         return Err(refuse(StatusCode::BAD_REQUEST, "wrong_note", "the batch is for a different note"));
     }
@@ -544,9 +625,8 @@ pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: 
     if !new.is_empty() && state.store.note_count(&user.id)? + new.len() as u64 > limits.notes_per_account {
         return Err(refuse(StatusCode::FORBIDDEN, "limit_notes", format!("an account has at most {} notes", limits.notes_per_account)));
     }
-    if state.stores.size(&owner)? + state.store.attachment_bytes(&owner)? > limits.store_bytes {
-        return Err(refuse(StatusCode::INSUFFICIENT_STORAGE, "limit_store", format!("the notes of an account have at most {} bytes", limits.store_bytes)));
-    }
+    // The store grows by about the size of the batch.
+    check_room(state, &owner, size)?;
 
     let store = state.stores.get(&owner)?;
     let mut s = lock(&store);

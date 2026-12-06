@@ -59,6 +59,11 @@ impl Store {
         Ok(self.db().query_row("SELECT coalesce(sum(size), 0) FROM attachments WHERE owner = ?1", [owner], |r| r.get::<_, i64>(0))? as u64)
     }
 
+    /// The bytes of the attachments of all owners.
+    pub fn all_attachment_bytes(&self) -> Result<u64> {
+        Ok(self.db().query_row("SELECT coalesce(sum(size), 0) FROM attachments", [], |r| r.get::<_, i64>(0))? as u64)
+    }
+
     fn add_attachment(&self, owner: &str, hash: &str, blob: &str, size: u64) -> Result<()> {
         self.db().execute(
             "INSERT OR IGNORE INTO attachments (owner, hash, blob, size, created_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -179,9 +184,7 @@ async fn upload(State(state): State<AppState>, headers: HeaderMap, UrlPath(hash)
         if q.total > limits.attachment_bytes {
             return Err(refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large", format!("an attachment has at most {} bytes", limits.attachment_bytes)));
         }
-        if state.stores.size(&owner)? + state.store.attachment_bytes(&owner)? + q.total > limits.store_bytes {
-            return Err(refuse(StatusCode::INSUFFICIENT_STORAGE, "limit_store", format!("the notes of an account have at most {} bytes", limits.store_bytes)));
-        }
+        crate::sync::check_room(&state, &owner, q.total)?;
         let key = (owner.clone(), hash.clone());
         let done = {
             let mut uploads = state.uploads.0.lock().unwrap_or_else(|e| e.into_inner());

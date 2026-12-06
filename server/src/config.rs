@@ -82,8 +82,12 @@ pub struct Limits {
     pub batch_bytes: usize,
     /// The notes of one account.
     pub notes_per_account: u64,
-    /// The bytes of the store of one account. A batch to a larger store gets a refusal.
+    /// The bytes of the notes and attachments of one account, if the administrator set no
+    /// other limit for the account. A batch or an attachment that passes it gets a refusal.
     pub store_bytes: u64,
+    /// The bytes of the notes and attachments of all accounts together. 0 means no limit. Set it
+    /// below the size of the volume of the data directory: the volume itself has no limit (F042).
+    pub total_bytes: u64,
     /// The stores of users that stay open at one time.
     pub open_stores: usize,
     /// The largest attachment, in bytes.
@@ -112,6 +116,7 @@ impl Default for Limits {
             batch_bytes: 16 * 1024 * 1024,
             notes_per_account: 100_000,
             store_bytes: 1 << 30,
+            total_bytes: 0,
             open_stores: 64,
             attachment_bytes: 256 * 1024 * 1024,
             part_bytes: 8 * 1024 * 1024,
@@ -204,6 +209,9 @@ impl Config {
         }
         if let Some(v) = get("CHAOZ_SERVER_STORE_BYTES") {
             self.limits.store_bytes = v.parse().map_err(|e| bad("CHAOZ_SERVER_STORE_BYTES", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_TOTAL_BYTES") {
+            self.limits.total_bytes = v.parse().map_err(|e| bad("CHAOZ_SERVER_TOTAL_BYTES", e))?;
         }
         if let Some(v) = get("CHAOZ_SERVER_OPEN_STORES") {
             self.limits.open_stores = v.parse().map_err(|e| bad("CHAOZ_SERVER_OPEN_STORES", e))?;

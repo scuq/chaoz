@@ -35,6 +35,10 @@ final class SyncController {
     private var problemSince: Date?
     private var problem: String?
     private var mustSignIn = false
+    /// True if the storage of the account or of the server is full (F042): changes wait.
+    private var full = false
+    /// The storage of the account on the server, from the last sync.
+    private(set) var usage: SyncUsage?
     private var generation = 0
     private var timer: Timer?
 
@@ -43,10 +47,26 @@ final class SyncController {
     var user: String { client?.user() ?? "" }
     var account: String { client.map { "\($0.user()) at \($0.server())" } ?? "" }
 
-    /// The text for the status line: empty while the sync works or the problem is new.
+    /// The text for the status line: empty while the sync works or the problem is new. A full
+    /// storage shows at once, and a storage that is nearly full shows as a warning.
     var statusText: String {
-        guard let problem, let since = problemSince else { return "" }
-        return mustSignIn || Date().timeIntervalSince(since) >= Self.quietSeconds ? problem : ""
+        if let problem, let since = problemSince, mustSignIn || full || Date().timeIntervalSince(since) >= Self.quietSeconds {
+            return problem
+        }
+        if let usage, usage.near {
+            return "Storage on the server nearly full: \(Self.size(usage.room)) free"
+        }
+        return ""
+    }
+
+    /// The storage of the account as text, for the settings.
+    var usageText: String {
+        guard let usage else { return "" }
+        return "Storage on the server: \(Self.size(usage.used)) of \(Self.size(usage.limit))"
+    }
+
+    static func size(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .binary)
     }
 
     /// Opens the sign-in in the keychain, if there is one, and starts the sync.
@@ -105,6 +125,8 @@ final class SyncController {
         case .success(let (report, fetched)):
             host?.flushEdits()
             do {
+                usage = fetched.usage() ?? report.usage ?? usage
+                full = report.full
                 let changed = try client.apply(store: store, fetched: fetched)
                 if !changed.isEmpty || !report.refused.isEmpty { host?.syncApplied(changed: changed + report.refused) }
                 if !changed.isEmpty {
@@ -113,7 +135,14 @@ final class SyncController {
                         if got > 0 { DispatchQueue.main.async { self.host?.attachmentsArrived() } }
                     }
                 }
-                if let w = report.waiting.first { fail("Sync waits: \(w)") } else { problem = nil; problemSince = nil }
+                if report.full {
+                    fail("The storage on the server is full. The changes stay on this Mac.")
+                } else if let w = report.waiting.first {
+                    fail("Sync waits: \(w)")
+                } else {
+                    problem = nil
+                    problemSince = nil
+                }
             } catch {
                 fail("Sync failed: \(error.localizedDescription)")
             }
@@ -273,6 +302,8 @@ final class SyncController {
         timer?.invalidate()
         problem = nil
         problemSince = nil
+        full = false
+        usage = nil
         host?.flushEdits()
         work.async {
             try? c.signOut(store: store, removeNotes: removeNotes)
@@ -325,7 +356,7 @@ final class AccountRow: NSStackView {
 
     func refresh() {
         server.isHidden = sync.signedIn
-        info.stringValue = sync.signedIn ? "Signed in as \(sync.account)" : info.stringValue
+        info.stringValue = sync.signedIn ? ["Signed in as \(sync.account)", sync.usageText].filter { !$0.isEmpty }.joined(separator: " · ") : info.stringValue
         button.title = sync.signedIn ? "Sign Out…" : "Sign In"
         button.isEnabled = true
     }

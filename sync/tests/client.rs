@@ -490,3 +490,45 @@ async fn an_agent_answers_a_help_request_and_a_restore_takes_its_change_back() {
     assert_eq!(l.lock().unwrap().get(note).unwrap().text, first);
     server.stop().await;
 }
+
+/// F042: a note that the server refuses for a full storage stays on the device, and the next
+/// sync with room sends it. The report gives the use and the limit of the account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_waits_on_the_device_while_the_storage_is_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    account(&server, "alice");
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let (laptop, _) = sign_in(&server, "alice", "Laptop", step).await;
+    let laptop = Arc::new(laptop);
+    let l = Arc::new(Mutex::new(Store::open(dir.path().join("laptop.db")).unwrap()));
+
+    l.lock().unwrap().create(Position::LastIn(ItemId::ROOT), "Plans").unwrap();
+    let r = sync(&laptop, &l).await;
+    assert_eq!((r.sent, r.full), (1, false));
+    let usage = r.usage.expect("the server gives the storage");
+    assert!(usage.used > 0 && usage.limit == 1 << 30 && !usage.near(), "{usage:?}");
+    let c = laptop.clone();
+    let usage = tokio::task::spawn_blocking(move || c.usage()).await.unwrap().unwrap();
+    assert!(usage.used > 0 && usage.limit == 1 << 30, "{usage:?}");
+
+    // The administrator sets the limit to the use: the next note waits, and the sync goes on.
+    assert!(server.state.store.set_store_limit("alice", Some(usage.used)).unwrap());
+    let note = l.lock().unwrap().create(Position::LastIn(ItemId::ROOT), "More plans").unwrap();
+    let r = sync(&laptop, &l).await;
+    assert_eq!((r.sent, r.full, r.waiting.len()), (0, true, 1), "{r:?}");
+    assert!(r.waiting[0].contains("full"), "{r:?}");
+    let full = r.usage.unwrap();
+    assert_eq!(full.limit, usage.used);
+    assert_eq!(full.room, 0);
+    assert!(full.near());
+    assert_eq!(server.state.store.note_owner(note).unwrap(), None);
+    assert_eq!(l.lock().unwrap().get(note).unwrap().text, "More plans", "the note stays on the device");
+
+    // Room again: the next sync sends the note.
+    assert!(server.state.store.set_store_limit("alice", None).unwrap());
+    let r = sync(&laptop, &l).await;
+    assert_eq!((r.sent, r.full, r.waiting.len()), (1, false, 0), "{r:?}");
+    assert!(server.state.store.note_owner(note).unwrap().is_some());
+    server.stop().await;
+}

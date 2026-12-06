@@ -2,10 +2,10 @@
 
 ## BLUF
 
-`chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
-It has TLS on port 8443, accounts with passkeys or passwords, and OAuth 2.1 for devices and agents.
-It keeps the notes and their versions encrypted. Owners share notes, and AI agents use MCP endpoints.
-The pages on `/admin` show the users and their storage, and control the accounts and the registration.
+`chaoz-server` is the server of chaoz for sync, sharing, and MCP endpoints for AI agents.
+It has TLS on port 8443, passkey and password accounts, and OAuth 2.1 for devices and agents.
+It keeps the notes encrypted, with a size limit for each account and a total limit.
+The pages on `/admin` show the users and their storage, and control accounts, limits, and registration.
 Put the server behind a reverse proxy, then sign in on `/admin` with the one-time password.
 
 ## Usage
@@ -115,9 +115,13 @@ The page `/admin` shows each user with these values:
 - Signed in: yes if the user has a browser session, or a connection that was used in the last 15 minutes.
 - The browser sessions and the device and agent connections.
 - The time of the last use of a connection.
-- The storage: the store file of the user and the attachments of the user.
+- The storage: the store file and the attachments of the user, of the limit of the user.
+- The storage limit that the administrator set for the user. Empty: `limits.store_bytes`.
 
-The administrator turns an account off and on, sets the registration, and makes invite links.
+Above the table, the page shows the storage of all users and `limits.total_bytes`.
+The administrator turns an account off and on, sets the storage limit of an account, sets the registration, and makes invite links.
+A storage limit is a number of bytes, or a number with `KiB`, `MiB`, `GiB`, or `TiB`, for example `2 GiB`.
+A lower limit removes no data. The account gets no new data until its storage is under the limit.
 An account that is off has no session and gets no token, as with `account lock`.
 The audit log keeps each action of the administrator.
 
@@ -164,11 +168,30 @@ The server checks each batch before the merge:
 - No time stamp is more than 60 s after the clock of the server.
 - The user can write each note that a move names, and the note that each moved item is in on the server.
 - Each task state and each text change is for an item in a note of the user. A move of the batch can also bring the item.
-- The user has at most `limits.notes_per_account` notes, and the store has at most `limits.store_bytes` bytes.
+- The user has at most `limits.notes_per_account` notes.
+- The storage of the owner, with the batch, stays in the limit of the owner, and the storage of all accounts stays in `limits.total_bytes`.
 
 If one check fails, the server refuses the batch as a whole and changes nothing.
 
-An attachment is a sealed blob of the owner of its note, and the limit of the store of the owner counts it.
+### Storage limits
+
+The storage of an account is its store file and its attachments.
+Its limit is `limits.store_bytes`, or the limit that the administrator sets for the account on `/admin`.
+The total limit `limits.total_bytes` is for the storage of all accounts together, and 0 means no total limit.
+If a batch or an attachment passes the limit of the account, the answer is 507 with the error `limit_store`.
+If it passes the total limit, the answer is 507 with the error `limit_server`, also for an account under its own limit.
+An agent of an MCP endpoint gets the same refusal as a tool error.
+
+The answers of `POST /v1/sync/notes/ID`, `GET /v1/sync/notes`, and `GET /v1/account` have the field `storage`:
+
+    "storage": {"used": 485976, "limit": 1073741824, "room": 1073255848}
+
+`used` and `limit` are the bytes of the account.
+`room` is the bytes that the account can add now. Near the total limit, it is less than `limit` minus `used`.
+A client keeps a refused note on the device and sends it again at the next sync.
+The app and `chaoz sync` show the use, warn when the room is less than a tenth of the limit, and show a full storage.
+
+An attachment is a sealed blob of the owner of its note, and the storage limit of the owner counts it.
 A text refers to an attachment with the address `att:` and the SHA-256 of its bytes.
 A client sends an attachment in parts after the batch of its note, and gets it in parts.
 The server keeps the parts in memory until the last part, so no part is on the disk in plain text.
@@ -278,10 +301,10 @@ The audit log gets the entry `mcp_call` for each call of a tool, with the endpoi
 | `GET /v1/info` | The name, the version, the public address, the HTTP version, and the client address as the server sees it |
 | `GET /v1/live` | The live channel as a WebSocket: a hello message, then a ping at each heartbeat. With a token, also `{"type":"note","note":ID,"version":N}` and `{"type":"personal","version":N}` for the changes of other connections |
 | `GET /v1/live/events` | The live channel as server-sent events: a hello event, then a comment at each heartbeat. With a token, also `change` events with the same JSON |
-| `GET /v1/sync/notes?since=N` | `{"version":N,"notes":[ID...]}`: the notes of the user that changed after the version `N` of the store of the user |
+| `GET /v1/sync/notes?since=N` | `{"version":N,"notes":[ID...],"storage":STORAGE}`: the notes of the user that changed after the version `N` of the store of the user |
 | `GET /v1/sync/notes/ID?since=N` | The batch of one note with the changes after the version `N` |
 | `GET /v1/sync/notes/ID/snapshot` | The note as it is now, as a batch |
-| `POST /v1/sync/notes/ID` | Merges the batch of one note. The answer has the new version and the number of changes. A refusal has the status 400, 403, 413, 422, or 507 |
+| `POST /v1/sync/notes/ID` | Merges the batch of one note. The answer has the new version, the number of changes, and `storage`. A refusal has the status 400, 403, 413, 422, or 507 |
 | `PUT /v1/sync/attachments/HASH?note=ID&offset=N&total=N` | One part of an attachment of a note that the user can write. The first part has the offset 0. After the last part the server checks the SHA-256 and seals the bytes |
 | `GET /v1/sync/attachments/HASH?note=ID&offset=N&length=N` | A part of an attachment, with its size in the header `x-chaoz-total`. The length 0 gives only the header. The note must be readable for the user and must refer to the attachment |
 | `GET /v1/sync/notes/ID/versions` | `{"versions":[{"seq":N,"at_ms":N,"author":TEXT,"agent":BOOL,"summary":TEXT}...]}`: the versions of the note, the newest first |
@@ -302,11 +325,11 @@ The audit log gets the entry `mcp_call` for each call of a tool, with the endpoi
 | `GET /.well-known/oauth-protected-resource/mcp/ID` | The metadata of the endpoint as a resource (RFC 9728) |
 | `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
 | `POST /v1/sync/personal` | Merges a personal batch |
-| `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
+| `GET /v1/account` | The name of the account, the connection of the access token, and `storage`. With no valid token: 401 and the address of the metadata |
 | `GET /register`, `GET /login`, `GET /account` | The pages to make an account, to sign in, and to see the account |
 | `GET /admin/login`, `POST /admin/login`, `POST /admin/setup` | The sign-in of the admin account, and its first setup with a new password and TOTP |
-| `GET /admin` | The users with their state, sessions, connections, last activity, and storage, and the registration |
-| `POST /admin/users/state`, `POST /admin/registration`, `POST /admin/invite`, `POST /admin/logout` | The actions of the administrator: an account on or off, the registration, an invite link, and the sign-out |
+| `GET /admin` | The users with their state, sessions, connections, last activity, storage, and storage limit, the total storage, and the registration |
+| `POST /admin/users/state`, `POST /admin/users/limit`, `POST /admin/registration`, `POST /admin/invite`, `POST /admin/logout` | The actions of the administrator: an account on or off, the storage limit of an account, the registration, an invite link, and the sign-out |
 | `GET /.well-known/oauth-authorization-server` | The metadata of the authorization server (RFC 8414) |
 | `GET /.well-known/oauth-protected-resource` | The metadata of the resource (RFC 9728) |
 | `POST /oauth/register` | The registration of a client (RFC 7591). A client has no secret |
@@ -336,7 +359,8 @@ The environment wins.
 | `limits.requests_per_minute` | `CHAOZ_SERVER_REQUESTS_PER_MINUTE` | 600 | The requests of one client address in one minute. 0 is no limit |
 | `limits.batch_bytes` | `CHAOZ_SERVER_BATCH_BYTES` | 16777216 | The largest batch of one note |
 | `limits.notes_per_account` | `CHAOZ_SERVER_NOTES_PER_ACCOUNT` | 100000 | The notes of one account |
-| `limits.store_bytes` | `CHAOZ_SERVER_STORE_BYTES` | 1073741824 | The size of the store of one account. A larger store takes no batch |
+| `limits.store_bytes` | `CHAOZ_SERVER_STORE_BYTES` | 1073741824 | The storage limit of an account with no limit of its own: the store and the attachments |
+| `limits.total_bytes` | `CHAOZ_SERVER_TOTAL_BYTES` | 0 | The storage limit of all accounts together. 0 is no limit. Set it below the size of the volume of the data directory |
 | `limits.attachment_bytes` | `CHAOZ_SERVER_ATTACHMENT_BYTES` | 268435456 | The size of one attachment |
 | `limits.part_bytes` | none | 8388608 | The largest part of an attachment in one request |
 | `limits.version_days` | `CHAOZ_SERVER_VERSION_DAYS` | 30 | The days that the server keeps each version of a note. After that, it keeps one version for each day |
@@ -548,6 +572,8 @@ You cannot undo it. If the user can change their mind, make a backup first.
 - With `registration = "open"`, the registration page shows if a name is taken.
 - The one-time password of the admin account is in the log of the container until the first sign-in. Sign in on `/admin` soon after the first start.
 - The lockout of `/admin` counts the client address. With no `trusted_proxies`, the proxy is the address of all clients, and wrong sign-ins of one client lock out all of them. A lockout does not close the pages of the users.
+- The server measures the storage on the disk. A store file does not get smaller when the user removes notes, so a removal gives no room. Give the account a higher limit.
+- The total limit does not count the central database, the certificate, and the extra bytes of the sealed attachments. Set `limits.total_bytes` 10 percent lower than the volume, or more.
 - An attacker on the address of the administrator can lock the administrator out for `limits.admin_lockout_seconds`. Use `admin_allow`, or wait, or run `admin reset` on the server, which does not end a lockout.
 - A person who knows the name of an account can make its owner wait, 15 minutes at most for each try. A passkey sign-in has no delay for a name.
 - With no `trusted_proxies`, all users behind the proxy have one address and one delay.

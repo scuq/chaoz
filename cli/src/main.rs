@@ -149,7 +149,8 @@ fn tls() -> Res<chaoz_sync::Tls> {
 fn print_report(cli: &Cli, r: &chaoz_sync::Report) {
     if cli.json {
         let ids = |v: &[ItemId]| v.iter().map(|i| i.to_string()).collect::<Vec<_>>();
-        println!("{}", json!({ "sent": r.sent, "changed": ids(&r.changed), "refused": ids(&r.refused), "waiting": r.waiting }));
+        let storage = r.usage.map(|u| json!({ "used": u.used, "limit": u.limit, "room": u.room }));
+        println!("{}", json!({ "sent": r.sent, "changed": ids(&r.changed), "refused": ids(&r.refused), "waiting": r.waiting, "full": r.full, "storage": storage }));
         return;
     }
     println!("sent: {}, changed: {}", r.sent, r.changed.len());
@@ -159,6 +160,26 @@ fn print_report(cli: &Cli, r: &chaoz_sync::Report) {
     for w in &r.waiting {
         println!("waits: {w}");
     }
+    if let Some(u) = r.usage {
+        println!("storage: {} of {}", size_text(u.used), size_text(u.limit));
+        if r.full {
+            eprintln!("chaoz: the storage on the server is full. The changes stay on this device and go at a later sync.");
+        } else if u.near() {
+            eprintln!("chaoz: the storage on the server is nearly full: {} free.", size_text(u.room));
+        }
+    }
+}
+
+/// Bytes as text for people: B, KiB, MiB, or GiB.
+fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut v = bytes as f64;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", UNITS[unit]) }
 }
 
 /// The commands of sync (F031).

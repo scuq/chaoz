@@ -195,7 +195,8 @@ async fn the_administrator_sees_users_turns_them_off_and_opens_the_registration(
     assert!(page.contains("2 users"), "{page}");
     let row = between(&page, "<tr data-user=\"alice\">", "</tr>");
     assert!(row.contains("<td>on</td><td>yes</td><td>1</td>"), "alice is on and signed in with one session: {row}");
-    assert!(row.contains("<td class=\"num\">") && row.contains(" B</td>"), "{row}");
+    assert!(row.contains("<td class=\"num\">") && row.contains(" B of 1.0 GiB</td>"), "the use against the default limit: {row}");
+    assert!(page.contains("Storage of all users: ") && page.contains("with no total limit"), "{page}");
     let row = between(&page, "<tr data-user=\"bob\">", "</tr>");
     assert!(row.contains("<td>on</td><td>no</td><td>0</td>"), "{row}");
     assert!(!page.contains("data-user=\"admin\""), "the admin account is not in the list");
@@ -214,6 +215,22 @@ async fn the_administrator_sees_users_turns_them_off_and_opens_the_registration(
     assert_eq!(user_login(&server, &alice, "alice", USER_PASSWORD, &next).await.status(), 303);
     let res = admin.post(url(&server, "/admin/users/state")).form(&[("csrf", token.as_str()), ("name", "admin"), ("state", "off")]).send().await?;
     assert_eq!(res.status(), 404, "the admin account cannot turn itself off");
+
+    // The storage limit of one account (F042): a size, the default again, and a wrong text.
+    let limit = |name: &'static str, value: &'static str| {
+        let (admin, token, server_url) = (admin.clone(), token.clone(), url(&server, "/admin/users/limit"));
+        async move { admin.post(server_url).form(&[("csrf", token.as_str()), ("name", name), ("limit", value)]).send().await.unwrap().status().as_u16() }
+    };
+    assert_eq!(limit("alice", "2 GiB").await, 303);
+    let alice_id = server.state.store.users()?.into_iter().find(|u| u.name == "alice").unwrap().id;
+    assert_eq!(server.state.store.store_limit(&alice_id)?, Some(2 << 30));
+    let page = admin.get(url(&server, "/admin")).send().await?.text().await?;
+    let row = between(&page, "<tr data-user=\"alice\">", "</tr>");
+    assert!(row.contains(" of 2.0 GiB</td>") && row.contains("value=\"2.0 GiB\""), "{row}");
+    assert_eq!(limit("alice", "lots").await, 400);
+    assert_eq!(limit("admin", "1 GiB").await, 404, "the admin account has no notes");
+    assert_eq!(limit("alice", "").await, 303);
+    assert_eq!(server.state.store.store_limit(&alice_id)?, None);
 
     // The registration: an invite is necessary, then the administrator opens it.
     let visitor = browser(&server);
@@ -247,7 +264,7 @@ async fn the_administrator_sees_users_turns_them_off_and_opens_the_registration(
     assert_eq!(server.state.registration()?, Registration::Closed);
 
     let log = server.state.store.audit_log(100)?;
-    for action in ["account_locked", "account_unlocked", "registration_set", "invite_made"] {
+    for action in ["account_locked", "account_unlocked", "store_limit_set", "registration_set", "invite_made"] {
         assert!(log.iter().any(|e| e.action == action), "no {action} in the audit log");
     }
     server.stop().await;

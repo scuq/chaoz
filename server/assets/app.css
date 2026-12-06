@@ -21,3 +21,6 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
 main:has(table.wide) { max-width: 72rem; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
 select { display: block; font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 6px; }
+form.inline { display: flex; gap: 0.25rem; }
+form.inline input:not([type=hidden]) { width: 7rem; padding: 0.3rem; }
+form.inline button { padding: 0.3rem 0.6rem; }

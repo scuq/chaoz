@@ -1,6 +1,6 @@
 //! The pages of the administrator on /admin (ADR-033): the users with their sessions, their
 //! last activity, and their storage, accounts that the administrator turns off and on, the
-//! registration, and invites.
+//! storage limit of each account (F042), the registration, and invites.
 //!
 //! The admin account has its own cookie, which ends after 30 minutes and goes only to requests
 //! from this site. Each request to /admin passes three checks first: the list of permitted
@@ -43,6 +43,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/admin/setup", post(setup))
         .route("/admin/logout", post(logout))
         .route("/admin/users/state", post(user_state))
+        .route("/admin/users/limit", post(user_limit))
         .route("/admin/registration", post(registration))
         .route("/admin/invite", post(invite))
         .route_layer(middleware::from_fn_with_state(state, guard))
@@ -296,6 +297,8 @@ pub struct UserRow {
     pub connections: i64,
     /// The last use of a connection, in ms. 0: never.
     pub last_used_ms: i64,
+    /// The storage limit that the administrator set, in bytes. None: the default.
+    pub store_limit: Option<u64>,
 }
 
 impl Store {
@@ -306,7 +309,8 @@ impl Store {
             "SELECT u.name, u.id, u.locked, u.created_ms,
                 (SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_ms > ?1),
                 (SELECT count(*) FROM grants g WHERE g.user_id = u.id AND g.revoked_ms IS NULL),
-                (SELECT coalesce(max(g.last_used_ms), 0) FROM grants g WHERE g.user_id = u.id)
+                (SELECT coalesce(max(g.last_used_ms), 0) FROM grants g WHERE g.user_id = u.id),
+                u.store_bytes
              FROM users u WHERE u.admin = 0 ORDER BY u.name",
         )?;
         let rows = q.query_map(params![now_ms()], |r| {
@@ -318,6 +322,7 @@ impl Store {
                 sessions: r.get(4)?,
                 connections: r.get(5)?,
                 last_used_ms: r.get(6)?,
+                store_limit: r.get::<_, Option<i64>>(7)?.map(|b| b.max(0) as u64),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -336,6 +341,26 @@ pub fn size_text(bytes: u64) -> String {
     if unit == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", UNITS[unit]) }
 }
 
+/// A size that the administrator types: a number of bytes, or a number with B, KiB, MiB, GiB,
+/// or TiB. The space before the unit, the case, and KB, MB, GB, and TB for the binary units
+/// are free. None for text that is not a size.
+pub fn parse_size(text: &str) -> Option<u64> {
+    let t = text.trim();
+    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
+    let (number, unit) = (t[..split].trim(), t[split..].trim().to_ascii_lowercase());
+    let shift = match unit.as_str() {
+        "" | "b" => 0,
+        "k" | "kb" | "kib" => 10,
+        "m" | "mb" | "mib" => 20,
+        "g" | "gb" | "gib" => 30,
+        "t" | "tb" | "tib" => 40,
+        _ => return None,
+    };
+    let value: f64 = number.parse().ok()?;
+    let bytes = value * (1u64 << shift) as f64;
+    (value.is_finite() && value >= 0.0 && bytes < u64::MAX as f64).then_some(bytes.round() as u64)
+}
+
 async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
     let Some(s) = session(&state, &headers)? else {
         return Ok(see_other("/admin/login"));
@@ -348,15 +373,17 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
         .map(|r| format!("<option value=\"{v}\"{sel}>{v}</option>", v = r.as_str(), sel = if *r == current { " selected" } else { "" }))
         .collect();
     let users = state.store.admin_users()?;
-    let mut total = 0u64;
+    let default_limit = state.config.limits.store_bytes;
     let mut rows = String::new();
     for u in &users {
         let bytes = state.stores.size(&u.id)? + state.store.attachment_bytes(&u.id)?;
-        total += bytes;
+        let limit = u.store_limit.unwrap_or(default_limit);
         let active = u.sessions > 0 || (u.last_used_ms > 0 && now - u.last_used_ms < ACTIVE_MS);
         let (label, value, button) = if u.locked { ("off", "on", "Turn on") } else { ("on", "off", "Turn off") };
         rows.push_str(&format!(
-            "<tr data-user=\"{name}\"><td>{name}</td><td>{label}</td><td>{active}</td><td>{sessions}</td><td>{connections}</td><td>{last}</td><td class=\"num\">{size}</td><td>{created}</td>\
+            "<tr data-user=\"{name}\"><td>{name}</td><td>{label}</td><td>{active}</td><td>{sessions}</td><td>{connections}</td><td>{last}</td><td class=\"num\">{size} of {limit}</td>\
+<td><form method=\"post\" action=\"/admin/users/limit\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"{name}\">\
+<input name=\"limit\" value=\"{set}\" placeholder=\"default\" size=\"8\" aria-label=\"Storage limit of {name}\"><button>Set</button></form></td><td>{created}</td>\
 <td><form method=\"post\" action=\"/admin/users/state\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"{name}\">\
 <input type=\"hidden\" name=\"state\" value=\"{value}\"><button>{button}</button></form></td></tr>\n",
             name = esc(&u.name),
@@ -365,6 +392,8 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
             connections = u.connections,
             last = if u.last_used_ms > 0 { web::time_text(u.last_used_ms) } else { "never".into() },
             size = size_text(bytes),
+            limit = size_text(limit),
+            set = u.store_limit.map(size_text).unwrap_or_default(),
             created = web::time_text(u.created_ms),
         ));
     }
@@ -378,12 +407,17 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
 <p><button>Save</button></p></form>
 <form method=\"post\" action=\"/admin/invite\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button>Make an invite link</button></form>
 <h2>Users</h2>
-<p>{count} users, {total} in all. Signed in: a browser session, or a connection used in the last 15 minutes.</p>
-<table class=\"wide\"><thead><tr><th>Name</th><th>Account</th><th>Signed in</th><th>Sessions</th><th>Connections</th><th>Last connection</th><th>Storage</th><th>Created</th><th></th></tr></thead>
+<p id=\"total\">{count} users. Storage of all users: {total}.</p>
+<p>Signed in: a browser session, or a connection used in the last 15 minutes. Limit: the storage limit of the account, for example 2 GiB. Empty: the default, {default}.</p>
+<table class=\"wide\"><thead><tr><th>Name</th><th>Account</th><th>Signed in</th><th>Sessions</th><th>Connections</th><th>Last connection</th><th>Storage</th><th>Limit</th><th>Created</th><th></th></tr></thead>
 <tbody>
 {rows}</tbody></table>",
         count = users.len(),
-        total = size_text(total),
+        total = match (crate::sync::total_used(&state)?, state.config.limits.total_bytes) {
+            (used, 0) => format!("{}, with no total limit", size_text(used)),
+            (used, max) => format!("{} of {}", size_text(used), size_text(max)),
+        },
+        default = size_text(default_limit),
     );
     Ok(page(StatusCode::OK, "Administration", &body))
 }
@@ -411,6 +445,32 @@ async fn user_state(State(state): State<AppState>, Extension(addr): Extension<Cl
     }
     let action = if locked { "account_locked" } else { "account_unlocked" };
     state.store.audit(&f.name, &addr.0.to_string(), action, "by the administrator")?;
+    Ok(see_other("/admin"))
+}
+
+#[derive(Deserialize)]
+struct LimitForm {
+    csrf: String,
+    name: String,
+    limit: String,
+}
+
+async fn user_limit(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(f): Form<LimitForm>) -> Web {
+    if let Err(res) = form_session(&state, &headers, &f.csrf)? {
+        return Ok(res);
+    }
+    let limit = match f.limit.trim() {
+        "" | "default" => None,
+        text => match parse_size(text) {
+            Some(b) => Some(b),
+            None => return Ok(message(StatusCode::BAD_REQUEST, "The request is not valid", "The limit must be a size, for example 500 MiB or 2 GiB, or empty for the default.")),
+        },
+    };
+    if !state.store.set_store_limit(&f.name, limit)? {
+        return Ok(message(StatusCode::NOT_FOUND, "No such user", "No user has this name."));
+    }
+    let detail = limit.map_or_else(|| "default".to_string(), |b| format!("{b} bytes"));
+    state.store.audit(&f.name, &addr.0.to_string(), "store_limit_set", &detail)?;
     Ok(see_other("/admin"))
 }
 
@@ -459,5 +519,18 @@ mod tests {
         assert_eq!(size_text(1023), "1023 B");
         assert_eq!(size_text(1536), "1.5 KiB");
         assert_eq!(size_text(5 << 30), "5.0 GiB");
+    }
+
+    #[test]
+    fn sizes_that_the_administrator_types() {
+        assert_eq!(parse_size("1048576"), Some(1 << 20));
+        assert_eq!(parse_size("2 GiB"), Some(2 << 30));
+        assert_eq!(parse_size("500MiB"), Some(500 << 20));
+        assert_eq!(parse_size("1.5 gb"), Some(3 << 29));
+        assert_eq!(parse_size(" 10 k "), Some(10 << 10));
+        assert_eq!(parse_size(&size_text(3 << 30)), Some(3 << 30));
+        for bad in ["", "GiB", "-1 GiB", "2 PB", "two", "1e400"] {
+            assert_eq!(parse_size(bad), None, "{bad}");
+        }
     }
 }

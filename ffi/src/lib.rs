@@ -852,6 +852,37 @@ pub struct SyncReport {
     pub refused: Vec<String>,
     /// Why some changes wait for the next sync.
     pub waiting: Vec<String>,
+    /// True if the storage of the account or of the server is full: the changes wait.
+    pub full: bool,
+    /// The storage of the account after the push, if the server gave it.
+    pub usage: Option<SyncUsage>,
+}
+
+/// The storage of the account on the server (F042).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct SyncUsage {
+    /// The bytes that the notes and attachments of the account use.
+    pub used: u64,
+    /// The limit of the account in bytes.
+    pub limit: u64,
+    /// The bytes that the account can add now.
+    pub room: u64,
+    /// True if the room is less than a tenth of the limit.
+    pub near: bool,
+}
+
+impl From<chaoz_sync::Usage> for SyncUsage {
+    fn from(u: chaoz_sync::Usage) -> Self {
+        SyncUsage { used: u.used, limit: u.limit, room: u.room, near: u.near() }
+    }
+}
+
+#[uniffi::export]
+impl SyncFetched {
+    /// The storage of the account that the server gave with the changes.
+    pub fn usage(&self) -> Option<SyncUsage> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.usage).map(SyncUsage::from)
+    }
 }
 
 fn vault() -> Arc<dyn chaoz_sync::Vault> {
@@ -926,7 +957,14 @@ impl SyncClient {
             sent: r.sent as u32,
             refused: r.refused.iter().map(|n| n.to_string()).collect(),
             waiting: r.waiting,
+            full: r.full,
+            usage: r.usage.map(SyncUsage::from),
         })
+    }
+
+    /// The storage of the account on the server.
+    pub fn usage(&self) -> Result<SyncUsage> {
+        Ok(self.client.usage()?.into())
     }
 
     /// Gets the changes of the server. The store does not change.

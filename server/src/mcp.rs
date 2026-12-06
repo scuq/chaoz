@@ -725,6 +725,7 @@ impl Backend for ServerBackend {
         if !can_write(&self.state, &self.user.id, note, &owner)? {
             return Err(chaoz_mcp::Error::Denied("the user can only read this note".into()));
         }
+        crate::sync::check_room(&self.state, &owner, 0).map_err(|r| chaoz_mcp::Error::Denied(r.reason))?;
         let store = self.store_of(&owner)?;
         let (result, version) = {
             let mut s = lock(&store);
@@ -749,6 +750,7 @@ impl Backend for ServerBackend {
         if self.state.store.note_count(&self.user.id).map_err(other)? >= limits.notes_per_account {
             return Err(chaoz_mcp::Error::Denied(format!("an account has at most {} notes", limits.notes_per_account)));
         }
+        crate::sync::check_room(&self.state, &self.user.id, text.len() as u64).map_err(|r| chaoz_mcp::Error::Denied(r.reason))?;
         let store = self.store_of(&self.user.id)?;
         let (id, version) = {
             let mut s = lock(&store);

@@ -1,6 +1,6 @@
 [package]
 name = "chaoz-sync"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 description = "The sync client of chaoz: sign-in through the browser and the sync of note batches with the server (F031)."

@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS users (
     totp_secret BLOB,
     totp_step INTEGER NOT NULL DEFAULT 0,
     created_ms INTEGER NOT NULL,
-    must_change INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+    must_change INTEGER NOT NULL DEFAULT 0,
+    store_bytes INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS passkeys (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -52,6 +53,10 @@ pub fn migrate(db: &Connection) -> Result<()> {
     let has: bool = db.query_row("SELECT count(*) FROM pragma_table_info('users') WHERE name = 'must_change'", [], |r| r.get::<_, i64>(0))? > 0;
     if !has {
         db.execute_batch("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    let has: bool = db.query_row("SELECT count(*) FROM pragma_table_info('users') WHERE name = 'store_bytes'", [], |r| r.get::<_, i64>(0))? > 0;
+    if !has {
+        db.execute_batch("ALTER TABLE users ADD COLUMN store_bytes INTEGER;")?;
     }
     // ADR-033: the first user was the administrator. Only the admin account is now.
     db.execute("UPDATE users SET admin = 0 WHERE admin = 1 AND name != ?1", [ADMIN_NAME])?;
@@ -312,6 +317,20 @@ impl Store {
 
     /// Locks or opens an account. A locked account has no session and gets no token. False if
     /// there is no such account.
+    /// The storage limit that the administrator set for an account, in bytes. None: the
+    /// default of the configuration.
+    pub fn store_limit(&self, user_id: &str) -> Result<Option<u64>> {
+        let v: Option<Option<i64>> = self.db().query_row("SELECT store_bytes FROM users WHERE id = ?1", [user_id], |r| r.get(0)).optional()?;
+        Ok(v.flatten().map(|b| b.max(0) as u64))
+    }
+
+    /// Sets the storage limit of an account, or with None the default. False if no user with no
+    /// admin right has the name.
+    pub fn set_store_limit(&self, name: &str, bytes: Option<u64>) -> Result<bool> {
+        let bytes = bytes.map(|b| i64::try_from(b).unwrap_or(i64::MAX));
+        Ok(self.db().execute("UPDATE users SET store_bytes = ?1 WHERE name = ?2 AND admin = 0", params![bytes, name])? > 0)
+    }
+
     pub fn set_locked(&self, name: &str, locked: bool) -> Result<bool> {
         let db = self.db();
         let n = db.execute("UPDATE users SET locked = ?1 WHERE name = ?2 AND admin = 0", params![locked, name])?;
