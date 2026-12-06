@@ -14,7 +14,7 @@ const arg = (n, d) => {
 };
 const items = arg("--items", "1000000");
 const defaultPort = Number(arg("--port", "8765"));
-const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".md": "text/plain; charset=utf-8" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".md": "text/plain; charset=utf-8" };
 
 /// `onResult` gets each result that a page sends by itself, and returns the next address for
 /// that page or nothing. For a browser that no tool can control (run-safari.mjs).

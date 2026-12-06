@@ -1,6 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>chaoz spike: the core in a browser</title>
+<!-- For a measurement in an installed web app (F049). -->
+<link rel="manifest" href="/manifest.webmanifest">
 <pre id="log"></pre>
 <script type="module">
   // The page only starts the worker and shows its messages: the store never runs on this thread.
@@ -45,7 +47,8 @@
     worker.terminate();
     const before = await navigator.storage.persisted();
     const granted = await navigator.storage.persist();
-    window.__result = { mode: "persist", before, granted, standalone: matchMedia("(display-mode: standalone)").matches, agent: navigator.userAgent };
+    const est = await navigator.storage.estimate();
+    window.__result = { mode: "persist", installed: q.has("installed"), before, granted, standalone: matchMedia("(display-mode: standalone)").matches, navigatorStandalone: navigator.standalone, quota_mb: Math.round(est.quota / 1e6), agent: navigator.userAgent };
     log(JSON.stringify(window.__result));
     send(window.__result);
   } else if (q.get("mode") === "clean") {
