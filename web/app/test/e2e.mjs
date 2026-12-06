@@ -117,20 +117,19 @@ for (const name of names) {
     await page.evaluate(() => chaoz.refresh());
     assert.deepEqual(await titles(page), ["Trip to Lisbon", "Groceries", "Reading list"]);
     assert.equal(await page.locator(".list li p").first().textContent(), "Flight on Friday at 07:40, hotel near the river. To pack Passport Charger and adapter See also Reading list. #travel #2027");
-    // The list shows each change at once, and the first note stays selected while notes come.
-    assert.equal(await page.locator(".list li.selected strong").textContent(), "Reading list");
-    assert.equal(await page.locator(".note .body").textContent(), notes[0]);
+    assert.equal(await page.locator(".list li.selected strong").textContent(), "Trip to Lisbon");
+    assert.equal(await page.evaluate(() => chaoz.text()), notes[2]);
     step("the list shows the notes with title and preview, the newest first, and the text of the selected note");
 
     await page.locator(".list li", { hasText: "Groceries" }).click();
     // The text comes from the worker, after the click.
-    await page.waitForFunction((t) => document.querySelector(".note .body")?.textContent === t, notes[1]);
+    await page.waitForFunction((t) => chaoz.text() === t, notes[1]);
     await page.locator(".list ul").focus();
     await page.keyboard.press("ArrowDown");
-    await page.waitForFunction((t) => document.querySelector(".note .body")?.textContent === t, notes[0]);
+    await page.waitForFunction((t) => chaoz.text() === t, notes[0]);
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
-    await page.waitForFunction((t) => document.querySelector(".note .body")?.textContent === t, notes[2]);
+    await page.waitForFunction((t) => chaoz.text() === t, notes[2]);
     step("a click and the keys Up and Down select a note");
 
     assert.deepEqual(await page.locator(".sidebar ul").nth(1).locator("button").allTextContents().then((t) => t.map((x) => x.replace("#", "").trim())), ["2027", "books", "home", "travel"]);
@@ -241,7 +240,7 @@ for (const name of names) {
       await thumb.waitFor();
       assert.equal(await thumb.evaluate((i) => i.decode().then(() => `${i.naturalWidth}x${i.naturalHeight}`)), "1x1");
       await p.locator(".list li", { hasText: "A note with an image" }).click();
-      const image = p.locator(".note .images img");
+      const image = p.locator(".note .cz-image img");
       await image.waitFor();
       assert.equal(await image.evaluate((i) => i.decode().then(() => i.naturalWidth)), 1);
     }
@@ -257,11 +256,131 @@ for (const name of names) {
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("an attachment is one file with its hash as the name, the same bytes give the same attachment, and both tabs show the image in the list and in the note");
 
+    // The editor (F053): the styles of the app, typing that saves, a new note, hidden Markdown
+    // characters, and images in the text.
+    await page.locator(".list li", { hasText: "Trip to Lisbon" }).click();
+    await page.waitForFunction((t) => chaoz.text() === t, notes[2]);
+    const look = await page.evaluate(() => {
+      const one = (sel) => document.querySelector(`.cm-content ${sel}`);
+      const css = (sel, prop) => one(sel) && getComputedStyle(one(sel))[prop];
+      // The color of the first character of the note: the "#" of the heading.
+      const first = document.createTreeWalker(one(".cm-line"), NodeFilter.SHOW_TEXT).nextNode();
+      return {
+        heading: one(".cz-heading1")?.textContent,
+        size: css(".cz-heading1", "fontSize"),
+        strong: css(".cz-strong", "fontWeight"),
+        mark: getComputedStyle(first.parentElement).color,
+        done: css(".cz-doneText", "textDecorationLine"),
+        tags: [...document.querySelectorAll(".cm-content .cz-tag")].map((e) => e.textContent),
+        family: css(".cm-line", "fontFamily"),
+        width: one(".cm-line").getBoundingClientRect().width,
+      };
+    });
+    assert.deepEqual({ ...look, family: look.family.includes("IBM Plex Sans"), width: look.width <= 16 * 36 }, { heading: "# Trip to Lisbon", size: "30.4px", strong: "700", mark: "rgb(74, 74, 74)", done: "line-through", tags: ["#travel", "#2027"], family: true, width: true });
+    step("the editor shows a note with the type scale, the fonts, and the colors of the app");
+
+    await page.keyboard.press("Alt+n");
+    await page.waitForFunction(() => chaoz.text() === "" && document.activeElement?.classList.contains("cm-content"));
+    const typed = "# Fresh note\n\nBody with **bold** text.";
+    await page.keyboard.type(typed);
+    await page.evaluate(() => chaoz.idle());
+    await page.waitForFunction(() => chaoz.rows()[0] === "Fresh note");
+    const fresh = await page.evaluate(async () => {
+      const id = (await chaoz.call("notes", { limit: 1 }))[0].id;
+      return { id, stored: await chaoz.call("text", id), shown: chaoz.text() };
+    });
+    assert.deepEqual([fresh.stored, fresh.shown], [typed, typed]);
+    step("Alt+N makes a note, each key saves, and the list shows the new title");
+
+    const lineTexts = () => page.evaluate(() => [...chaoz.view().contentDOM.querySelectorAll(".cm-line")].map((l) => l.textContent));
+    await page.keyboard.press("Alt+h");
+    await page.waitForFunction(() => chaoz.view().contentDOM.querySelector(".cm-line").textContent === "Fresh note");
+    // The line of the cursor shows its characters, the other lines do not.
+    assert.deepEqual(await lineTexts(), ["Fresh note", "", "Body with **bold** text."]);
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.waitForFunction(() => chaoz.view().contentDOM.querySelector(".cm-line").textContent === "# Fresh note");
+    assert.deepEqual(await lineTexts(), ["# Fresh note", "", "Body with bold text."]);
+    assert.equal(await page.evaluate(() => chaoz.text()), typed);
+    await page.reload();
+    await ready(page);
+    assert.equal(await page.locator(".note .option").textContent().then((t) => t.trim()), "Markdown hidden");
+    await page.keyboard.press("Alt+h");
+    await page.waitForFunction(() => document.querySelector(".note .option")?.textContent.trim() === "Markdown shown");
+    step("Alt+H hides the Markdown characters outside the line of the cursor, the text stays the same, and the option stays after a reload");
+
+    // A pasted image becomes an attachment, and its address goes into the text.
+    await page.evaluate((id) => chaoz.select(id), fresh.id);
+    await page.waitForFunction((t) => chaoz.text() === t, typed);
+    const way = await page.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], "dot.png", { type: "image/png" }));
+      const v = chaoz.view();
+      v.focus();
+      v.dispatch({ selection: { anchor: v.state.doc.length } });
+      const before = chaoz.text();
+      const waitFor = async () => {
+        for (let i = 0; i < 40 && chaoz.text() === before; i++) await new Promise((r) => setTimeout(r, 50));
+        return chaoz.text() !== before;
+      };
+      try {
+        v.contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        if (await waitFor()) return "paste";
+      } catch {}
+      // A browser that gives a test no clipboard data: the same file as a drop.
+      const box = v.contentDOM.getBoundingClientRect();
+      v.contentDOM.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true, clientX: box.right - 30, clientY: box.bottom - 60 }));
+      return (await waitFor()) ? "drop" : "none";
+    }, png);
+    assert.notEqual(way, "none");
+    assert.ok((await page.evaluate(() => chaoz.text())).includes(`![dot.png](att:${made.a.hash})`));
+    const inText = page.locator(".note .cz-image img");
+    await inText.waitFor();
+    assert.equal(await inText.evaluate((i) => i.decode().then(() => i.naturalWidth)), 1);
+    await page.evaluate(() => chaoz.idle());
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), fresh.id), await page.evaluate(() => chaoz.text()));
+    step(`an image from a ${way} becomes an attachment, shows under its line, and its address is in the saved text`);
+
+    // Two tabs edit: the text of one shows in the other, and no text is lost when the tab with
+    // the store closes during typing.
+    const writer = await open();
+    await writer.evaluate((id) => chaoz.select(id), fresh.id);
+    const end = (p) => p.evaluate(() => (chaoz.view().focus(), chaoz.view().dispatch({ selection: { anchor: chaoz.view().state.doc.length } })));
+    await end(writer);
+    await writer.keyboard.type(" From the other tab.");
+    await writer.evaluate(() => chaoz.idle());
+    await page.waitForFunction(() => chaoz.text().endsWith(" From the other tab."));
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await role(writer, "owner");
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await end(page);
+    const sentence = " And this after the tab with the store closed.";
+    const typing = (async () => {
+      for (const ch of sentence) await page.keyboard.type(ch);
+    })();
+    await page.waitForFunction(() => chaoz.text().includes(" And this"));
+    await writer.close();
+    await typing;
+    await page.evaluate(() => chaoz.idle());
+    await role(page, "owner");
+    const after = await page.evaluate(async (id) => ({ stored: await chaoz.call("text", id), shown: chaoz.text(), saved: document.querySelector(".note .unsaved") === null }), fresh.id);
+    assert.ok(after.shown.endsWith(" From the other tab." + sentence), after.shown.slice(-80));
+    assert.deepEqual([after.stored === after.shown, after.saved], [true, true]);
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    step("a second tab edits the same note, and typing during the change of the owner loses no text");
+
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
     assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".note").isVisible()));
     await page.locator(".list li", { hasText: "Groceries" }).click();
-    await page.waitForSelector(".note .body", { state: "visible" });
+    await page.waitForSelector(".note .cm-content", { state: "visible" });
     assert.ok(!(await page.locator(".list").isVisible()));
     await page.locator(".note .back").click();
     await page.locator(".list .menu").click();
@@ -273,7 +392,7 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    const all = ["A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    const all = ["Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
     assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 

@@ -12,8 +12,10 @@ if [ "${1:-}" = "--bench" ]; then
 else
     ./build.sh
 fi
-node --test test/gate.test.mjs
+node --test test/gate.test.mjs test/styler.test.mjs
 node test/e2e.mjs
+# The editor benchmarks of principle 1: a budget that breaks fails the tests.
+node test/bench-editor.mjs
 if [ "${1:-}" = "--bench" ]; then
     cd ../spike/bench
     [ -d node_modules ] || npm ci

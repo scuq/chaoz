@@ -1,12 +1,50 @@
 <script>
-  // The text of one note, with the font and the line width of the editor of the app. It shows
-  // the Markdown text as it is: the editor is a later feature.
-  import { address } from "./lib/files.js";
-  import { imageHashes } from "./lib/preview.js";
+  // One note in the editor (F053), with the font and the line width of the editor of the app.
+  import { untrack } from "svelte";
+  import { createEditor } from "./lib/editor.js";
 
-  let { text, empty, onback } = $props();
-  // The images of the note. They show above the text until the editor shows them in the text.
-  let images = $derived(imageHashes(text, 50));
+  /// `note` is { id, text, at } or null. `remote` is { text } when the store got a different
+  /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
+  /// user and a function for the full text.
+  let { note, remote = null, hide, saved, onedit, attach, onhide, onback } = $props();
+  let host = $state(null);
+  let editor = null;
+
+  // A new editor for each note. Only the id and the place start it, not each change.
+  $effect(() => {
+    const opened = note && { id: note.id, text: note.text, at: note.at, focus: note.focus };
+    if (!host || !opened) return;
+    const mine = createEditor({
+      parent: host,
+      text: opened.text,
+      at: opened.at ?? 0,
+      // The option of now: a change of it goes to the editor that runs, and makes no new one.
+      hide: untrack(() => hide),
+      attach,
+      onchange: (changes) => onedit(opened.id, changes, mine.text),
+    });
+    editor = mine;
+    if (opened.focus !== false) mine.focus();
+    return () => {
+      mine.destroy();
+      if (editor === mine) editor = null;
+    };
+  });
+
+  $effect(() => {
+    // Read the option first: with no editor yet, the effect must still follow the option.
+    const on = hide;
+    editor?.setHide(on);
+  });
+
+  $effect(() => {
+    if (remote) editor?.setText(remote.text);
+  });
+
+  /// The text of the editor now, and the editor for the tests.
+  export const text = () => editor?.text() ?? "";
+  export const focus = () => editor?.focus();
+  export const view = () => editor?.view;
 </script>
 
 <article class="note">
@@ -14,22 +52,20 @@
     <button class="back" aria-label="Notes" onclick={onback}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
     </button>
-  </header>
-  {#if empty}
-    <p class="none">No note selected</p>
-  {:else}
-    <div class="text" tabindex="-1">
-      {#if images.length}
-        <div class="images">
-          {#each images as hash (hash)}
-            {#await address(hash) then src}
-              <img {src} alt="" />
-            {/await}
-          {/each}
-        </div>
+    <span class="space"></span>
+    {#if note}
+      {#if saved === "not saved"}
+        <span class="unsaved" role="alert">Not saved</span>
       {/if}
-      <div class="body">{text}</div>
-    </div>
+      <button class="option" aria-pressed={hide} title="Hide the Markdown characters (Alt+H)" onclick={onhide}>
+        {hide ? "Markdown hidden" : "Markdown shown"}
+      </button>
+    {/if}
+  </header>
+  {#if note}
+    <div class="editor" bind:this={host}></div>
+  {:else}
+    <p class="none">No note selected</p>
   {/if}
 </article>
 
@@ -38,6 +74,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
     background: var(--background);
   }
 
@@ -46,7 +83,12 @@
     flex: none;
     display: flex;
     align-items: center;
-    padding: 0 10px;
+    gap: 12px;
+    padding: 0 14px 0 10px;
+  }
+
+  .space {
+    flex: 1;
   }
 
   .back {
@@ -67,31 +109,24 @@
     stroke-linejoin: round;
   }
 
-  .text {
+  .option {
+    border: 0;
+    background: none;
+    padding: 6px 8px;
+    border-radius: 6px;
+    color: var(--secondary-text);
+    font: 11px var(--mono);
+    cursor: pointer;
+  }
+
+  .unsaved {
+    color: var(--blood-red);
+    font-weight: 600;
+  }
+
+  .editor {
     flex: 1;
-    overflow-y: auto;
-    padding: 24px max(24px, calc((100% - 72ch) / 2)) 48px;
-    font: 16px/1.4 var(--sans);
-    outline: none;
-  }
-
-  /* The text as it is, with its line ends. */
-  .body {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .images {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-
-  .images img {
-    max-width: 100%;
-    max-height: 320px;
-    border-radius: 4px;
+    min-height: 0;
   }
 
   .none {

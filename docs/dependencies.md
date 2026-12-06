@@ -635,10 +635,13 @@ A crate with a member in Direct is a dependency of that member, and each other c
 The web client (`web/app`, ADR-034) is in the image of the server as files.
 `scripts/deps.py check` does not look for newer versions or vulnerabilities of this section yet.
 
-`web/app/package-lock.json` has 89 npm packages. No npm package is in the files of the client except Svelte, which the build compiles into them.
+`web/app/package-lock.json` has 101 npm packages. The build puts the packages with the use web client into the files of the client, with the packages that they need.
 
 | npm package | Version | Used by |
 |---|---|---|
+| `@codemirror/commands` | 6.11.2 | web client |
+| `@codemirror/state` | 6.7.6 | web client |
+| `@codemirror/view` | 6.44.2 | web client |
 | `@sveltejs/vite-plugin-svelte` | 6.2.4 | build |
 | `playwright` | 1.65.2 | test |
 | `svelte` | 5.60.2 | web client |

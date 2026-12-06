@@ -27,6 +27,10 @@ include!(concat!(env!("OUT_DIR"), "/web_client.rs"));
 pub const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; \
 img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
+/// The place in the page and in its policy for the value that allows the one style element
+/// that the editor adds. Each answer with the page has a new value.
+const NONCE: &str = "__CSP_NONCE__";
+
 /// A file in assets/ has a hash of its content in its name and never changes.
 const FOREVER: &str = "public, max-age=31536000, immutable";
 /// The page, the service worker, the manifest, and the icons: the browser asks each time.
@@ -74,8 +78,27 @@ fn file(path: &str, headers: &HeaderMap) -> Response {
         (header::REFERRER_POLICY, "same-origin"),
         (header::VARY, "Accept-Encoding"),
     ];
+    if path == "index.html" {
+        return page(f.bytes, fixed);
+    }
     match f.br {
         Some(br) if accepts_br => (fixed, [(header::CONTENT_ENCODING, "br")], br).into_response(),
         _ => (fixed, f.bytes).into_response(),
     }
+}
+
+/// The page, with a new value in the page and in the style rule of its policy.
+fn page(bytes: &'static [u8], fixed: [(header::HeaderName, &'static str); 7]) -> Response {
+    let mut random = [0u8; 16];
+    if getrandom::fill(&mut random).is_err() {
+        return web::message(StatusCode::INTERNAL_SERVER_ERROR, "The server has an error", "Try again later.");
+    }
+    let nonce = data_encoding::BASE64.encode(&random);
+    let html = String::from_utf8_lossy(bytes).replace(NONCE, &nonce);
+    let policy = POLICY.replace("style-src 'self'", &format!("style-src 'self' 'nonce-{nonce}'"));
+    let mut response = (fixed, html).into_response();
+    if let Ok(value) = policy.parse() {
+        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+    response
 }

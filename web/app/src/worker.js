@@ -30,6 +30,16 @@ const api = {
     return a;
   },
   attachment: (hash) => core.attachment(hash),
+  /// One change of the editor: `del` UTF-16 units at `at` become `insert`.
+  save(id, at, del, insert) {
+    core.save(id, at, del, insert);
+    rest();
+  },
+  /// The full text of a note. The same call twice changes the text once.
+  setText(id, text) {
+    core.set_text(id, text);
+    rest();
+  },
   tags: () => core.tags(),
   text: (id) => core.text(id),
   create: (text) => core.create(text),
@@ -51,6 +61,13 @@ try {
 }
 
 let queue = Promise.resolve();
+
+// The index work of the core waits until the user pauses for two seconds (ADR-013).
+let resting = 0;
+function rest() {
+  clearTimeout(resting);
+  resting = setTimeout(() => (queue = queue.then(() => core.maintain()).catch(() => {})), 2000);
+}
 
 onmessage = (e) => {
   const { id, method, args, stop } = e.data;

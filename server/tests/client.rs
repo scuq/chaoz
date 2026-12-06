@@ -55,10 +55,17 @@ async fn the_server_serves_the_web_client() {
     assert_eq!(r.status(), 200);
     assert_eq!(header(&r, "content-type"), "text/html; charset=utf-8");
     assert_eq!(header(&r, "cache-control"), "no-cache");
-    assert_eq!(header(&r, "content-security-policy"), POLICY);
+    // The page has a value that allows the one style element of the editor, new in each answer.
+    let policy = header(&r, "content-security-policy").to_string();
+    let nonce = policy.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap().to_string();
+    assert_eq!(nonce.len(), 24);
+    assert_eq!(policy.replace(&format!(" 'nonce-{nonce}'"), ""), POLICY);
     assert_eq!(header(&r, "x-content-type-options"), "nosniff");
     assert_eq!(header(&r, "x-frame-options"), "DENY");
     let page = r.text().await.unwrap();
+    assert!(page.contains(&format!("<meta name=\"csp-nonce\" content=\"{nonce}\">")));
+    let again = http.get(url("/app/")).send().await.unwrap();
+    assert!(!header(&again, "content-security-policy").contains(&nonce));
     assert!(page.contains("/app/manifest.webmanifest"));
 
     // The page needs no script and no style in the page itself: the policy allows none.
@@ -69,7 +76,7 @@ async fn the_server_serves_the_web_client() {
 
     // Each file of the build, with the policy, because a worker takes its policy from its script.
     let mut wasm = false;
-    for f in FILES {
+    for f in FILES.iter().filter(|f| f.path != "index.html") {
         let r = http.get(url(&format!("/app/{}", f.path))).send().await.unwrap();
         assert_eq!(r.status(), 200, "{}", f.path);
         assert_eq!(header(&r, "content-security-policy"), POLICY, "{}", f.path);

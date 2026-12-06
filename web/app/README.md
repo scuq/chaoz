@@ -4,7 +4,7 @@
 
 The web client shows the notes of a local store in a browser, on the same core as the app.
 The server `chaoz-server` serves it under `/app`, and the user can install it as a web app.
-It is a base: it has the views, the tags, the note list, and the text of one note. It has no editor, no capture, no search, no sync, and no sign-in yet.
+It has the views, the tags, the note list, and an editor with Markdown styled while you type. It has no search, no sync, and no sign-in yet.
 Run `build.sh`, then `test.sh`.
 
 ## Usage
@@ -28,9 +28,15 @@ The client is Svelte 5 with Vite.
 The core runs in a dedicated worker, with SQLite on the origin private file system (OPFS) of the browser.
 The page thread never touches the store: it sends each request to the worker.
 
-The pages in `src/` are the sidebar with the views and the tags, the note list, and the text of one note.
+The pages in `src/` are the sidebar with the views and the tags, the note list, and the editor of one note.
 The list shows the title, two lines of the text, and the date of each note.
-The text of a note shows as plain Markdown text.
+The editor is CodeMirror 6 with the Markdown styler of the app (F053): `src/lib/styler.js` gives the styles of one line, as `MarkdownStyler.swift` does, and `src/editor.css` has the type scale and the colors of the app.
+The editor styles each line when it draws it, so the first frame has the styles at each place of a long note.
+Each change saves in the worker as one splice, and the list shows the new title soon after.
+`Alt+N`, or the button with the plus sign, makes a note. `Alt+H`, or the button in the header of the note, hides the Markdown characters outside the line of the cursor (ADR-014), and the option stays in the browser.
+A browser keeps `Cmd+N` and `Ctrl+N` for itself, so the client cannot use the key of the app.
+An image of an attachment shows under its line. A pasted or dropped file becomes an attachment, and its address goes into the text.
+The editor adds one style element to the page. The policy of the page allows it by a value that the server makes new for each answer.
 Several tabs and windows of one browser use the same store (F050).
 One worker of the browser can hold the store, so the tab that holds the Web Lock `chaoz-store` owns it and runs the worker.
 Each other tab sends its calls to that tab on a broadcast channel, and a change in one tab shows in each tab.
@@ -54,12 +60,11 @@ The service worker `src/sw.js` keeps the files of the client, so that the client
 
 These functions are not in the client yet. They are features of phase 4:
 
-- Capture of notes (F053)
-- The editor (F053)
+- The commands of the editor: bold, lists, tasks, tables, and the keys for them
 - The search (F055)
 - The sign-in and the sync (F054)
 
-The store is empty at the first start, and the client has no function to add a note. Only the tests add notes.
+The store is empty at the first start. Notes that the user writes stay on this device until the sync (F054).
 
 ## Build
 
@@ -84,6 +89,7 @@ The client is 6.59 MB as files and 1.75 MB with Brotli.
 
     npx playwright install firefox webkit
 
+`test.sh` runs the tests of the styler and of the gate, the tests in the browsers (`test/e2e.mjs`), and the editor benchmarks of principle 1 (`test/bench-editor.mjs`): open a note of 100,000 words at its start and in the middle, and a key in a paragraph of 2,000 words. A budget that breaks fails the tests.
 `test.sh --bench` also needs the generated store from `cargo run --release -p chaoz-bench`.
 One benchmark is above its budget in each browser.
 The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the budget is 10 ms.
@@ -110,7 +116,8 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 - An installed app in Safari runs with no persistent storage. The client trusts the rule of Safari that it keeps the data of an installed web app (ADR-036).
 - The installed app is not measured yet in Chrome, in Edge, on Android, and on iOS (F049).
 - The list shows at most 500 notes.
-- The text of a note is plain text. The page does not render Markdown.
+- A table shows as its Markdown text. The editor does not draw it as a table, as the app does.
+- A second tab that shows the same note gets the text of the first tab after each change. Two tabs that type in the same note at the same moment can lose keys of one of them.
 
 ## See also
 

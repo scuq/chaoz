@@ -209,7 +209,8 @@ def npm_packages():
     direct = []
     for group in ("dependencies", "devDependencies"):
         for name in sorted(root.get(group, {})):
-            role = roles.get(name, "test" if name == "playwright" else "build")
+            # A package of the group dependencies is in the files of the client.
+            role = "web client" if group == "dependencies" else roles.get(name, "test" if name == "playwright" else "build")
             direct.append((name, lock["packages"][f"node_modules/{name}"]["version"], role))
     return direct, len(lock["packages"]) - 1
 
@@ -368,7 +369,7 @@ def write():
     w("`scripts/deps.py check` does not look for newer versions or vulnerabilities of this section yet.")
     w("")
     direct, all_npm = npm_packages()
-    w(f"`web/app/package-lock.json` has {all_npm} npm packages. No npm package is in the files of the client except Svelte, which the build compiles into them.")
+    w(f"`web/app/package-lock.json` has {all_npm} npm packages. The build puts the packages with the use web client into the files of the client, with the packages that they need.")
     w("")
     w("| npm package | Version | Used by |")
     w("|---|---|---|")

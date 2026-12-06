@@ -1,0 +1,86 @@
+/* The look of the editor: the type scale and the colors of the app (F022, ADR-018). The names
+   after cz- are the style names of the styler. */
+:root {
+  --editor-secondary: #777672;
+  --editor-syntax: #a9a8a3;
+  --editor-selection: #f1e5b4;
+  --editor-pill: rgba(119, 118, 114, 0.22);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --editor-secondary: #808080;
+    --editor-syntax: #4a4a4a;
+    --editor-selection: rgba(232, 197, 71, 0.35);
+    --editor-pill: rgba(128, 128, 128, 0.22);
+  }
+}
+
+#app .cm-editor {
+  height: 100%;
+  background: var(--background);
+  color: var(--text);
+}
+
+#app .cm-editor.cm-focused {
+  outline: none;
+}
+
+#app .cm-editor .cm-scroller {
+  font: 16px/1.4 var(--sans);
+  overflow: auto;
+}
+
+/* 72 characters of the text font. */
+#app .cm-editor .cm-content {
+  max-width: 36em;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+  caret-color: var(--blood-red);
+}
+
+#app .cm-editor .cm-content:focus-visible {
+  outline: none;
+}
+
+#app .cm-editor .cm-line {
+  padding: 0 0 0.25em;
+}
+
+#app .cm-editor ::selection {
+  background: var(--editor-selection);
+}
+
+.cz-heading1, .cz-heading2, .cz-heading3, .cz-heading4, .cz-heading5, .cz-heading6 {
+  font-weight: 700;
+  color: var(--blood-red);
+  line-height: 1.1;
+}
+.cz-heading1 { font-size: 1.9em; }
+.cz-heading2 { font-size: 1.5em; }
+.cz-heading3 { font-size: 1.25em; }
+.cz-heading4 { font-size: 1.1em; }
+
+/* Space above a heading: more for the higher levels. */
+#app .cm-editor .cz-line-heading1 { padding: 1.2em 0 0.45em; }
+#app .cm-editor .cz-line-heading2 { padding: 1em 0 0.45em; }
+#app .cm-editor .cz-line-heading3 { padding: 0.8em 0 0.45em; }
+#app .cm-editor .cz-line-heading4 { padding: 0.6em 0 0.45em; }
+#app .cm-editor .cz-line-heading5, #app .cm-editor .cz-line-heading6 { padding: 0.5em 0 0.45em; }
+#app .cm-editor .cm-line:first-child { padding-top: 0; }
+
+.cz-strong { font-weight: 700; }
+.cz-emphasis { font-style: italic; }
+.cz-strikethrough, .cz-doneText { text-decoration: line-through; color: var(--editor-secondary); }
+.cz-code { font-family: var(--mono); font-size: 0.92em; }
+.cz-codeBlock { font-family: var(--mono); font-size: 0.92em; color: var(--editor-secondary); }
+.cz-fence { font-family: var(--mono); font-size: 0.92em; color: var(--editor-syntax); }
+.cz-quote { color: var(--editor-secondary); }
+.cz-listMark, .cz-tableRule { color: var(--editor-syntax); }
+.cz-task, .cz-taskDone { font-family: var(--mono); font-size: 0.92em; color: var(--blood-red); }
+.cz-link { color: var(--blood-red); }
+.cz-tag { color: var(--blood-red); background: var(--editor-pill); border-radius: 0.6em; padding: 0.05em 0.35em; }
+.cz-syntax { color: var(--editor-syntax); font-weight: 400; }
+
+.cz-image { padding: 0.3em 0 0.6em; }
+.cz-image img { display: block; max-width: 100%; max-height: 60vh; border-radius: 4px; }

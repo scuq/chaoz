@@ -6,6 +6,9 @@
     <meta name="color-scheme" content="dark light">
     <meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)">
     <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)">
+    <!-- The server puts a new value here and in its content security policy with each answer.
+         The editor adds one style element to the page, and the policy allows it by this value. -->
+    <meta name="csp-nonce" content="__CSP_NONCE__">
     <title>chaoz</title>
     <link rel="manifest" href="/app/manifest.webmanifest">
     <link rel="icon" href="/app/icon.svg" type="image/svg+xml">

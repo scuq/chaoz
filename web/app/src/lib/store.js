@@ -13,8 +13,11 @@
 const LOCK = "chaoz-store";
 const me = crypto.randomUUID();
 const channel = new BroadcastChannel(LOCK);
-// The calls that change the store. A change of the owner never runs one of these twice.
-const WRITES = new Set(["create", "attach"]);
+// The calls that change the store: each tab hears of them.
+const WRITES = new Set(["create", "attach", "save", "setText"]);
+// The changes that are not the same when they run twice. After a change of the owner such a
+// call is not sent again, because the old owner may have done it.
+const ONCE = new Set(["create", "attach", "save"]);
 // A worker of a page that just went away can still hold the files for a moment.
 const BUSY_TRIES = 30;
 const BUSY_WAIT = 100;
@@ -56,12 +59,12 @@ function answer(m) {
     const method = relays.get(m.id);
     relays.delete(m.id);
     channel.postMessage({ type: "answer", to, id: Number(id), result: m.result, error: m.error });
-    if (!m.error && WRITES.has(method)) changed();
+    if (!m.error && WRITES.has(method)) changed(to);
     return;
   }
   const method = waiting.get(m.id)?.method;
   settle(m);
-  if (!m.error && WRITES.has(method)) changed();
+  if (!m.error && WRITES.has(method)) changed(me);
 }
 
 function settle(m) {
@@ -72,10 +75,10 @@ function settle(m) {
   w.ok(m.result);
 }
 
-/// Tells each tab, this one too, that the store changed.
-function changed() {
-  channel.postMessage({ type: "changed" });
-  handlers.change();
+/// Tells each tab, this one too, that the tab `by` changed the store.
+function changed(by) {
+  channel.postMessage({ type: "changed", by });
+  handlers.change(by === me);
 }
 
 /// Sends a call of this tab to the worker or to the owner. With no owner it waits.
@@ -92,7 +95,7 @@ function send(id) {
 /// it: it fails, and the caller decides.
 function resend() {
   for (const [id, w] of waiting) {
-    if (w.sent && WRITES.has(w.method)) {
+    if (w.sent && ONCE.has(w.method)) {
       waiting.delete(id);
       w.no(new Error("the tab with the store went away during the change"));
     } else send(id);
@@ -193,7 +196,7 @@ channel.onmessage = (e) => {
       if (m.to === me) settle(m);
       break;
     case "changed":
-      handlers.change();
+      handlers.change(m.by === me);
       break;
     case "offer":
       // The owner is hidden. A visible tab takes the store.
@@ -218,7 +221,8 @@ function visibility() {
 }
 
 /// Opens the store for this tab: as the owner, or through the tab that owns it. Gives the times
-/// of the start of the worker. `change` runs after each change of the store, `role` with
+/// of the start of the worker. `change(mine)` runs after each change of the store, with true
+/// if this tab made it, `role` with
 /// "owner", "other", or "waiting" when the owner changes. An error has `busy` true if the files
 /// of the store stay in use.
 export function start(on = {}) {

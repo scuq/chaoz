@@ -3,7 +3,7 @@
   // (NoteList.swift of the app).
   import { address } from "./lib/files.js";
 
-  let { rows, selected, onselect, onmenu } = $props();
+  let { rows, selected, onselect, onmenu, oncreate } = $props();
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
@@ -33,6 +33,10 @@
   <header>
     <button class="menu" aria-label="Views" onclick={onmenu}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+    </button>
+    <span class="space"></span>
+    <button class="new" aria-label="New note" title="New note (Alt+N)" onclick={oncreate}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
     </button>
   </header>
   {#if rows.length}
@@ -88,6 +92,19 @@
     cursor: pointer;
   }
 
+  .space {
+    flex: 1;
+  }
+
+  .new {
+    border: 0;
+    background: none;
+    padding: 8px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .new svg,
   .menu svg {
     width: 20px;
     height: 20px;

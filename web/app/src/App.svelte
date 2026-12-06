@@ -3,6 +3,8 @@
   import { onMount } from "svelte";
   import { start, call, stop } from "./lib/store.js";
   import { allowed, guide } from "./lib/gate.js";
+  import { saver } from "./lib/saver.js";
+  import { measureKeys } from "./lib/editor.js";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
   import NoteView from "./NoteView.svelte";
@@ -17,9 +19,16 @@
   let tags = $state([]);
   let rows = $state([]);
   let selected = $state(null);
-  let text = $state("");
+  // The note in the editor: { id, text, at }. The text is that of the moment the note opened.
+  let note = $state(null);
+  // A different text of this note from a different tab.
+  let remote = $state(null);
+  let hide = $state(localStorage.getItem("chaoz-hide") === "1");
+  let saved = $state("saved");
+  let noteView = $state(null);
   // On a narrow screen one part shows at a time.
   let part = $state("list"); // sidebar, list, note
+  const save = saver(call, (s) => (saved = s));
 
   async function refresh() {
     const midnight = new Date().setHours(0, 0, 0, 0);
@@ -27,9 +36,11 @@
     if (!rows.some((r) => r.id === selected)) await select(rows[0]?.id ?? null, false);
   }
 
-  async function select(id, show = true) {
+  /// Opens a note in the editor, with the cursor at the offset `at`.
+  async function select(id, show = true, at = 0) {
     selected = id;
-    text = id ? await call("text", id) : "";
+    remote = null;
+    note = id ? { id, text: await call("text", id), at, focus: show } : null;
     if (show && id) part = "note";
   }
 
@@ -37,6 +48,48 @@
     entry = next;
     part = "list";
     await refresh();
+  }
+
+  /// A new note, with no title and no question (principle 2).
+  async function create() {
+    const id = await call("create", "");
+    if (entry.filter !== "all") entry = { filter: "all", tag: "" };
+    await refresh();
+    await select(id);
+  }
+
+  // The list shows a change of the text soon, not at each key.
+  let listTimer = 0;
+  function listSoon() {
+    clearTimeout(listTimer);
+    listTimer = setTimeout(refresh, 400);
+  }
+
+  function edited(id, changes, text) {
+    save.push(id, changes, text);
+  }
+
+  /// The store changed. A change of a different tab can be in the note of the editor.
+  async function changed(mine) {
+    if (phase !== "ready") return;
+    if (mine) return listSoon();
+    await refresh();
+    if (note && selected === note.id) remote = { text: await call("text", note.id) };
+  }
+
+  function toggleHide() {
+    hide = !hide;
+    localStorage.setItem("chaoz-hide", hide ? "1" : "0");
+  }
+
+  /// Alt+N makes a note, and Alt+H hides or shows the Markdown characters. A browser keeps
+  /// Cmd+N and Ctrl+N for itself.
+  function keys(e) {
+    if (!e.altKey || e.metaKey || e.ctrlKey || phase !== "ready") return;
+    if (e.code === "KeyN") create();
+    else if (e.code === "KeyH") toggleHide();
+    else return;
+    e.preventDefault();
   }
 
   /// The start (ADR-036): in a tab with no persistent storage the client opens no store, starts
@@ -64,7 +117,7 @@
     try {
       const times = await start({
         // A different tab changed the store.
-        change: () => phase === "ready" && refresh(),
+        change: changed,
         role: (r) => (document.documentElement.dataset.role = r),
       });
       await refresh();
@@ -80,7 +133,34 @@
   onMount(() => {
     begin();
     // The tests reach the store through the page.
-    if (new URLSearchParams(location.search).has("test")) window.chaoz = { call, refresh, rows: () => rows.map((r) => r.title) };
+    if (new URLSearchParams(location.search).has("test")) {
+      window.chaoz = {
+        call,
+        refresh,
+        rows: () => rows.map((r) => r.title),
+        text: () => noteView?.text() ?? "",
+        view: () => noteView?.view(),
+        idle: () => save.idle(),
+        select,
+        measureKeys: () => measureKeys(noteView.view()),
+        /// Opens a note at an offset: the time until the editor is there, and until its frame.
+        async open(id, at = 0) {
+          const t0 = performance.now();
+          await select(id, true, at);
+          await Promise.resolve();
+          const made = performance.now() - t0;
+          const frame = await new Promise((ok) =>
+            requestAnimationFrame(() => {
+              const c = new MessageChannel();
+              c.port1.onmessage = () => ok(performance.now() - t0);
+              c.port2.postMessage(0);
+            }),
+          );
+          return { made, frame };
+        },
+      };
+    }
+    addEventListener("keydown", keys);
     const hide = () => stop();
     // A page that comes back from the page cache of the browser has no worker: load it again.
     const show = (e) => e.persisted && location.reload();
@@ -89,6 +169,7 @@
     return () => {
       removeEventListener("pagehide", hide);
       removeEventListener("pageshow", show);
+      removeEventListener("keydown", keys);
     };
   });
 </script>
@@ -96,8 +177,18 @@
 {#if phase === "ready"}
   <div class="window" data-part={part}>
     <Sidebar {entry} {tags} onselect={view} />
-    <NoteList {rows} {selected} onselect={select} onmenu={() => (part = "sidebar")} />
-    <NoteView {text} empty={!selected} onback={() => (part = "list")} />
+    <NoteList {rows} {selected} onselect={select} onmenu={() => (part = "sidebar")} oncreate={create} />
+    <NoteView
+      bind:this={noteView}
+      {note}
+      {remote}
+      {hide}
+      {saved}
+      onedit={edited}
+      attach={(bytes) => call("attach", bytes)}
+      onhide={toggleHide}
+      onback={() => (part = "list")}
+    />
   </div>
 {:else if phase === "refused"}
   <main class="message gate" data-refusals={refusals}>

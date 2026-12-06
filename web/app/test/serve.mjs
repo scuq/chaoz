@@ -4,6 +4,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +31,13 @@ export function start(port = 0) {
       "x-content-type-options": "nosniff",
       vary: "Accept-Encoding",
     };
+    if (name === "index.html") {
+      // As the server: a new value in the page and in the style rule of its policy.
+      const nonce = crypto.randomBytes(16).toString("base64");
+      headers["content-security-policy"] = policy.replace("style-src 'self'", `style-src 'self' 'nonce-${nonce}'`);
+      res.writeHead(200, headers);
+      return res.end(fs.readFileSync(file, "utf8").replaceAll("__CSP_NONCE__", nonce));
+    }
     if (/\bbr\b/.test(req.headers["accept-encoding"] || "") && fs.existsSync(file + ".br")) {
       file += ".br";
       headers["content-encoding"] = "br";

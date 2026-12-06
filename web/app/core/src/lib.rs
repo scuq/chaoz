@@ -4,7 +4,7 @@
 //! system (OPFS) through a pool of synchronous access handles, so the page thread never touches
 //! the store. One worker of the origin can hold the pool.
 
-use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Store};
+use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Store, TextChange};
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::collections::HashSet;
 use rsqlite_vfs::VfsFilesManager;
@@ -234,4 +234,26 @@ pub fn attachment(hash: &str) -> Result<JsValue, JsValue> {
             None => JsValue::UNDEFINED,
         })
     })
+}
+
+/// Saves one change of the text of an item: `delete` UTF-16 units at the UTF-16 offset `at`
+/// become `insert`. The editor sends each change of the user this way.
+#[wasm_bindgen]
+pub fn save(item: &str, at: usize, delete: usize, insert: &str) -> Result<(), JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.save_text(item, TextChange::Splice { at, delete, insert }))
+}
+
+/// Saves the full text of an item. The core finds the change, so the same call twice changes
+/// the text once.
+#[wasm_bindgen]
+pub fn set_text(item: &str, text: &str) -> Result<(), JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.save_text(item, TextChange::Replace(text)))
+}
+
+/// The index work for a quiet moment (ADR-013): the worker calls this when the user pauses.
+#[wasm_bindgen]
+pub fn maintain() -> Result<(), JsValue> {
+    with_store(|s| s.maintain())
 }
