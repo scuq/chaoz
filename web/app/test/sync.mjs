@@ -14,6 +14,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+// The server has the files of the client in its binary: a build after the build of the client.
+execFileSync("cargo", ["build", "-p", "chaoz-server", "-p", "chaoz-cli"], { cwd: repo, stdio: "ignore" });
 const bin = (name) => path.join(repo, "target/debug", name);
 const arg = (n, d) => {
   const i = process.argv.indexOf(n);
@@ -71,11 +73,20 @@ function startServer(data, port, key) {
     const again = () => (Date.now() > end ? no(new Error(`the server did not start: ${errors}`)) : setTimeout(tryIt, 150));
     tryIt();
   });
-  return { proc, up, stop: () => new Promise((ok) => (proc.once("exit", ok), proc.kill())) };
+  // A server that ended already gives no second exit event.
+  const stop = () => (proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((ok) => (proc.once("exit", ok), proc.kill(), setTimeout(ok, 10000))));
+  return { proc, up, stop };
 }
 
+// No step waits for ever: a run that takes longer than this ends with the last step it did.
+const LIMIT = 8 * 60 * 1000;
+let last = "the start";
 let failed = 0;
 for (const name of names) {
+  const watchdog = setTimeout(() => {
+    console.log(`  FAILED  ${name}: no end after ${LIMIT / 60000} minutes; the last step that passed: ${last}`);
+    process.exit(1);
+  }, LIMIT);
   const [engine, opts] = engines[name];
   const work = fs.mkdtempSync(path.join(os.tmpdir(), `chaoz-sync-${name}-`));
   const data = path.join(work, "server");
@@ -85,7 +96,10 @@ for (const name of names) {
   const origin = `https://localhost:${port}`;
   let server = startServer(data, port, key);
   const contexts = [];
-  const step = (text) => console.log(`  ok  ${text}`);
+  const step = (text) => {
+    last = text;
+    console.log(`  ok  ${text}`);
+  };
   console.log(`\n=== ${name} ===`);
   const problems = [];
   try {
@@ -94,7 +108,7 @@ for (const name of names) {
     assert.ok(fs.existsSync(cert), "the certificate of the server");
     const cli = (args, input) => {
       const env = { ...process.env, CHAOZ_STORE: path.join(work, "cli.db"), CHAOZ_VAULT_FILE: path.join(work, "cli-vault.json"), CHAOZ_CA_FILE: cert };
-      return execFileSync(bin("chaoz"), args, { env, input, encoding: "utf8" });
+      return execFileSync(bin("chaoz"), args, { env, input, encoding: "utf8", timeout: 60000 });
     };
     const browser = async (dir) => {
       const ctx = await engine.launchPersistentContext(path.join(work, dir), { ...opts, headless: true, ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
@@ -173,7 +187,10 @@ for (const name of names) {
     const consent = await ctx.newPage();
     await consent.goto(url);
     await consent.locator('button[value="allow"]').click();
-    await new Promise((ok) => login.once("exit", ok));
+    await new Promise((ok, no) => {
+      login.once("exit", ok);
+      setTimeout(() => (login.kill(), no(new Error(`the login of the command-line tool did not end: ${said}`))), 60000);
+    });
     await consent.close();
     cli(["sync"]);
     const first = JSON.parse(cli(["--json", "list"]));
@@ -232,12 +249,14 @@ for (const name of names) {
 
     // Not in the WebKit of Playwright: there two profiles share the files of a site, so the
     // second browser would be the first device again, and a context with no profile has no OPFS.
+    // The second browser of alice, also for the large attachment below.
+    let second = null;
     if (name === "webkit") {
       console.log("  --  the second browser is not tested in the WebKit of Playwright");
     } else {
       // A second browser: a new device with an empty store gets the notes and the image.
       const ctx2 = await browser("browser-2");
-      const second = await ctx2.newPage();
+      second = await ctx2.newPage();
       watch(second);
       await second.goto(`${origin}/app/`);
       await ready(second);
@@ -261,6 +280,149 @@ for (const name of names) {
       step("a second browser signs in with an empty store and gets the notes and the image");
     }
 
+    // Shares, read-only notes, versions, refused changes, and a large attachment (F057). A
+    // second user, bob, has a browser of his own. Not in the WebKit of Playwright: there two
+    // profiles share the files of a site.
+    if (name === "webkit") {
+      console.log("  --  shares and versions are not tested in the WebKit of Playwright");
+    } else {
+      const bobCtx = await browser("browser-bob");
+      const bob = await bobCtx.newPage();
+      watch(bob);
+      await bob.goto(`${origin}/register`);
+      await bob.fill('input[name="name"]', "bob");
+      await bob.fill('input[name="password"]', PASSWORD);
+      await bob.fill('input[name="password_again"]', PASSWORD);
+      await bob.press('input[name="password_again"]', "Enter");
+      const bobSecret = (await bob.textContent("#totp-secret")).trim();
+      await bob.fill('input[name="code"]', totp(bobSecret));
+      await bob.press('input[name="code"]', "Enter");
+      await bob.getByText("Continue to your account").waitFor();
+      await bob.goto(`${origin}/app/`);
+      await ready(bob);
+      await bob.locator(".account button", { hasText: "Sign in" }).click();
+      await bob.waitForURL(/\/oauth\/authorize/);
+      await bob.locator('button[value="allow"]').click();
+      await bob.waitForURL(`${origin}/app/`);
+      await ready(bob);
+      await synced(bob);
+
+      // Alice shares a note with bob, read-only.
+      const plan = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "# Plan\n\nThe plan of alice.");
+        await chaoz.refresh();
+        await chaoz.select(id);
+        return id;
+      });
+      await synced(page);
+      await page.locator(".note header button", { hasText: "Share" }).click();
+      const sheet = page.locator("dialog.share");
+      await sheet.getByText("Only you have this note.").waitFor();
+      await sheet.locator('input[aria-label="The name of a user"]').fill("bob");
+      await sheet.locator("form button").click();
+      await sheet.getByText("You share this note.").waitFor();
+      assert.equal(await sheet.locator('select[aria-label="The role of bob"]').inputValue(), "read");
+      await sheet.locator(".end button").click();
+      await bob.waitForFunction(() => chaoz.rows().includes("Plan"), null, { timeout: 15000 });
+      assert.ok((await bob.locator(".list li", { hasText: "Plan" }).textContent()).includes("alice · read-only"));
+      await bob.locator(".list li", { hasText: "Plan" }).click();
+      await bob.waitForFunction(() => chaoz.text().startsWith("# Plan") && chaoz.meta().readOnly);
+      assert.equal((await bob.locator(".note header .shared").textContent()).trim(), "alice shares this note with you. You can read it.");
+      await bob.evaluate(() => (chaoz.view().focus(), chaoz.view().dispatch({ selection: { anchor: chaoz.view().state.doc.length } })));
+      await bob.keyboard.type(" Bob types here.");
+      await bob.keyboard.press("Alt+t");
+      assert.equal(await bob.evaluate(() => chaoz.text()), "# Plan\n\nThe plan of alice.");
+      await page.waitForFunction(() => document.querySelector(".note header .shared")?.textContent.trim() === "Shared with 1 user", null, { timeout: 15000 });
+      step("the owner shares a note read-only through the dialog: the member sees who shares it and cannot change the text");
+
+      // Alice saves a version, makes bob an editor, and bob edits.
+      await page.locator(".note header button", { hasText: "History" }).click();
+      const history = page.locator("dialog.history");
+      await history.locator("button", { hasText: "Save version" }).click();
+      await history.getByText(/Saved as version \d+\.|did not change/).waitFor().catch(async (e) => {
+        throw new Error(`${e.message.split("\n")[0]}: ${await history.innerText()}`);
+      });
+      const saved = (await page.evaluate((id) => chaoz.call("versions", id), plan))[0].seq;
+      await history.locator(".end button", { hasText: "Close" }).click();
+      await page.evaluate((id) => chaoz.call("share", id, "bob", "write"), plan);
+      await bob.waitForFunction(() => !chaoz.meta().readOnly, null, { timeout: 15000 });
+      assert.ok((await bob.locator(".list li", { hasText: "Plan" }).textContent()).includes("alice · can edit"));
+      await bob.evaluate(() => (chaoz.view().focus(), chaoz.view().dispatch({ selection: { anchor: chaoz.view().state.doc.length } })));
+      await bob.keyboard.type(" Bob was here.");
+      await bob.evaluate(() => chaoz.idle());
+      await synced(bob);
+      await page.waitForFunction(() => chaoz.text().endsWith(" Bob was here."), null, { timeout: 15000 });
+      step("the owner makes the member an editor, and the change of the member shows in the note of the owner");
+
+      // The history: the versions with their authors, a version, the comparison, and a restore.
+      await page.locator(".note header button", { hasText: "History" }).click();
+      await history.locator("li").first().waitFor();
+      const versions = await page.evaluate((id) => chaoz.call("versions", id), plan);
+      const at = versions.findIndex((v) => v.seq === saved);
+      assert.ok(at >= 0, JSON.stringify(versions));
+      await history.locator("li").nth(at).click();
+      await history.locator(".version pre").waitFor();
+      assert.equal((await history.locator(".version pre").textContent()).trim(), "# Plan\n\nThe plan of alice.");
+      await history.getByLabel("Compare with the note now").check();
+      await history.locator(".diff .added").first().waitFor();
+      assert.ok((await history.locator(".diff .added").allTextContents()).join("").includes("Bob was here."));
+      await history.locator("button", { hasText: "Restore this version" }).click();
+      await history.getByText("Restored.").waitFor();
+      await history.locator(".end button", { hasText: "Close" }).click();
+      await page.waitForFunction(() => chaoz.text() === "# Plan\n\nThe plan of alice.");
+      await synced(page);
+      await bob.waitForFunction(() => chaoz.text() === "# Plan\n\nThe plan of alice.", null, { timeout: 15000 });
+      step("the history lists the versions, shows one and its change from now, and a restore reaches the member");
+
+      // Alice makes bob a reader again. A change of bob before he hears of it: the server
+      // refuses it, the client takes it back, and bob sees why.
+      // Bob has no network, so he does not hear of the change of his role.
+      await bobCtx.setOffline(true);
+      await page.evaluate((id) => chaoz.call("share", id, "bob", "read"), plan);
+      await bob.evaluate(() => (chaoz.view().focus(), chaoz.view().dispatch({ selection: { anchor: chaoz.view().state.doc.length } })));
+      await bob.keyboard.type(" Too late.");
+      await bob.evaluate(() => chaoz.idle());
+      assert.ok((await bob.evaluate(() => chaoz.text())).endsWith(" Too late."));
+      await bobCtx.setOffline(false);
+      await bob.evaluate(() => chaoz.call("syncNow"));
+      await bob.waitForFunction(() => chaoz.notice().includes("The server refused your change"), null, { timeout: 15000 });
+      await bob.waitForFunction(() => chaoz.text() === "# Plan\n\nThe plan of alice." && chaoz.meta().readOnly, null, { timeout: 15000 });
+      assert.ok((await bob.locator(".notice").textContent()).includes('"Plan"'));
+      await bob.locator(".notice button").click();
+      step("a change that the server refuses comes back with a message to the member, and the note is read-only");
+
+      // Bob leaves the note.
+      await bob.locator(".note header button", { hasText: "Share" }).click();
+      const bobSheet = bob.locator("dialog.share");
+      await bobSheet.getByText("alice shares this note with you. You can read it.").waitFor();
+      await bobSheet.locator("button", { hasText: "Leave note" }).click();
+      await bobSheet.locator("button", { hasText: /^Leave$/ }).click();
+      await bob.waitForFunction(() => !chaoz.rows().includes("Plan"));
+      // The server tells the owner at the next sync.
+      await page.evaluate(() => chaoz.call("syncNow"));
+      await page.waitForFunction(() => document.querySelector(".note header .shared") === null || document.querySelector(".note header .shared").textContent.trim() !== "Shared with 1 user", null, { timeout: 15000 });
+      step("the member leaves the note, and it goes from his device");
+
+      // A large attachment: it does not come with a sync, and comes when the note opens.
+      const big = await page.evaluate(async () => {
+        const bytes = new Uint8Array(17 * 1024 * 1024);
+        for (let i = 0; i < bytes.length; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536));
+        bytes.set([0x89, 0x50, 0x4e, 0x47], 0);
+        const a = await chaoz.call("attach", bytes);
+        await chaoz.call("create", `# Big file\n\n[big.bin](att:${a.hash})`);
+        await chaoz.refresh();
+        return a.hash;
+      });
+      await synced(page);
+      await second.locator(".account button", { hasText: "Sync now" }).click();
+      await second.waitForFunction(() => chaoz.rows().includes("Big file"), null, { timeout: 30000 });
+      await synced(second);
+      assert.equal(await second.evaluate((h) => chaoz.call("attachment", h), big), undefined);
+      await second.locator(".list li", { hasText: "Big file" }).click();
+      await second.waitForFunction(async (h) => (await chaoz.call("attachment", h))?.size === 17 * 1024 * 1024, big, { timeout: 60000, polling: 500 });
+      step("an attachment of 17 MB does not come with the sync, and comes when its note opens");
+    }
+
     // The user sees the devices on the account page, and a sign-out ends the connection.
     const account = await ctx.newPage();
     await account.goto(`${origin}/account`);
@@ -268,8 +430,9 @@ for (const name of names) {
     assert.ok(body.includes("chaoz web") && body.includes("chaoz command-line tool"), "the devices on the account page");
     await account.close();
     await page.locator(".account button", { hasText: "Sign out" }).click();
+    const kept = (await page.evaluate(() => chaoz.rows())).length;
     await page.waitForFunction(() => !chaoz.sync().signedIn);
-    assert.equal((await page.evaluate(() => chaoz.rows())).length, 2);
+    assert.equal((await page.evaluate(() => chaoz.rows())).length, kept);
     assert.equal(await page.locator(".account [role=status]").textContent(), "The notes are on this device only.");
     step("the account page lists the devices, and after a sign-out the notes stay on the device");
 
@@ -288,6 +451,7 @@ for (const name of names) {
     for (const c of contexts) await c.close().catch(() => {});
     await server.stop().catch(() => {});
     fs.rmSync(work, { recursive: true, force: true });
+    clearTimeout(watchdog);
   }
 }
 console.log(failed ? `\n${failed} browser(s) failed.` : "\nAll browsers pass.");

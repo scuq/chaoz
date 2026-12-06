@@ -43,6 +43,12 @@
     return (d.getFullYear() === now.getFullYear() ? day : dayAndYear).format(d);
   }
 
+  /// Who shares a note, for its row (F057).
+  function shareText(sh) {
+    if (sh.role === "owner") return sh.members === 1 ? "Shared with 1 user" : `Shared with ${sh.members} users`;
+    return `${sh.owner} · ${sh.role === "write" ? "can edit" : "read-only"}`;
+  }
+
   const idAt = (i) => (found ? found[i]?.id : ids[i]);
   const indexOf = (id) => (found ? found.findIndex((r) => r.id === id) : ids.indexOf(id));
 
@@ -108,6 +114,7 @@
               <strong>{row.title}</strong>
               <p>{row.detail}</p>
               <time datetime={new Date(row.changed).toISOString()}>{dateText(row.changed)}</time>
+              {#if row.share}<span class="shared">{shareText(row.share)}</span>{/if}
             </div>
             {#if row.images.length}
               <!-- Up to two images of the note, at the side of the row. -->
@@ -293,6 +300,12 @@
     height: 44px;
     object-fit: cover;
     border-radius: 4px;
+  }
+
+  .shared {
+    margin-left: 8px;
+    color: var(--secondary-text);
+    font-size: 11px;
   }
 
   time {

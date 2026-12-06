@@ -161,7 +161,26 @@ fn row(s: &Store, id: ItemId, head: usize) -> chaoz_core::Result<Object> {
     set(&row, "id", id.to_string());
     set(&row, "text", &item.text[..end]);
     set(&row, "changed", item.changed_ms as f64);
+    // A note that users share (F057): who shares it, and the role of the user.
+    if let Some(m) = s.share_mark(id)? {
+        let share = Object::new();
+        set(&share, "owner", m.owner);
+        set(&share, "role", match m.role {
+            chaoz_core::ShareRole::Owner => "owner",
+            chaoz_core::ShareRole::Read => "read",
+            chaoz_core::ShareRole::Write => "write",
+        });
+        set(&share, "members", m.members);
+        set(&row, "share", share);
+    }
     Ok(row)
+}
+
+/// True if the user can only read the note: a different user shares it read-only.
+#[wasm_bindgen]
+pub fn read_only(item: &str) -> Result<bool, JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.is_read_only(item))
 }
 
 /// The ids of the notes of a view, in the order of `notes`. A list with many notes asks for the

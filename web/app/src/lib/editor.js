@@ -48,6 +48,7 @@ const hidden = Decoration.replace({});
 const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule)$/;
 
 const hideCompartment = new Compartment();
+const readOnlyCompartment = new Compartment();
 
 function styled(view, hide) {
   const { doc, selection } = view.state;
@@ -146,10 +147,18 @@ class ImageWidget extends WidgetType {
     img.alt = "";
     // The height of the line changes when the image comes.
     img.onload = () => view.requestMeasure();
-    address(this.hash).then(
-      (src) => (img.src = src),
-      () => box.classList.add("cz-image-missing"),
-    );
+    const show = () =>
+      address(this.hash).then(
+        (src) => {
+          img.src = src;
+          box.classList.remove("cz-image-missing");
+        },
+        () => box.classList.add("cz-image-missing"),
+      );
+    show();
+    // A file that comes later, for example a large one when the note opens (F057).
+    const came = (e) => (e.detail === this.hash ? show() : !box.isConnected && removeEventListener("chaoz-attachment", came));
+    addEventListener("chaoz-attachment", came);
     box.append(img);
     return box;
   }
@@ -186,6 +195,7 @@ const imageField = StateField.define({
 
 /// Runs a command of the editor (commands.js) on the selection. False if it changes nothing.
 export function runCommand(view, command) {
+  if (view.state.readOnly) return false;
   const { from, to } = view.state.selection.main;
   const e = commandEdit(command, view.state.doc.toString(), from, to);
   if (!e) return false;
@@ -196,6 +206,7 @@ export function runCommand(view, command) {
 
 /// Return in a list or a quote continues it, as in the app. Else the normal Return.
 function continueList(view) {
+  if (view.state.readOnly) return false;
   const { from, to } = view.state.selection.main;
   const e = newline(view.state.doc.toString(), from, to);
   if (!e) return false;
@@ -364,9 +375,10 @@ const tableDecorations = EditorView.decorations.compute([tableField, "selection"
 /// - `text`: the text of the note. `at`: the offset of the cursor, which the editor shows, with
 ///   `length` characters selected from there.
 /// - `hide`: hide the Markdown characters outside the lines of the selection.
+/// - `readOnly`: the user cannot change the text.
 /// - `onchange(changes)`: the changes of the user, [{ at, delete, insert }], to apply in order.
 /// - `attach(bytes)`: keeps a pasted or dropped file and gives { hash, mime }.
-export function createEditor({ parent, text, at = 0, length = 0, hide = false, onchange = () => {}, attach = null }) {
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -388,14 +400,14 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, o
   const files = EditorView.domEventHandlers({
     paste(e, view) {
       const list = [...(e.clipboardData?.files || [])];
-      if (!attach || !list.length) return false;
+      if (!attach || !list.length || view.state.readOnly) return false;
       e.preventDefault();
       insertFiles(view, list, view.state.selection.main.head);
       return true;
     },
     drop(e, view) {
       const list = [...(e.dataTransfer?.files || [])];
-      if (!attach || !list.length) return false;
+      if (!attach || !list.length || view.state.readOnly) return false;
       e.preventDefault();
       insertFiles(view, list, view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head);
       return true;
@@ -419,6 +431,8 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, o
         history(),
         commandKeys,
         hideCompartment.of(hideExtensions(hide)),
+        // A note that a different user shares read-only: the user reads, selects, and copies.
+        readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": "Note", spellcheck: "true", autocapitalize: "sentences" }),
@@ -434,6 +448,7 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, o
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
     setHide: (on) => view.dispatch({ effects: hideCompartment.reconfigure(hideExtensions(on)) }),
+    setReadOnly: (on) => view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(on)) }),
     /// The store has a different text, from a different tab or device: show it.
     setText(next) {
       const now = view.state.doc.toString();

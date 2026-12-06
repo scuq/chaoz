@@ -37,8 +37,8 @@ pub fn sync_resume() {
 struct Server<'a> {
     request: &'a Function,
     /// Reads the file of an attachment: a promise of its bytes, or of null.
-    read: &'a Function,
-    progress: &'a Function,
+    read: Option<&'a Function>,
+    progress: Option<&'a Function>,
 }
 
 struct Answer {
@@ -73,7 +73,8 @@ impl Server<'_> {
     }
 
     fn progress(&self, step: &str, done: usize, of: usize) {
-        let _ = self.progress.call3(&JsValue::NULL, &step.into(), &(done as u32).into(), &(of as u32).into());
+        let Some(progress) = self.progress else { return };
+        let _ = progress.call3(&JsValue::NULL, &step.into(), &(done as u32).into(), &(of as u32).into());
     }
 }
 
@@ -138,7 +139,8 @@ async fn send_attachments(server: &Server<'_>, store: &Mutex<Store>, origin: &st
     for hash in proto::attachments_to_send(store, origin, note).map_err(err)? {
         let have = server.call("GET", &format!("/v1/sync/attachments/{hash}?note={note}&length=0"), None).await?;
         if have.status == 404 {
-            let promise: Promise = server.read.call1(&JsValue::NULL, &hash.as_str().into())?.dyn_into().map_err(|_| err("read gives no promise"))?;
+            let Some(read) = server.read else { continue };
+            let promise: Promise = read.call1(&JsValue::NULL, &hash.as_str().into())?.dyn_into().map_err(|_| err("read gives no promise"))?;
             // The file is not there: a write that did not end. The attachment waits.
             let Ok(bytes) = JsFuture::from(promise).await?.dyn_into::<Uint8Array>() else { continue };
             let bytes = bytes.to_vec();
@@ -222,7 +224,7 @@ fn ids(list: &[ItemId]) -> Array {
 #[wasm_bindgen]
 pub async fn sync(origin: String, request: Function, read: Function, progress: Function) -> Result<Object, JsValue> {
     let store = store()?;
-    let server = Server { request: &request, read: &read, progress: &progress };
+    let server = Server { request: &request, read: Some(&read), progress: Some(&progress) };
     let mut report = Report::default();
     push(&server, &store, &origin, &mut report).await?;
     let fetched = fetch(&server, &store, &origin).await?;
@@ -261,8 +263,8 @@ pub async fn sync(origin: String, request: Function, read: Function, progress: F
 #[wasm_bindgen]
 pub async fn sync_attachment(origin: String, note: String, hash: String, request: Function) -> Result<bool, JsValue> {
     let store = store()?;
-    let none = Function::new_no_args("");
-    let server = Server { request: &request, read: &none, progress: &none };
+    // No `Function::new`: the policy of the page allows no code from text (no unsafe-eval).
+    let server = Server { request: &request, read: None, progress: None };
     let note: ItemId = note.parse().map_err(|_| err("not an item id"))?;
     Ok(get_attachment(&server, &store, &origin, note, &hash, u64::MAX).await? == Some(true))
 }
@@ -281,4 +283,64 @@ pub fn sync_pending(origin: &str) -> Result<bool, JsValue> {
 pub fn sync_signed_out(origin: &str, remove_notes: bool) -> Result<(), JsValue> {
     let store = store()?;
     proto::signed_out(&store, origin, remove_notes).map_err(err)
+}
+
+/// The text of a version as Markdown: the text of the note, then its items as a list.
+/// `bytes` is the answer of `GET /v1/sync/notes/NOTE/versions/SEQ`.
+#[wasm_bindgen]
+pub fn version_markdown(bytes: &[u8]) -> Result<String, JsValue> {
+    Ok(chaoz_core::NoteContent::decode(bytes, proto::MAX_ANSWER as usize).map_err(err)?.markdown())
+}
+
+/// The note now as Markdown, as `version_markdown` gives a version.
+#[wasm_bindgen]
+pub fn note_markdown(note: &str) -> Result<String, JsValue> {
+    let note: ItemId = note.parse().map_err(|_| err("not an item id"))?;
+    let store = store()?;
+    let s = store.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(s.note_content(note).map_err(err)?.markdown())
+}
+
+/// The lines of two texts: each as [kind, text], with the kind same, added (only in `new`), or
+/// removed (only in `old`).
+#[wasm_bindgen]
+pub fn diff(old: &str, new: &str) -> Array {
+    chaoz_core::diff_lines(old, new)
+        .into_iter()
+        .map(|l| {
+            let (kind, text) = match l {
+                chaoz_core::DiffLine::Same(t) => ("same", t),
+                chaoz_core::DiffLine::Added(t) => ("added", t),
+                chaoz_core::DiffLine::Removed(t) => ("removed", t),
+            };
+            JsValue::from(Array::of2(&kind.into(), &text.into()))
+        })
+        .collect()
+}
+
+/// Makes the note equal to a version with new changes, which the next sync sends.
+#[wasm_bindgen]
+pub fn restore_version(bytes: &[u8]) -> Result<(), JsValue> {
+    let content = chaoz_core::NoteContent::decode(bytes, proto::MAX_ANSWER as usize).map_err(err)?;
+    let store = store()?;
+    let mut s = store.lock().unwrap_or_else(|e| e.into_inner());
+    s.restore_note(&content).map(|_| ()).map_err(err)
+}
+
+/// The user left a note that a different user shares: the store drops its copy.
+#[wasm_bindgen]
+pub fn sync_left(origin: &str, note: &str) -> Result<(), JsValue> {
+    let note: ItemId = note.parse().map_err(|_| err("not an item id"))?;
+    let store = store()?;
+    let mut s = store.lock().unwrap_or_else(|e| e.into_inner());
+    s.drop_note(note).map_err(err)?;
+    s.remove_peer(&proto::shared_peer(origin, note)).map_err(err)
+}
+
+/// The attachments of a note that the store does not have: their hashes.
+#[wasm_bindgen]
+pub fn missing_attachments(note: &str) -> Result<Array, JsValue> {
+    let note: ItemId = note.parse().map_err(|_| err("not an item id"))?;
+    let store = store()?;
+    Ok(proto::attachments_wanted(&store, &[note]).map_err(err)?.into_iter().map(|(_, h)| JsValue::from(h)).collect())
 }

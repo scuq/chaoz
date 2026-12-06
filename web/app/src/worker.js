@@ -12,7 +12,7 @@ const STORE = "notes.db";
 // The list needs the title and two lines of each note, not a text of 100,000 words.
 const HEAD = 2000;
 
-const toRow = (r) => ({ id: r.id, title: title(r.text), detail: preview(r.text), images: imageHashes(r.text), changed: r.changed });
+const toRow = (r) => ({ id: r.id, title: title(r.text), detail: preview(r.text), images: imageHashes(r.text), changed: r.changed, share: r.share ?? null });
 
 const api = {
   notes({ filter = "all", tag = "", since = 0, limit = 500 }) {
@@ -45,8 +45,22 @@ const api = {
   signOut: (removeNotes) => sync.signOut(removeNotes),
   syncNow: () => (sync.kick(0), sync.current()),
   syncState: () => sync.current(),
-  /// A large attachment that the sync left for the moment the user opens its note.
-  getAttachment: (note, hash) => sync.attachment(note, hash),
+  /// The attachments of a note that the device does not have, also those over 16 MB that the
+  /// sync left for the moment the user opens the note. Gives the hashes that came.
+  async getAttachments(note) {
+    const got = [];
+    for (const hash of core.missing_attachments(note)) if (await sync.attachment(note, hash).catch(() => false)) got.push(hash);
+    return got;
+  },
+  readOnly: (id) => core.read_only(id),
+  shareInfo: (note) => sync.shareInfo(note),
+  share: (note, user, role) => sync.share(note, user, role),
+  unshare: (note, user) => sync.unshare(note, user),
+  leave: (note) => sync.leave(note),
+  versions: (note) => sync.versions(note),
+  version: (note, seq) => sync.version(note, seq),
+  restore: (note, seq) => sync.restore(note, seq),
+  saveVersion: (note) => sync.saveVersion(note),
   /// One change of the editor: `del` UTF-16 units at `at` become `insert`.
   save(id, at, del, insert) {
     core.save(id, at, del, insert);

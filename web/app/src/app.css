@@ -55,3 +55,50 @@ button {
   outline: 2px solid var(--blood-red);
   outline-offset: -2px;
 }
+
+/* The dialogs of the client: share and history (F057). */
+dialog.sheet {
+  width: min(520px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border: 1px solid var(--selected-row);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+dialog.sheet::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+dialog.sheet h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+dialog.sheet p {
+  color: var(--secondary-text);
+}
+
+dialog.sheet button,
+dialog.sheet select,
+dialog.sheet input {
+  font: inherit;
+  padding: 5px 10px;
+  border: 1px solid var(--selected-row);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+}
+
+dialog.sheet button:disabled {
+  opacity: 0.5;
+}
+
+dialog.sheet .end {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 14px;
+}

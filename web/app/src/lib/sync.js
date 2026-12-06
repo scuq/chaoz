@@ -127,6 +127,9 @@ async function once() {
     );
     await writeStaged();
     if (report.changed.length || report.refused.length) post({ event: "store-changed" });
+    // The server refused changes of a note that the user can only read: the store took them
+    // back, and the user must see that (F057).
+    if (report.refused.length) post({ event: "refused", notes: report.refused });
     show({ phase: "idle", step: "", pending: core.sync_pending(account.server), full: report.full, waiting: report.waiting, usage: report.usage ?? state.usage, last: Date.now() });
     return true;
   } catch (e) {
@@ -268,6 +271,94 @@ export async function attachment(note, hash) {
 }
 
 export const current = () => state;
+
+/// A request with a JSON body or none, for the shares and the versions. Gives { status, json,
+/// body }.
+async function json(method, path, value) {
+  if (!account) throw new Error("sign in to the server first");
+  for (const again of [true, false]) {
+    const headers = { authorization: `Bearer ${await token()}` };
+    if (value !== undefined) headers["content-type"] = "application/json";
+    const res = await fetch(account.server + path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), cache: "no-store" });
+    if (res.status === 401 && again) {
+      access = null;
+      continue;
+    }
+    const body = new Uint8Array(await res.arrayBuffer());
+    let parsed = null;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(body));
+    } catch {}
+    if (res.status >= 400) throw new Error(parsed?.reason || parsed?.error_description || `the server answered ${res.status}`);
+    return { status: res.status, json: parsed, body };
+  }
+}
+
+const enc = encodeURIComponent;
+
+/// The owner, the role of the user, and the members of a note: { owner, role, members }.
+export async function shareInfo(note) {
+  return (await json("GET", `/v1/shares/${note}`)).json;
+}
+
+/// Shares a note with a user, or changes the role: read or write. The marks come with a sync.
+export async function share(note, user, role) {
+  await json("PUT", `/v1/shares/${note}/members/${enc(user)}`, { role });
+  kick(0);
+  return shareInfo(note);
+}
+
+export async function unshare(note, user) {
+  await json("DELETE", `/v1/shares/${note}/members/${enc(user)}`);
+  kick(0);
+  return shareInfo(note);
+}
+
+/// Leaves a note that a different user shares: the server removes the user, and the store
+/// drops its copy.
+export async function leave(note) {
+  await json("DELETE", `/v1/shares/${note}/members/${enc(account.user)}`);
+  core.sync_left(account.server, note);
+  post({ event: "store-changed" });
+}
+
+/// The versions of a note on the server, the newest first: { seq, at_ms, author, agent, summary }.
+export async function versions(note) {
+  return (await json("GET", `/v1/sync/notes/${note}/versions`)).json.versions;
+}
+
+const contents = new Map();
+
+async function versionBytes(note, seq) {
+  const key = `${note}/${seq}`;
+  if (!contents.has(key)) contents.set(key, (await json("GET", `/v1/sync/notes/${note}/versions/${seq}`)).body);
+  return contents.get(key);
+}
+
+/// One version as Markdown, and the lines of the change from it to the note now.
+export async function version(note, seq) {
+  const markdown = core.version_markdown(await versionBytes(note, seq));
+  const now = core.note_markdown(note);
+  return { markdown, now, diff: core.diff(markdown, now) };
+}
+
+/// Makes the note equal to a version. The next sync sends the change.
+export async function restore(note, seq) {
+  core.restore_version(await versionBytes(note, seq));
+  post({ event: "store-changed" });
+  changed();
+}
+
+/// Save Version: the note as the server has it now becomes a version. Gives its number, or
+/// null if the note did not change after the last version.
+export async function saveVersion(note) {
+  // The changes of this device first.
+  kick(0);
+  await new Promise((ok) => setTimeout(ok, 0));
+  while (running) await running;
+  const answer = (await json("POST", `/v1/sync/notes/${note}/versions`)).json;
+  return answer?.new ? answer.seq : null;
+}
 
 /// The worker closes: the sync that runs ends before its next request.
 export async function stop() {

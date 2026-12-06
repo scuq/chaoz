@@ -73,6 +73,9 @@ The client signs in as a device of its user (F054, ADR-028). `src/lib/account.js
 The sync runs in the worker (`src/lib/sync.js`). Its steps are those of the app and the command-line tool: `sync/src/proto.rs` has them with no network, and `core/src/sync.rs` of the web core puts them around the requests of the browser, so the worker answers the page during a sync.
 A sync starts at the start of the client, one second after a change, when the live channel of the server says that a different device changed a note, and when the network comes back.
 Attachments go to the server and come from it in parts of 4 MB. The sign-in of the device is a file on OPFS.
+Shares and versions work as in the app (F057). The Share button over a note opens a dialog: the owner adds a user of the server by name as a reader or an editor, changes the role, and removes a member, and a member leaves a note of a different user. A note that a different user shares shows who shares it and the role of the user, in its row and over the note, and the editor cannot change a note that the user can only read. If the server refuses a change of a note, because the role of the user changed before the device heard of it, the client takes the change back and says so.
+The History button lists the versions of the note on the server with the time, the author, and what changed. The user reads a version, compares it with the note now, restores it, and saves the note as a version.
+An attachment of more than 16 MB does not come with a sync, and comes when its note opens.
 The foot of the sidebar shows the account and where the notes are: on the server, on the way, or on this device only because there is no connection or the storage is full.
 
 ## Build
@@ -121,8 +124,6 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 
 ## Caveats
 
-- A note that a different user shares read-only can be edited in the client. The server refuses the change, and the client takes it back at the next sync. The client has no function for shares and versions yet.
-- An attachment of more than 16 MB does not come with a sync. The worker has the call for it, and the page does not use it yet.
 - The sign-in in an installed app is not tested. The manifest has the scope of the whole server, so that the pages of the sign-in stay in the window of the app.
 
 - A call that changes the store can fail in a tab that does not own the store, if the owner closes at that moment. The client does not send such a call again, because the owner may have done it.

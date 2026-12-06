@@ -8,6 +8,8 @@
   import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
   import Account from "./Account.svelte";
   import Palette from "./Palette.svelte";
+  import ShareDialog from "./ShareDialog.svelte";
+  import HistoryDialog from "./HistoryDialog.svelte";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
   import NoteView from "./NoteView.svelte";
@@ -37,6 +39,11 @@
   let hide = $state(localStorage.getItem("chaoz-hide") === "1");
   let saved = $state("saved");
   let noteView = $state(null);
+  // The share mark and the read-only state of the open note (F057).
+  let meta = $state({ readOnly: false, share: null });
+  let dialog = $state(null); // share, history, or null
+  // A message for the user, such as a change that the server refused.
+  let notice = $state("");
   // On a narrow screen one part shows at a time.
   let part = $state("list"); // sidebar, list, note
   const save = saver(call, (s) => (saved = s));
@@ -106,8 +113,29 @@
     await dropEmpty(id);
     selected = id;
     remote = null;
+    meta = id ? await noteMeta(id) : { readOnly: false, share: null };
     note = id ? { id, text: await call("text", id), at, length, focus: show } : null;
     if (show && id) part = "note";
+    // The attachments that the device does not have, also those over 16 MB, come now.
+    if (id && sync.signedIn) {
+      call("getAttachments", id).then(
+        (hashes) => hashes.forEach((h) => dispatchEvent(new CustomEvent("chaoz-attachment", { detail: h }))),
+        () => {},
+      );
+    }
+  }
+
+  async function noteMeta(id) {
+    const [readOnly, rows] = await Promise.all([call("readOnly", id), call("rows", [id])]);
+    return { readOnly, share: rows[0]?.share ?? null };
+  }
+
+  /// The server refused changes of notes that the user can only read: the store took them
+  /// back. The user sees it.
+  async function refused(notes) {
+    const rows = await call("rows", notes);
+    const names = rows.map((r) => `"${r.title}"`).join(", ");
+    notice = `The server refused your change of ${names}: you can only read ${notes.length === 1 ? "this note" : "these notes"}. The change was taken back.`;
   }
 
   async function view(next) {
@@ -163,7 +191,12 @@
     if (phase !== "ready") return;
     if (mine) return listSoon();
     await refresh();
-    if (note && selected === note.id) remote = { text: await call("text", note.id) };
+    if (note && selected === note.id) {
+      // The note can be gone: the user left it, or its owner ended the share.
+      if (!ids.includes(note.id) && !(found ?? []).some((r) => r.id === note.id)) return select(ids[0] ?? null, false);
+      remote = { text: await call("text", note.id) };
+      meta = await noteMeta(note.id);
+    }
   }
 
   function toggleHide() {
@@ -209,6 +242,7 @@
       : []),
     ...views.map(([filter, title]) => ({ title: `Show ${title}`, run: () => view({ filter, tag: "" }) })),
     ...(sync.signedIn ? [{ title: "Sync now", run: () => call("syncNow") }, { title: "Sign out", run: signOut }] : [{ title: "Sign in", run: signIn }]),
+    ...(sync.signedIn && note ? [{ title: "Share note", run: () => (dialog = "share") }, { title: "Show the history of the note", run: () => (dialog = "history") }] : []),
   ]);
 
   /// The keys of the client. The page gets them before the editor does, so that a key of the
@@ -252,7 +286,10 @@
       const times = await start({
         // A different tab changed the store.
         change: changed,
-        event: (m) => m.event === "sync" && (sync = m.state),
+        event: (m) => {
+          if (m.event === "sync") sync = m.state;
+          if (m.event === "refused") refused(m.notes);
+        },
         role: (r) => (document.documentElement.dataset.role = r),
       });
       await refresh();
@@ -291,6 +328,8 @@
         idle: () => save.idle(),
         select,
         sync: () => $state.snapshot(sync),
+        meta: () => $state.snapshot(meta),
+        notice: () => notice,
         measureKeys: () => measureKeys(noteView.view()),
         /// Opens a note at an offset: the time until the editor is there, and until its frame.
         async open(id, at = 0) {
@@ -333,6 +372,10 @@
       bind:this={noteView}
       {note}
       {remote}
+      {meta}
+      signedIn={sync.signedIn}
+      onshare={() => (dialog = "share")}
+      onhistory={async () => (await save.idle(), (dialog = "history"))}
       {hide}
       {saved}
       onedit={edited}
@@ -341,6 +384,18 @@
       onback={() => (part = "list")}
     />
   </div>
+  {#if dialog === "share" && note}
+    <ShareDialog note={note.id} title={found?.find((r) => r.id === note.id)?.title ?? rowMap[note.id]?.title ?? "Note"} {call} onclose={async (left) => ((dialog = null), left ? await refresh() : (meta = await noteMeta(note.id)))} />
+  {/if}
+  {#if dialog === "history" && note}
+    <HistoryDialog note={note.id} title={rowMap[note.id]?.title ?? "Note"} readOnly={meta.readOnly} {call} onclose={() => (dialog = null)} />
+  {/if}
+  {#if notice}
+    <div class="notice" role="alert">
+      <span>{notice}</span>
+      <button onclick={() => (notice = "")}>OK</button>
+    </div>
+  {/if}
   {#if palette}
     <Palette
       {commands}
@@ -386,6 +441,30 @@
     display: grid;
     grid-template-columns: 220px 310px 1fr;
     height: 100%;
+  }
+
+  .notice {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    max-width: min(640px, calc(100vw - 32px));
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--panel);
+    border: 1px solid var(--blood-red);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  }
+
+  .notice button {
+    border: 0;
+    border-radius: 6px;
+    padding: 5px 12px;
+    background: var(--selected-row);
+    cursor: pointer;
   }
 
   .message {

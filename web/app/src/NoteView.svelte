@@ -6,7 +6,16 @@
   /// `note` is { id, text, at } or null. `remote` is { text } when the store got a different
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
   /// user and a function for the full text.
-  let { note, remote = null, hide, saved, onedit, attach, onhide, onback } = $props();
+  /// `meta` is { readOnly, share } of the note: who shares it and the role of the user (F057).
+  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, saved, onedit, attach, onhide, onshare, onhistory, onback } = $props();
+
+  /// The line of the header for a note that users share.
+  let shareLine = $derived.by(() => {
+    const sh = meta.share;
+    if (!sh) return "";
+    if (sh.role === "owner") return sh.members === 1 ? "Shared with 1 user" : `Shared with ${sh.members} users`;
+    return sh.role === "write" ? `${sh.owner} shares this note with you. You can edit it.` : `${sh.owner} shares this note with you. You can read it.`;
+  });
   let host = $state(null);
   let editor = null;
 
@@ -21,6 +30,7 @@
       length: opened.length ?? 0,
       // The option of now: a change of it goes to the editor that runs, and makes no new one.
       hide: untrack(() => hide),
+      readOnly: untrack(() => meta.readOnly),
       attach,
       onchange: (changes) => onedit(opened.id, changes, mine.text),
     });
@@ -45,6 +55,11 @@
     if (remote) editor?.setText(remote.text);
   });
 
+  $effect(() => {
+    const on = meta.readOnly;
+    editor?.setReadOnly(on);
+  });
+
   /// The text of the editor now, and the editor for the tests.
   export const text = () => editor?.text() ?? "";
   export const focus = () => editor?.focus();
@@ -60,6 +75,13 @@
     </button>
     <span class="space"></span>
     {#if note}
+      {#if shareLine}
+        <span class="shared" class:locked={meta.readOnly}>{shareLine}</span>
+      {/if}
+      {#if signedIn}
+        <button class="option" onclick={onshare}>Share</button>
+        <button class="option" onclick={onhistory}>History</button>
+      {/if}
       {#if saved === "not saved"}
         <span class="unsaved" role="alert">Not saved</span>
       {/if}
@@ -123,6 +145,15 @@
     color: var(--secondary-text);
     font: 11px var(--mono);
     cursor: pointer;
+  }
+
+  .shared {
+    color: var(--secondary-text);
+    font-size: 12px;
+  }
+
+  .shared.locked {
+    color: var(--text);
   }
 
   .unsaved {
