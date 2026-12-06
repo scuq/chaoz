@@ -3,10 +3,9 @@
 ## BLUF
 
 `chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
-The base works: TLS listeners on port 8443 and an encrypted data directory.
-The accounts work: sign-in with a passkey, or with a password and a one-time code.
-Devices and agents get OAuth 2.1 tokens that the user can revoke.
-Sync, sharing, and MCP endpoints do not exist yet.
+It has TLS listeners on port 8443, accounts with passkeys or passwords, and OAuth 2.1 tokens for devices and agents.
+It keeps the notes of each user in an encrypted store and syncs them as batches of one note.
+Sharing and MCP endpoints do not exist yet.
 Put the server behind a reverse proxy that has the public certificate, and make the first account with `invite new`.
 
 ## Usage
@@ -22,6 +21,7 @@ Put the server behind a reverse proxy that has the public certificate, and make 
     chaoz-server [--config FILE] account lock NAME
     chaoz-server [--config FILE] account unlock NAME
     chaoz-server [--config FILE] account reset NAME [--days N]
+    chaoz-server [--config FILE] account delete NAME --yes
     chaoz-server [--config FILE] audit [--limit N]
 
 `serve` runs the server and is the default.
@@ -65,6 +65,8 @@ The data directory holds the database, the attachments, and the certificate.
 SQLCipher encrypts the database as a whole, with the audit log in it.
 Each attachment is a file that is sealed with a key of its own.
 The key of the certificate is a sealed file.
+The notes of each user are in a store of the core of their own, the file `users/ID.db` (ADR-031).
+SQLCipher encrypts each store with a key from the master key and the id of the user.
 The master key opens all of them, and it must come from outside the data directory.
 A copy of the data directory shows no content without the master key.
 
@@ -104,14 +106,49 @@ The store keeps only SHA-256 hashes of codes and tokens.
 A redirect address is an HTTPS address, or an HTTP address on a loopback address with a free port.
 The only scope is `account`: all notes of the user. The scopes of agents come with the MCP endpoints (ADR-030).
 
+### Sync of notes
+
+A device sends and gets the changes of one note as a batch (ADR-029).
+A batch has a compact binary form with the content type `application/vnd.chaoz.batch` and a version of the form.
+The personal data of the user, pin, archive, and the place of a note, has a batch of its own.
+Each route of sync needs an access token.
+
+The central database has the directory of the notes: the owner of each note.
+The first batch of a new note makes the sender its owner.
+A user reads and writes only the notes that the user owns. A note of a different user answers as a note that does not exist.
+
+The server checks each batch before the merge:
+
+- The size is at most `limits.batch_bytes`, and the form is not damaged.
+- No time stamp is more than 60 s after the clock of the server.
+- The user can write each note that a move names, and the note that each moved item is in on the server.
+- Each task state and each text change is for an item in a note of the user. A move of the batch can also bring the item.
+- The user has at most `limits.notes_per_account` notes, and the store has at most `limits.store_bytes` bytes.
+
+If one check fails, the server refuses the batch as a whole and changes nothing.
+The answer is JSON with the fields `error` and `reason`, and the audit log gets an entry with no content of a note.
+The client takes its changes back with `take_back` of the core.
+The personal batch can name only notes that the server has for the user, so a device sends its note batches first.
+
+After a merge, the live channel tells each other connection of the same user which note changed.
+A connection that missed messages gets the message `resync` and asks for the changed notes again.
+The server keeps at most `limits.open_stores` stores open and closes the store that was not used for the longest time.
+Each store has one lock, so a long merge of one user does not stop a different user.
+
 ### Routes
 
 | Route | Answer |
 |---|---|
 | `GET /healthz` | `{"status":"ok"}`, with no rate limit |
 | `GET /v1/info` | The name, the version, the public address, the HTTP version, and the client address as the server sees it |
-| `GET /v1/live` | The live channel as a WebSocket: a hello message, then a ping at each heartbeat |
-| `GET /v1/live/events` | The live channel as server-sent events: a hello event, then a comment at each heartbeat |
+| `GET /v1/live` | The live channel as a WebSocket: a hello message, then a ping at each heartbeat. With a token, also `{"type":"note","note":ID,"version":N}` and `{"type":"personal","version":N}` for the changes of other connections |
+| `GET /v1/live/events` | The live channel as server-sent events: a hello event, then a comment at each heartbeat. With a token, also `change` events with the same JSON |
+| `GET /v1/sync/notes?since=N` | `{"version":N,"notes":[ID...]}`: the notes of the user that changed after the version `N` of the store of the user |
+| `GET /v1/sync/notes/ID?since=N` | The batch of one note with the changes after the version `N` |
+| `GET /v1/sync/notes/ID/snapshot` | The note as it is now, as a batch |
+| `POST /v1/sync/notes/ID` | Merges the batch of one note. The answer has the new version and the number of changes. A refusal has the status 400, 403, 413, 422, or 507 |
+| `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
+| `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
 | `GET /register`, `GET /login`, `GET /account` | The pages to make an account, to sign in, and to see the account |
 | `GET /.well-known/oauth-authorization-server` | The metadata of the authorization server (RFC 8414) |
@@ -140,6 +177,10 @@ The environment wins.
 | `cert_file`, `key_file` | `CHAOZ_SERVER_CERT_FILE`, `CHAOZ_SERVER_KEY_FILE` | none | A certificate and a key in PEM form, in place of the self-signed one |
 | `limits.body_bytes` | `CHAOZ_SERVER_BODY_BYTES` | 33554432 | The largest request body |
 | `limits.requests_per_minute` | `CHAOZ_SERVER_REQUESTS_PER_MINUTE` | 600 | The requests of one client address in one minute. 0 is no limit |
+| `limits.batch_bytes` | `CHAOZ_SERVER_BATCH_BYTES` | 16777216 | The largest batch of one note |
+| `limits.notes_per_account` | `CHAOZ_SERVER_NOTES_PER_ACCOUNT` | 100000 | The notes of one account |
+| `limits.store_bytes` | `CHAOZ_SERVER_STORE_BYTES` | 1073741824 | The size of the store of one account. A larger store takes no batch |
+| `limits.open_stores` | `CHAOZ_SERVER_OPEN_STORES` | 64 | The stores of users that are open at one time |
 | `live_heartbeat_seconds` | none | 15 | The seconds between two signs of life on the live channel |
 
 The server refuses to start with no master key, and with a master key file in the data directory.
@@ -286,7 +327,8 @@ The notes and the connections of the account stay.
     sudo mv master-new.key master.key
     docker compose up -d chaoz
 
-The command `key rotate` runs with the old key and encrypts the data with the new key.
+The command `key rotate` runs with the old key and encrypts the data and the store of each user with the new key.
+If one step fails, the steps before it get the old key again.
 Then the server starts with the new key file.
 
 ### Back up the data
@@ -297,8 +339,16 @@ Then the server starts with the new key file.
     docker compose run --rm -v ./backup:/backup chaoz backup /backup/copy-1
     docker compose start chaoz
 
+The copy has the database, the attachments, and the store of each user.
 The copy is encrypted with the same master key.
 Keep the master key in a different place than the copy.
+
+### Delete an account
+
+    docker compose exec chaoz /chaoz-server account delete alice --yes
+
+The command removes the account, its sign-in data, its connections, its entries in the directory of the notes, and its store.
+You cannot undo it. If the user can change their mind, make a backup first.
 
 ## Files
 
@@ -306,6 +356,7 @@ Keep the master key in a different place than the copy.
 |---|---|
 | `server.db` | The encrypted database |
 | `blobs/` | One sealed file for each attachment |
+| `users/ID.db` | The encrypted store of the notes of one user |
 | `tls/cert.pem` | The self-signed certificate, public |
 | `tls/key.sealed` | The key of the certificate, sealed |
 
@@ -324,7 +375,10 @@ Keep the master key in a different place than the copy.
 - A user cannot change a password on the account page. Run `account reset` for the user.
 - A registration that waits for its TOTP code is in memory. A restart of the server ends it.
 - `backup` and `key rotate` open the database themselves. Stop the server first.
+- A move of an item between two notes is in the batches of both notes. If the server takes the first batch and refuses the second, the client sends both again.
+- An item in the trash keeps its text changes on the device until a restore (F028).
+- A live channel with no token gets only the heartbeat.
 
 ## See also
 
-`docs/principles.md`, ADR-026, ADR-027, ADR-028
+`docs/principles.md`, ADR-026, ADR-027, ADR-028, ADR-029, ADR-031

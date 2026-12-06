@@ -3,7 +3,7 @@
 use chaoz_server::config::Config;
 use chaoz_server::keys::MasterKey;
 use chaoz_server::store::Store;
-use chaoz_server::{Error, Result, serve, tls, web};
+use chaoz_server::{Error, Result, serve, sync, tls, web};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -31,7 +31,7 @@ enum Command {
         #[command(subcommand)]
         command: CertCommand,
     },
-    /// Write a consistent copy of the data to an empty directory. Stop the server first, or
+    /// Write a consistent copy of the data and of the store of each user to an empty directory. Stop the server first, or
     /// run it against the same data directory only when the server is idle.
     Backup { dir: PathBuf },
     /// Invites for new accounts.
@@ -55,7 +55,7 @@ enum Command {
 enum KeyCommand {
     /// Print a new random master key.
     New,
-    /// Encrypt the data with the key of a new file. Stop the server first.
+    /// Encrypt the data and the store of each user with the key of a new file. Stop the server first.
     Rotate {
         /// The file with the new master key.
         #[arg(long)]
@@ -88,6 +88,13 @@ enum AccountCommand {
         /// The days that the link is valid.
         #[arg(long, default_value_t = web::DEFAULT_INVITE_DAYS)]
         days: u32,
+    },
+    /// Delete an account with its notes, its connections, and its store. This cannot be undone.
+    Delete {
+        name: String,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -124,12 +131,19 @@ fn run(cli: Cli) -> Result<()> {
         Command::Key { command: KeyCommand::Rotate { new_key_file } } => {
             let new = MasterKey::from_file(&new_key_file)?;
             let store = Store::open(&config.data_dir, &master)?;
-            // The key of the certificate first: if the database step fails, the old key opens both.
-            tls::reseal(&config.data_dir, &master, &new)?;
-            if let Err(e) = store.rekey(&new) {
-                tls::reseal(&config.data_dir, &new, &master)?;
+            // The stores of the users first, then the certificate, then the database. If a step
+            // fails, the steps before it get the old key again.
+            let users = sync::rekey_all(&config.data_dir, &master, &new)?;
+            if let Err(e) = tls::reseal(&config.data_dir, &master, &new) {
+                sync::rekey_all(&config.data_dir, &new, &master)?;
                 return Err(e);
             }
+            if let Err(e) = store.rekey(&new) {
+                tls::reseal(&config.data_dir, &new, &master)?;
+                sync::rekey_all(&config.data_dir, &new, &master)?;
+                return Err(e);
+            }
+            println!("stores of users: {users}");
             Store::open(&config.data_dir, &new)?.audit("server", "", "master_key_rotated", "")?;
             println!("The data uses the new key. Start the server with {}.", new_key_file.display());
             Ok(())
@@ -149,7 +163,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Backup { dir } => {
             Store::open(&config.data_dir, &master)?.backup(&dir)?;
-            println!("backup: {}", dir.display());
+            let users = sync::backup_all(&config.data_dir, &dir, &master)?;
+            println!("backup: {} (stores of users: {users})", dir.display());
             Ok(())
         }
         Command::Invite { command: InviteCommand::New { days } } => {
@@ -181,6 +196,15 @@ fn run(cli: Cli) -> Result<()> {
                     }
                     store.audit(&name, "", "account_unlocked", "by the operator")?;
                     println!("{name} is active.");
+                }
+                AccountCommand::Delete { name, yes } => {
+                    if !yes {
+                        return Err(Error::Store(format!("this deletes {name} and all notes of {name}: add --yes")));
+                    }
+                    let id = store.delete_user(&name)?.ok_or_else(|| unknown(&name))?;
+                    sync::delete_store_files(&config.data_dir, &id)?;
+                    store.audit(&name, "", "account_deleted", "by the operator")?;
+                    println!("{name} is deleted.");
                 }
                 AccountCommand::Reset { name, days } => {
                     let code = store.reset_signin(&name, days)?.ok_or_else(|| unknown(&name))?;

@@ -61,7 +61,8 @@ pub async fn start(config: Config, master: &MasterKey) -> Result<Running> {
     let quic = quinn::Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(quic_crypto)), addr)?;
 
     let body_limit = config.limits.body_bytes;
-    let state = AppState::new(Arc::new(config), store, addr.port())?;
+    let stores = Arc::new(crate::sync::UserStores::new(&config.data_dir, master, config.limits.open_stores)?);
+    let state = AppState::new(Arc::new(config), store, stores, addr.port())?;
     let router = app::router(state.clone());
     let (stop, stopped) = watch::channel(false);
     let tasks = vec![

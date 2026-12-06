@@ -154,6 +154,12 @@ pub struct Options {
     pub device: Option<u64>,
     /// The wall clock. The default is the system clock.
     pub clock: Option<Clock>,
+    /// The key that encrypts the file as a whole. Only a build with the feature `sqlcipher`
+    /// takes a key: a build with no encryption gives `Error::Key`.
+    pub key: Option<[u8; 32]>,
+    /// No thread of the store copies the write-ahead log: each commit that makes the log longer
+    /// than 1,000 pages copies it. For a process with many open stores, such as the server.
+    pub no_checkpoint_thread: bool,
 }
 
 /// The task state of an item.
@@ -266,8 +272,11 @@ impl Drop for Store {
 /// Copies the write-ahead log into the database in a second connection, so that no commit
 /// of the store waits for a checkpoint. A passive checkpoint does not take the write lock.
 /// The thread does no other writes: a save that waits for a lock waits in steps of milliseconds.
-fn start_checkpointer(path: &Path) -> Result<(mpsc::Sender<()>, JoinHandle<()>)> {
+fn start_checkpointer(path: &Path, key: Option<&[u8; 32]>) -> Result<(mpsc::Sender<()>, JoinHandle<()>)> {
     let c = Connection::open(path)?;
+    if let Some(key) = key {
+        unlock(&c, key)?;
+    }
     let (tx, rx) = mpsc::channel::<()>();
     let h = std::thread::spawn(move || {
         while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(CHECKPOINT_EVERY) {
@@ -276,6 +285,20 @@ fn start_checkpointer(path: &Path) -> Result<(mpsc::Sender<()>, JoinHandle<()>)>
         let _ = c.execute_batch("PRAGMA wal_checkpoint(PASSIVE)");
     });
     Ok((tx, h))
+}
+
+/// Gives the key to SQLCipher. It must come before each other statement of the connection.
+fn unlock(db: &Connection, key: &[u8; 32]) -> Result<()> {
+    // SQLite with no encryption ignores `PRAGMA key` and writes plain text.
+    let cipher: Option<String> = db.query_row("PRAGMA cipher_version", [], |r| r.get(0)).optional()?;
+    if cipher.is_none() {
+        return Err(Error::Key("this build has no encryption: build the core with the feature sqlcipher"));
+    }
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    db.pragma_update(None, "key", format!("x'{hex}'"))?;
+    db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+        .map_err(|_| Error::Key("cannot open the store: wrong key, or a damaged file"))?;
+    Ok(())
 }
 
 impl Store {
@@ -288,6 +311,9 @@ impl Store {
     pub fn open_with(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
         let path = path.as_ref();
         let db = Connection::open(path)?;
+        if let Some(key) = &opts.key {
+            unlock(&db, key)?;
+        }
         // No memory map: with a cold cache, each page of a map is one page fault with no
         // read-ahead. The first search after a cold start of the 1,000,000-item benchmark took
         // 71 ms with the map and 41 ms without it.
@@ -353,7 +379,12 @@ impl Store {
         let clock = opts.clock.unwrap_or_else(|| {
             Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64)
         });
-        let checkpointer = Some(start_checkpointer(path)?);
+        let checkpointer = if opts.no_checkpoint_thread {
+            db.execute_batch("PRAGMA wal_autocheckpoint=1000")?;
+            None
+        } else {
+            Some(start_checkpointer(path, opts.key.as_ref())?)
+        };
         Ok(Store { db, hlc: Hlc::new(dev, last as u64, clock), docs: HashMap::new(), tick: 0, depth: 0, checkpointer })
     }
 
@@ -836,7 +867,7 @@ impl Store {
     /// The note that a change of an item belongs to: the note of the item, or for an item in the
     /// trash the note that it came from, so that each move goes to the devices that have the
     /// note. None for an item that was never in a note.
-    pub(crate) fn home(&self, id: ItemId) -> Result<Option<ItemId>> {
+    pub fn home(&self, id: ItemId) -> Result<Option<ItemId>> {
         let mut st = self.db.prepare_cached("SELECT parent FROM items WHERE id=?1")?;
         let mut cur = id;
         loop {

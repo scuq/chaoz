@@ -7,7 +7,7 @@
 //! - SQLite holds the current text, tree, and fields for reading and search (ADR-001).
 //! - The note is the unit of sync (ADR-029): the store exports and imports the changes of one
 //!   note as a batch. Pin, archive, and the place in the list are personal data with a batch of
-//!   their own.
+//!   their own. A batch has a compact binary form for the wire.
 
 mod batch;
 mod chunks;
@@ -19,6 +19,7 @@ pub mod markdown;
 mod notes;
 mod search;
 mod store;
+mod wire;
 
 pub use batch::{Batch, ImportReport, Source, StateOp, TakeBack, TextOp};
 pub use error::{Error, Result};
@@ -26,4 +27,5 @@ pub use hlc::{Clock, MAX_AHEAD_MS, Stamp, wall_ms};
 pub use id::ItemId;
 pub use notes::{Flag, NoteFilter, PersonalBatch, PersonalOp, PersonalValue};
 pub use search::{Order, Search, SearchHit, SearchOptions};
+pub use wire::WIRE_VERSION;
 pub use store::{Item, MergeReport, MoveOp, Options, Position, State, Store, TextChange};

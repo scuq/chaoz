@@ -47,7 +47,7 @@ pub enum Registration {
     Closed,
 }
 
-/// The limits for each client address.
+/// The limits for each client address and for each account.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
@@ -55,11 +55,26 @@ pub struct Limits {
     pub body_bytes: usize,
     /// The requests of one address in one minute. 0 means no limit.
     pub requests_per_minute: u32,
+    /// The largest batch of one note, in bytes. A batch also obeys `body_bytes`.
+    pub batch_bytes: usize,
+    /// The notes of one account.
+    pub notes_per_account: u64,
+    /// The bytes of the store of one account. A batch to a larger store gets a refusal.
+    pub store_bytes: u64,
+    /// The stores of users that stay open at one time.
+    pub open_stores: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { body_bytes: 32 * 1024 * 1024, requests_per_minute: 600 }
+        Self {
+            body_bytes: 32 * 1024 * 1024,
+            requests_per_minute: 600,
+            batch_bytes: 16 * 1024 * 1024,
+            notes_per_account: 100_000,
+            store_bytes: 1 << 30,
+            open_stores: 64,
+        }
     }
 }
 
@@ -130,6 +145,18 @@ impl Config {
         }
         if let Some(v) = get("CHAOZ_SERVER_REQUESTS_PER_MINUTE") {
             self.limits.requests_per_minute = v.parse().map_err(|e| bad("CHAOZ_SERVER_REQUESTS_PER_MINUTE", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_BATCH_BYTES") {
+            self.limits.batch_bytes = v.parse().map_err(|e| bad("CHAOZ_SERVER_BATCH_BYTES", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_NOTES_PER_ACCOUNT") {
+            self.limits.notes_per_account = v.parse().map_err(|e| bad("CHAOZ_SERVER_NOTES_PER_ACCOUNT", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_STORE_BYTES") {
+            self.limits.store_bytes = v.parse().map_err(|e| bad("CHAOZ_SERVER_STORE_BYTES", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_OPEN_STORES") {
+            self.limits.open_stores = v.parse().map_err(|e| bad("CHAOZ_SERVER_OPEN_STORES", e))?;
         }
         if let Some(v) = get("CHAOZ_SERVER_REGISTRATION") {
             self.registration = match v.as_str() {

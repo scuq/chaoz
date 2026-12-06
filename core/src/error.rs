@@ -17,6 +17,12 @@ pub enum Error {
     Position(&'static str),
     #[error("a remote timestamp is {ahead_ms} ms ahead of the local clock; the limit is {limit_ms} ms")]
     ClockAhead { ahead_ms: u64, limit_ms: u64 },
+    #[error("key: {0}")]
+    Key(&'static str),
+    #[error("damaged batch: {0}")]
+    Wire(&'static str),
+    #[error("the batch has {size} bytes; the limit is {limit} bytes")]
+    TooLarge { size: usize, limit: usize },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

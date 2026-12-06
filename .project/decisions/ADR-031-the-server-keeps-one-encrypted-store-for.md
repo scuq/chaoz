@@ -1,7 +1,7 @@
 ---
 id: ADR-031
 title: The server keeps one encrypted store for each user and one central database
-status: proposed
+status: accepted
 date: 2026-12-06
 tags: [server, store, sync]
 superseded_by:

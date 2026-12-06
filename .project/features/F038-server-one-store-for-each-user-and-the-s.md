@@ -1,11 +1,11 @@
 ---
 id: F038
 title: Server: one store for each user and the sync of note batches
-status: planned
+status: done
 phase: P03
 tags: [server, sync, core]
 decisions: [ADR-026, ADR-027, ADR-029, ADR-031]
-files: []
+files: [core/Cargo.toml, core/src/store.rs, core/src/error.rs, core/src/wire.rs, core/src/lib.rs, core/tests/cipher.rs, core/tests/common/mod.rs, server/Cargo.toml, server/src/sync.rs, server/src/app.rs, server/src/config.rs, server/src/lib.rs, server/src/main.rs, server/src/serve.rs, server/src/store.rs, server/tests/sync.rs, docs/server.md, README.md]
 ---
 
 ## Goal
@@ -28,3 +28,4 @@ The server keeps the notes of each user in a store of that user (ADR-031). It ta
 - Test: a copy of the data directory shows no text. A late move in the store of one user does not lock the store of a different user.
 
 ## Acceptance
+The core builds with the feature sqlcipher, opens a store with a key, refuses a wrong key, and runs with no checkpoint thread (core/tests/cipher.rs). Batches and personal batches have a binary wire form with a version; unit tests cover a round trip, each cut, a wrong version, a bad state, a list longer than the batch, and a too large batch. The server keeps one encrypted store for each user in users/ID.db with a key from HKDF, a limited cache of open stores, and the owner of each note in server.db. Routes under /v1/sync download the changed notes, a note batch, a snapshot, and the personal batch, and upload note and personal batches. Checks before each merge: size, clock, rights on each named note and on the note of each moved item, items of states and texts, notes per account, store size. A refusal is whole, has a reason, and writes the audit log with no content. The live channel tells the other connections of the user which note changed. key rotate and backup cover each store; account delete removes the store. server/tests/sync.rs: two devices converge through the server after offline work, a new device gets the same notes; a different user gets 404 for the note id, every forged or bad batch is refused and changes nothing, revoked and locked connections get 401; the data directory shows no text, a busy store of one user does not delay a different user, backup and rekey and delete work.

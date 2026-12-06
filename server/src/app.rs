@@ -41,6 +41,10 @@ pub struct AppState {
     pub webauthn: Arc<webauthn_rs::Webauthn>,
     /// The steps of registrations and sign-ins that wait for the user.
     pub pending: Arc<crate::web::Pending>,
+    /// The stores of the notes of the users (ADR-031).
+    pub stores: Arc<crate::sync::UserStores>,
+    /// The changes that the live channel tells.
+    pub hub: tokio::sync::broadcast::Sender<crate::sync::Changed>,
     limiter: Arc<Limiter>,
     /// The port of the HTTP/3 listener, for the Alt-Svc header.
     port: u16,
@@ -49,7 +53,7 @@ pub struct AppState {
 impl AppState {
     /// The public address must be an HTTPS address with a host: the browser gives passkeys
     /// and the session cookie only to such an origin.
-    pub fn new(config: Arc<Config>, store: Arc<Store>, port: u16) -> crate::Result<Self> {
+    pub fn new(config: Arc<Config>, store: Arc<Store>, stores: Arc<crate::sync::UserStores>, port: u16) -> crate::Result<Self> {
         let bad = |text: String| crate::Error::Config(format!("public_url {:?}: {text}", config.public_url));
         let url = url::Url::parse(&config.public_url).map_err(|e| bad(e.to_string()))?;
         let Some(host) = url.host_str().filter(|_| url.scheme() == "https") else {
@@ -58,7 +62,7 @@ impl AppState {
         let webauthn = webauthn_rs::WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name("chaoz").build()).map_err(|e| bad(e.to_string()))?;
         let limiter = Arc::new(Limiter::new(config.limits.requests_per_minute));
         let origin = url.origin().ascii_serialization();
-        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), limiter, port })
+        Ok(Self { config, store, origin, webauthn: Arc::new(webauthn), pending: Arc::default(), stores, hub: crate::sync::hub(), limiter, port })
     }
 }
 
@@ -70,6 +74,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/live/events", get(live_events))
         .merge(crate::web::routes())
         .merge(crate::oauth::routes())
+        .merge(crate::sync::routes())
         .layer(tower_http::limit::RequestBodyLimitLayer::new(state.config.limits.body_bytes))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -169,14 +174,37 @@ async fn info(State(state): State<AppState>, Extension(client): Extension<Client
     }))
 }
 
-/// The live channel as a WebSocket. It says hello and sends a ping at each heartbeat, so that a
-/// proxy keeps the connection. The messages of sync come with F031.
-async fn live_socket(State(state): State<AppState>, ws: WebSocketUpgrade) -> Response {
-    let beat = Duration::from_secs(state.config.live_heartbeat_seconds.max(1));
-    ws.on_upgrade(move |socket| live(socket, beat))
+/// The connection of a request to the live channel. With no Authorization header the channel
+/// gives only the heartbeat. A wrong token gets the answer 401.
+fn live_bearer(state: &AppState, headers: &HeaderMap) -> Result<Option<crate::oauth::Bearer>, Response> {
+    if headers.contains_key(header::AUTHORIZATION) { crate::oauth::bearer(state, headers).map(Some) } else { Ok(None) }
 }
 
-async fn live(mut socket: WebSocket, beat: Duration) {
+/// A change that this connection must hear: a change of its user from a different connection.
+fn for_me(b: &crate::oauth::Bearer, c: &crate::sync::Changed) -> bool {
+    c.user_id == b.user.id && c.grant_id != b.grant.id
+}
+
+/// The live channel as a WebSocket. It says hello and sends a ping at each heartbeat, so that a
+/// proxy keeps the connection. With a token it tells which note of the user changed.
+async fn live_socket(State(state): State<AppState>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let who = match live_bearer(&state, &headers) {
+        Ok(who) => who,
+        Err(res) => return res,
+    };
+    let beat = Duration::from_secs(state.config.live_heartbeat_seconds.max(1));
+    let changes = state.hub.subscribe();
+    ws.on_upgrade(move |socket| live(socket, beat, state, who, changes))
+}
+
+async fn live(
+    mut socket: WebSocket,
+    beat: Duration,
+    state: AppState,
+    who: Option<crate::oauth::Bearer>,
+    mut changes: tokio::sync::broadcast::Receiver<crate::sync::Changed>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
     if socket.send(Message::Text(json!({ "type": "hello" }).to_string().into())).await.is_err() {
         return;
     }
@@ -184,7 +212,21 @@ async fn live(mut socket: WebSocket, beat: Duration) {
     loop {
         tokio::select! {
             _ = ticks.tick() => {
+                // A revoked connection and a locked account hear nothing more.
+                if let Some(b) = &who && !state.store.grant_live(&b.grant.id).unwrap_or(false) {
+                    return;
+                }
                 if socket.send(Message::Ping(Default::default())).await.is_err() { return; }
+            }
+            change = changes.recv(), if who.is_some() => {
+                let text = match change {
+                    Ok(c) if who.as_ref().is_some_and(|b| for_me(b, &c)) => c.message().to_string(),
+                    Ok(_) => continue,
+                    // The connection missed changes: the client asks for all changed notes.
+                    Err(RecvError::Lagged(_)) => json!({ "type": "resync" }).to_string(),
+                    Err(RecvError::Closed) => return,
+                };
+                if socket.send(Message::Text(text.into())).await.is_err() { return; }
             }
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
@@ -195,10 +237,35 @@ async fn live(mut socket: WebSocket, beat: Duration) {
 }
 
 /// The live channel as server-sent events, for a client or a proxy with no WebSocket.
-async fn live_events(State(state): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn live_events(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    use tokio::sync::broadcast::error::RecvError;
+    let who = match live_bearer(&state, &headers) {
+        Ok(who) => who,
+        Err(res) => return res,
+    };
     let beat = Duration::from_secs(state.config.live_heartbeat_seconds.max(1));
-    let hello = stream::once(async { Ok(Event::default().event("hello").data("{}")) });
-    Sse::new(hello.chain(stream::pending())).keep_alive(KeepAlive::new().interval(beat).text("alive"))
+    let hello = stream::once(async { Ok::<_, Infallible>(Event::default().event("hello").data("{}")) });
+    let changes: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>> = match who {
+        None => Box::pin(stream::pending()),
+        Some(b) => {
+            let rx = state.hub.subscribe();
+            Box::pin(stream::unfold((rx, b, state), |(mut rx, b, state)| async move {
+                loop {
+                    let event = match rx.recv().await {
+                        Ok(c) if for_me(&b, &c) => Event::default().event("change").data(c.message().to_string()),
+                        Ok(_) => continue,
+                        Err(RecvError::Lagged(_)) => Event::default().event("change").data(json!({ "type": "resync" }).to_string()),
+                        Err(RecvError::Closed) => return None,
+                    };
+                    if !state.store.grant_live(&b.grant.id).unwrap_or(false) {
+                        return None;
+                    }
+                    return Some((Ok(event), (rx, b, state)));
+                }
+            }))
+        }
+    };
+    Sse::new(hello.chain(changes)).keep_alive(KeepAlive::new().interval(beat).text("alive")).into_response()
 }
 
 /// The answer of the rate limit for one request.

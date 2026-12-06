@@ -18,7 +18,7 @@ impl Dev {
         let t = Arc::new(AtomicU64::new(start_ms));
         let c = t.clone();
         let clock: Clock = Box::new(move || c.load(Ordering::SeqCst));
-        let s = Store::open_with(dir.join(name), Options { device: Some(device << 1), clock: Some(clock) }).unwrap();
+        let s = Store::open_with(dir.join(name), Options { device: Some(device << 1), clock: Some(clock), ..Options::default() }).unwrap();
         assert_eq!(s.device(), device);
         Dev { s, t }
     }

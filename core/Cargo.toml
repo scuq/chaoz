@@ -8,6 +8,11 @@ description = "The core of chaoz: store, tree, text merge, and search index."
 [lib]
 name = "chaoz_core"
 
+[features]
+# The store encrypts its file as a whole with a key that the caller gives (SQLCipher). The server
+# uses it (ADR-031). The app and the command-line tool build with no encryption.
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }
 loro = "1.20"

@@ -1,5 +1,6 @@
-//! The data of the server on the disk (ADR-027): one SQLite database that SQLCipher encrypts as
-//! a whole, and attachment files that are each sealed with a key of their own.
+//! The data of the server on the disk (ADR-027, ADR-031): the central SQLite database that
+//! SQLCipher encrypts as a whole, and attachment files that are each sealed with a key of their
+//! own. The notes of each user are in a store of their own (`sync`).
 
 use crate::keys::{self, KEY_LEN, MasterKey};
 use crate::{Error, Result};
@@ -57,6 +58,7 @@ impl Store {
         )?;
         db.execute_batch(crate::accounts::SCHEMA)?;
         db.execute_batch(crate::oauth::SCHEMA)?;
+        db.execute_batch(crate::sync::SCHEMA)?;
         Ok(Self { db: Mutex::new(db), dir: dir.to_path_buf() })
     }
 
@@ -165,7 +167,7 @@ impl Store {
 }
 
 /// Gives SQLCipher a raw key of 32 bytes, with `PRAGMA key` or `PRAGMA rekey`.
-fn set_key(db: &Connection, pragma: &str, key: &[u8; KEY_LEN]) -> Result<()> {
+pub(crate) fn set_key(db: &Connection, pragma: &str, key: &[u8; KEY_LEN]) -> Result<()> {
     db.pragma_update(None, pragma, format!("x'{}'", hex::encode(key)))?;
     Ok(())
 }

@@ -9,6 +9,7 @@ pub mod keys;
 pub mod oauth;
 pub mod serve;
 pub mod store;
+pub mod sync;
 pub mod tls;
 pub mod totp;
 pub mod web;
@@ -28,6 +29,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("database: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("notes: {0}")]
+    Core(#[from] chaoz_core::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

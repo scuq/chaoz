@@ -1,10 +1,9 @@
 # Now
 
 Focus:
-- F038 Server: one store for each user and the sync of note batches
+- F031 Sync of the app and the command-line tool with the server
 
 Next:
-- F031 Sync of the app and the command-line tool with the server
 - F032 Images and attachments in notes
 - F034 Versions of a note: history, compare, and restore
 - F033 Share a note read-only or read-write
