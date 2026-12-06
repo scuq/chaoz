@@ -1,7 +1,7 @@
 ---
 id: P02
 title: Phase 2: outliner
-status: planned
+status: in_progress
 ---
 
 ## Goal

@@ -3,8 +3,9 @@
 ## BLUF
 
 chaoz is one fast store for the notes, outlines, tickets, and drawings of a person who is not organized.
-The notepad and the outliner work in the macOS app and the command-line tool.
-The server for sync, sharing, and AI agents has a plan and no code.
+The notepad, the outliner, and the command-line tool work.
+The server syncs, shares, and keeps versions of notes, and AI agents work on notes through MCP.
+Each phase waits for the trial of the owner, which the section "Phases" gives.
 The owner fixed four decisions, which the section "Fixed decisions" gives.
 Test each feature against the principles before you file it.
 
@@ -20,7 +21,7 @@ The models are Org mode for the concepts, Bear for the appearance, and Checkvist
 ## Fixed decisions
 
 The owner of the project made these decisions before this document.
-Each decision gets an architecture decision record when the first features are filed.
+The architecture decision records give the details: ADR-026 and ADR-031 for the data, ADR-010 for the core, ADR-030 for the AI, and ADR-012 for Markdown.
 
 ### Local-first data with a server that reads the notes
 
@@ -236,6 +237,15 @@ chaoz does not do these things:
 Phase 1 and phase 2 are the first scope.
 The later phases show the direction, and their order can change.
 
+The state of each phase:
+
+| Phase | Features | Open |
+|---|---|---|
+| 1: notepad | All built | The trial of the owner |
+| 2: outliner | All built | The trial of the owner |
+| 3: server | All built | A test with real agents and a server on the internet |
+| Later phases | None built | The order of the phases |
+
 ### Phase 1: notepad
 
 Phase 1 gives a tool that replaces a text editor for quick notes.
@@ -269,17 +279,34 @@ Phase 2 is complete when the owner moves the lists from Checkvist to chaoz.
 Use the palette to find a note from quick capture and move it into an outline.
 Open it again in the notepad and check that both modes show the same item and text.
 
+### Phase 3: server
+
+Phase 3 gives the server for sync, sharing, and AI agents (ADR-026 to ADR-031).
+The scope is:
+
+- One store for each user on the server, and the sync of note batches.
+- Accounts, sign-in, and OAuth for devices and agents.
+- Sync of the app and the command-line tool with no action from the user.
+- Images and attachments in notes.
+- Shares of a note, read-only or read-write.
+- Versions of a note: history, compare, and restore.
+- MCP endpoints of the server, and `chaoz mcp` on the Mac.
+- A help request on a note that an agent answers.
+
+Phase 3 is complete when two different agents do the same request on a note of the owner.
+Do the request once through the server and once through `chaoz mcp`.
+Then restore the version before each change.
+
 ### Later phases
 
 The later phases are, in the planned order:
 
 1. Depth for search: operators, tags in the text, dates in the text, and saved searches.
 2. Reminders on each item.
-3. The server: accounts, sync, images and attachments, sharing, versions, and MCP endpoints for AI agents (phase 3).
-4. The drop zone for screenshots, files, and pasted text.
-5. Tickets: states that the user defines, and views by state.
-6. Drawings.
-7. More platforms.
+3. The drop zone for screenshots, files, and pasted text.
+4. Tickets: states that the user defines, and views by state.
+5. Drawings.
+6. More platforms.
 
 ### Tasks and reminders
 
@@ -309,14 +336,15 @@ If the device is offline, show that the original needs a connection and keep its
 ## Open questions
 
 Each question becomes an architecture decision record before the phase that needs the answer.
+ADR-014 answers how the editor hides the Markdown characters.
+ADR-031 answers the encryption of the local store: the clients use the disk encryption of the system.
+The sync client sends an attachment in parts of 4 MiB.
 
 | Question | Necessary before |
 |---|---|
 | Which syntax gives a part of a note a name, so that it becomes a named subitem (ADR-002)? | Depth for search |
 | Can a task line in a note have a state in the store and a reminder? | Reminders |
-| How does the editor hide the Markdown characters and keep the cursor movement correct? | Phase 1 |
-| Does the client encrypt the local store, or does the disk encryption of the system do that? | Sync |
-| Can a note stay on one device only, so that the server never gets it? | Sync |
+| Can a note stay on one device only, so that the server never gets it? | Drop zone |
 | Which push service does each platform use? | Reminders with sync |
-| Which size limit and which part size do attachments have? | Drop zone |
+| Which size limit does one attachment have? | Drop zone |
 | Which format do drawings have? | Drawings |

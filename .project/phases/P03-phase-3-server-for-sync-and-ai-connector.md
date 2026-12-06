@@ -1,7 +1,7 @@
 ---
 id: P03
 title: Phase 3: server for sync, sharing, and AI agents
-status: planned
+status: in_progress
 ---
 
 ## Goal

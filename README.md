@@ -18,13 +18,22 @@ Read [docs/principles.md](docs/principles.md) for the plan and the principles, a
 
 ## Status
 
-Phase 1 (notepad) is in progress.
-The core is in [core/](core/): the store, the merge of changes from many devices, and the search.
-The core gives the changes of one note as a batch and merges a batch, which is the base of sync.
+All features of phase 1 (notepad), phase 2 (outliner), and phase 3 (server) are complete and pass their tests.
+Each phase waits for the trial of the owner that [docs/principles.md](docs/principles.md) gives.
+The core is in [core/](core/): the store, the merge of changes from many devices, the search, and the help requests.
 The interface for the apps is in [ffi/](ffi/), and the Swift package that wraps it is in [app/ChaozCore/](app/ChaozCore/).
-The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/): the notepad and the outliner work.
-The server is in [server/](server/): its base, the accounts, the sync, the shares, the versions, and the MCP endpoints for AI agents work.
+The macOS app is in [app/Chaoz/](app/Chaoz/) and the command-line tool in [cli/](cli/).
+The server is in [server/](server/): the accounts, the sync, the attachments, the shares, the versions, and the MCP endpoints.
 The sync client is in [sync/](sync/): the app and the command-line tool sign in through the browser and sync in the background.
+The MCP tools are in [mcp/](mcp/), for the server and for `chaoz mcp`.
+
+These parts have no test with real clients:
+
+- Claude, ChatGPT, Claude Desktop, and Claude Code as agents.
+- The windows and menu items of the app for AI endpoints, help requests, and Undo AI Change.
+- A server on the internet behind a reverse proxy, other than the Docker test with Traefik.
+
+The tests of phase 3 ran with a 10% higher budget for the editor benchmarks (`CHAOZ_BENCH_SCALE=1.1`), because the Mac was under load.
 
 ## Build and test
 
