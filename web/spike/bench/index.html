@@ -7,12 +7,25 @@
   const log = (t) => (document.getElementById("log").textContent += t + "\n");
   const q = new URLSearchParams(location.search);
   const worker = new Worker("worker.js", { type: "module" });
+  // With `post` in the address, the page sends its result to the server and goes to the address
+  // in the answer: for a browser that no tool can control.
+  const send = async (result) => {
+    if (!q.has("post")) return;
+    const { next } = await (await fetch("/result", { method: "POST", body: JSON.stringify(result) })).json();
+    // The worker holds the files of the store. Safari keeps a page that the user left, with its
+    // worker, and the next page cannot open the store: stop the worker first.
+    worker.terminate();
+    await new Promise((ok) => setTimeout(ok, 300));
+    if (next) location.href = next;
+    else log("Finished. You can close this tab.");
+  };
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.log) log(m.log);
     if (m.error) {
       log("ERROR " + m.error);
       window.__result = { error: m.error };
+      send(window.__result);
     }
     if (m.result) {
       // The time of the worker on the clock of the page: both origins are wall times.
@@ -20,11 +33,24 @@
       m.result.isolated = crossOriginIsolated;
       log(JSON.stringify(m.result, null, 1));
       window.__result = m.result;
+      send(m.result);
     }
   };
   worker.onerror = (e) => {
     log("ERROR " + e.message);
     window.__result = { error: e.message };
   };
-  worker.postMessage({ mode: q.get("mode") || "bench", name: q.get("name") || "base.db" });
+  if (q.get("mode") === "clean") {
+    // Deletes each directory of the origin that no open page holds.
+    worker.terminate();
+    const root = await navigator.storage.getDirectory();
+    const left = [];
+    for await (const name of root.keys()) await root.removeEntry(name, { recursive: true }).catch(() => left.push(name));
+    const est = await navigator.storage.estimate();
+    window.__result = { mode: "clean", left, storage_usage_mb: est.usage / 1e6 };
+    log(JSON.stringify(window.__result));
+    send(window.__result);
+  } else {
+    worker.postMessage({ mode: q.get("mode") || "bench", name: q.get("name") || "base.db", dir: q.get("dir") || ".opfs-sahpool" });
+  }
 </script>

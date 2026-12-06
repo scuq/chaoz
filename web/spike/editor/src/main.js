@@ -277,3 +277,47 @@ window.spike = {
   hiddenCount: () => view.plugin(hideMarkdown)?.decorations.size ?? 0,
   visibleText: () => view.contentDOM.innerText.slice(0, 300),
 };
+
+// With `auto` in the address, the page measures by itself and sends the result to the server:
+// for a browser that no tool can control. It has no real key events. `insertText` goes through
+// the text input of the browser, as a key does, and the time starts before the command.
+if (new URLSearchParams(location.search).has("auto")) {
+  const pct = (v, p) => [...v].sort((a, b) => a - b)[Math.round((v.length - 1) * p)];
+  const type = async (at, n) => {
+    await spike.cursor(at);
+    for (let i = 0; i < n; i++) {
+      const done = spike.armed();
+      keyAt = performance.now();
+      document.execCommand("insertText", false, "x");
+      await done;
+    }
+    const s = spike.take();
+    const work = s.map((x) => x.work);
+    const fr = s.map((x) => x.frame);
+    return { work_median: pct(work, 0.5), work_p99: pct(work, 0.99), work_max: pct(work, 1), frame_median: pct(fr, 0.5), frame_p99: pct(fr, 0.99), n: s.length };
+  };
+  (async () => {
+    const info = spike.info();
+    const r = { editor: true, agent: navigator.userAgent, info };
+    try {
+      const middle = Math.floor(info.chars / 2);
+      const end = Math.floor(info.chars * 0.9);
+      for (const hide of [false, true]) {
+        const c = (r[hide ? "hide_on" : "hide_off"] = {});
+        for (const [label, at, force] of [["open at the start", 0], ["open in the middle", middle], ["open at 90%", end], ["open in the middle, parse first", middle, true], ["open at 90%, parse first", end, true]]) {
+          const runs = [];
+          for (let i = 0; i < 7; i++) runs.push(await spike.open({ hide, at, force }));
+          const f = (k) => pct(runs.slice(1).map((x) => x[k]), 0.5);
+          c[label] = { parse: f("parse"), created: f("created"), first_frame: f("first"), first_frame_max: Math.max(...runs.slice(1).map((x) => x.first)), styled: f("styled"), onScreen: runs.every((x) => x.onScreen) };
+        }
+        await spike.open({ hide, at: info.normalAt + 100 });
+        c.key_normal = await type(info.normalAt + 100, 300);
+        c.key_long = await type(info.longAt + 6000, 300);
+      }
+    } catch (e) {
+      r.error = String(e);
+    }
+    const { next } = await (await fetch("/result", { method: "POST", body: JSON.stringify(r) })).json();
+    if (next) location.href = next;
+  })();
+}

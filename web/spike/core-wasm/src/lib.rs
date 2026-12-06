@@ -10,7 +10,7 @@ use rand::{Rng, SeedableRng};
 use rsqlite_vfs::transfer::{DbImport, DbTransfer};
 use rsqlite_vfs::VfsFilesManager;
 use sqlite_wasm_rs::WasmOsCallback;
-use sqlite_wasm_vfs::sahpool::{OpfsSAHImportTarget, OpfsSAHPoolCfg, OpfsSAHPoolUtil, install};
+use sqlite_wasm_vfs::sahpool::{OpfsSAHImportTarget, OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil, install};
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
@@ -43,12 +43,14 @@ fn options() -> Options {
     }
 }
 
-/// Makes OPFS the file system of SQLite. Returns the milliseconds that this took.
+/// Makes OPFS the file system of SQLite, with the files of the pool in the directory `dir` of
+/// the origin. Returns the milliseconds that this took.
 #[wasm_bindgen]
-pub async fn init() -> Result<f64, JsValue> {
+pub async fn init(dir: &str) -> Result<f64, JsValue> {
     console_error_panic_hook::set_once();
     let t = now();
-    let util = install::<WasmOsCallback>(&OpfsSAHPoolCfg::default(), true).await.map_err(err)?;
+    let cfg = OpfsSAHPoolCfgBuilder::new().directory(dir).build();
+    let util = install::<WasmOsCallback>(&cfg, true).await.map_err(err)?;
     POOL.with(|p| *p.borrow_mut() = Some(Box::leak(Box::new(util))));
     Ok(now() - t)
 }

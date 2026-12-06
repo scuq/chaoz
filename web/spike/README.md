@@ -22,7 +22,10 @@ They are not the web client. The results are in the records F046 and F047.
 cd bench && npm install
 node run.mjs                                # the core, on 1,000,000 items
 node run-editor.mjs                         # the editor
+node run-safari.mjs                         # the core and the editor in Safari
 ```
+
+`run-safari.mjs` opens one tab in Safari. Safari allows remote automation only with a setting of the user, so the pages measure by themselves and send the results to the server. At the end the tab deletes the store in Safari.
 
 `node run.mjs --items 100000 --browsers chrome` runs one browser on the small store.
 `--reset` deletes the store in the browser, and the next run imports it again.
@@ -32,6 +35,7 @@ Each runner prints one table for each browser and writes `results-*.json`.
 
 ## Limits of the measurements
 
-- The WebKit of Playwright is not Safari. A test in Safari on macOS and on iOS is open.
+- The WebKit of Playwright is not Safari. `run-safari.mjs` measures Safari on macOS, with typed text from the command `insertText` and no real key events. A test in Safari on iOS is open.
 - "Page load until the store is open" is a new page in a browser that runs, with the module in the cache. It is not the cold start of an installed web app.
 - The store in the browser has no write-ahead log and one connection: a second tab cannot open it.
+- The runners with Playwright keep one browser profile with the imported store for each browser in `target/spike-profiles/`, about 2 GB each for 1,000,000 items.

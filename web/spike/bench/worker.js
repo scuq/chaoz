@@ -13,13 +13,13 @@ onmessage = async (e) => {
   }
 };
 
-async function run({ mode, name }) {
+async function run({ mode, name, dir }) {
   const r = { mode, worker_start_ms: started };
   let t = performance.now();
   await init();
   r.wasm_ms = performance.now() - t;
   t = performance.now();
-  await core.init();
+  await core.init(dir);
   r.vfs_ms = performance.now() - t;
 
   if (mode === "reset") {

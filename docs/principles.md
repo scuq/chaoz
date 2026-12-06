@@ -128,6 +128,8 @@ Test: an automatic test finds each command in the palette, and each command has 
 ### 6. Native with a noir interface
 
 The app uses the native text and window system of each platform.
+A platform with no native app uses the web client, which the server serves under `/app` and which the user installs as a web app (ADR-034).
+The web client has the same look and the same functions, on the same core, and the budgets of principle 1 apply to it.
 Bear sets the bar for the editor and layout:
 
 - One text font, selected for long text, with true italics.
@@ -225,7 +227,7 @@ A local agent starts the command-line tool as its tool server.
 chaoz does not do these things:
 
 - A team workspace. Users share single notes, and chaoz has no channels, no roles of an organization, and no shared folders.
-- A web app for notes. A thin client contradicts principle 8. The server has web pages only for sign-in and account security.
+- A thin web client for notes, which keeps the notes only on the server: it contradicts principle 8. The web client under `/app` keeps all notes on the device and works offline (ADR-034).
 - Org syntax or Org files as the store.
 - A plugin system or configuration in a programming language.
 - Time records and code that runs in a note.
