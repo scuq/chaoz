@@ -40,7 +40,15 @@
     log("ERROR " + e.message);
     window.__result = { error: e.message };
   };
-  if (q.get("mode") === "clean") {
+  if (q.get("mode") === "persist") {
+    // Asks the browser for storage that it does not delete by itself, and reports the answer.
+    worker.terminate();
+    const before = await navigator.storage.persisted();
+    const granted = await navigator.storage.persist();
+    window.__result = { mode: "persist", before, granted, standalone: matchMedia("(display-mode: standalone)").matches, agent: navigator.userAgent };
+    log(JSON.stringify(window.__result));
+    send(window.__result);
+  } else if (q.get("mode") === "clean") {
     // Deletes each directory of the origin that no open page holds.
     worker.terminate();
     const root = await navigator.storage.getDirectory();

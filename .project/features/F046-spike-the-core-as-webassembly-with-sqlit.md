@@ -28,3 +28,4 @@ Met on 2026-12-06. The result: the core runs in a browser and keeps the budgets,
 - Found in Safari: a page that the user left stays alive with its worker, and the worker keeps the files of the store. The next page then cannot open the store (InvalidStateError). The client must stop the worker or close the store when the page hides.
 - Not tested: Safari on iOS, the loss of power during a save, the feature sqlcipher, and the cold start of an installed web app.
 - Results: web/spike/bench/results-core-1000000.json. Run: web/spike/README.md.
+- Persistent storage, Safari 27.2 on macOS, page in a tab (mode=persist of web/spike/bench/index.html): navigator.storage.persist() answered false, with no question to the user. A client that refuses to run with no persistent storage does not run in a Safari tab.
