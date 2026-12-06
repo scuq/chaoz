@@ -204,14 +204,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             }
             // The list and the watcher after the first display, not before it.
             DispatchQueue.main.async {
-                GlobalKeys.shared.onPress = { [weak self] _ in self?.capture(nil) }
-                GlobalKeys.shared.register(self.settings.captureKeys)
+                // The snapshot mode runs next to the app of the user on a store of examples:
+                // no global key, and no sync, which would send the examples to the account.
+                let snapshot = Measure.snapshotFolder != nil
+                if !snapshot {
+                    GlobalKeys.shared.onPress = { [weak self] _ in self?.capture(nil) }
+                    GlobalKeys.shared.register(self.settings.captureKeys)
+                }
                 self.readyForOutline = true
                 if let id = self.current, self.visibleOutliner == nil, self.hasOutline(id) { self.showOutline() }
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
-                self.sync.host = self
-                self.sync.start()
+                if !snapshot {
+                    self.sync.host = self
+                    self.sync.start()
+                }
             }
         }
         if let dir = Measure.snapshotFolder {
