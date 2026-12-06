@@ -68,6 +68,15 @@ class SignInAgain extends Error {}
 /// the server ends the connection when an old refresh token comes again.
 async function token() {
   if (access && Date.now() + MARGIN < access.until) return access.token;
+  // One refresh at a time: the sync and the live channel can ask at the same moment, and a
+  // second request with the same refresh token would end the connection.
+  refreshing ??= refresh().finally(() => (refreshing = null));
+  return refreshing;
+}
+
+let refreshing = null;
+
+async function refresh() {
   const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: account.refresh, client_id: account.client_id });
   const res = await fetch(`${account.server}/oauth/token`, { method: "POST", body: form });
   if (res.status === 400 || res.status === 401) throw new SignInAgain("the server does not know this device any more");

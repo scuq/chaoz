@@ -297,8 +297,8 @@ The audit log gets the entry `mcp_call` for each call of a tool, with the endpoi
 ### Web client
 
 The server serves the web client of chaoz under `/app` (ADR-034).
-The client is in `web/app/` and keeps the notes on the device, so the server gives only its files.
-The routes of the client need no sign-in.
+The client is in `web/app/` and keeps the notes on the device, so the routes under `/app` give only its files and need no sign-in.
+The client signs in as a device, as the app does: it registers itself as an OAuth client with the redirect address `/app/` of the public address, and it syncs with the routes under `/v1/sync` and the live channel (F054). The account page lists it as a connection.
 `server/build.rs` puts each file of `web/app/dist` into the binary at the build of the server.
 `/app` redirects to `/app/`, `/app/` is the page, and `/app/FILE` is one file.
 

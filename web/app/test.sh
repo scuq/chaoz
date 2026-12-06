@@ -16,6 +16,9 @@ node --test test/gate.test.mjs test/styler.test.mjs
 node test/e2e.mjs
 # The editor benchmarks of principle 1: a budget that breaks fails the tests.
 node test/bench-editor.mjs
+# The sign-in and the sync against a real server, with the command-line tool as a second device.
+(cd ../.. && cargo build -p chaoz-server -p chaoz-cli)
+node test/sync.mjs
 if [ "${1:-}" = "--bench" ]; then
     cd ../spike/bench
     [ -d node_modules ] || npm ci

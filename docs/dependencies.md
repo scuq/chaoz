@@ -647,7 +647,7 @@ The web client (`web/app`, ADR-034) is in the image of the server as files.
 | `svelte` | 5.60.2 | web client |
 | `vite` | 7.3.8 | build |
 
-`web/app/core/Cargo.lock` has 190 crates. These are not in `Cargo.lock` of the repository with the same version:
+`web/app/core/Cargo.lock` has 263 crates. These are not in `Cargo.lock` of the repository with the same version:
 
 | Crate | Version | Used by |
 |---|---|---|

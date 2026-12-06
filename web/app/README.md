@@ -4,7 +4,7 @@
 
 The web client shows the notes of a local store in a browser, on the same core as the app.
 The server `chaoz-server` serves it under `/app`, and the user can install it as a web app.
-It has the views, the tags, the note list, and an editor with Markdown styled while you type. It has no search, no sync, and no sign-in yet.
+It has the views, the tags, the note list, and an editor with Markdown styled while you type. It signs in to the server as a device of the user and syncs the notes with no user action. It has no search yet.
 Run `build.sh`, then `test.sh`.
 
 ## Usage
@@ -62,9 +62,14 @@ These functions are not in the client yet. They are features of phase 4:
 
 - The commands of the editor: bold, lists, tasks, tables, and the keys for them
 - The search (F055)
-- The sign-in and the sync (F054)
 
-The store is empty at the first start. Notes that the user writes stay on this device until the sync (F054).
+The store is empty at the first start, and the notes of a user who did not sign in stay on this device only.
+
+The client signs in as a device of its user (F054, ADR-028). `src/lib/account.js` registers the browser at the server, sends the user to the consent page of the server, and changes the code that comes back into tokens. The account page of the server lists the device, and the user can end its connection there.
+The sync runs in the worker (`src/lib/sync.js`). Its steps are those of the app and the command-line tool: `sync/src/proto.rs` has them with no network, and `core/src/sync.rs` of the web core puts them around the requests of the browser, so the worker answers the page during a sync.
+A sync starts at the start of the client, one second after a change, when the live channel of the server says that a different device changed a note, and when the network comes back.
+Attachments go to the server and come from it in parts of 4 MB. The sign-in of the device is a file on OPFS.
+The foot of the sidebar shows the account and where the notes are: on the server, on the way, or on this device only because there is no connection or the storage is full.
 
 ## Build
 
@@ -89,7 +94,8 @@ The client is 6.59 MB as files and 1.75 MB with Brotli.
 
     npx playwright install firefox webkit
 
-`test.sh` runs the tests of the styler and of the gate, the tests in the browsers (`test/e2e.mjs`), and the editor benchmarks of principle 1 (`test/bench-editor.mjs`): open a note of 100,000 words at its start and in the middle, and a key in a paragraph of 2,000 words. A budget that breaks fails the tests.
+`test.sh` builds the server and the command-line tool and runs `test/sync.mjs`: a server with a new data directory, a browser that signs in, and the command-line tool as a second device.
+`test.sh` also runs the tests of the styler and of the gate, the tests in the browsers (`test/e2e.mjs`), and the editor benchmarks of principle 1 (`test/bench-editor.mjs`): open a note of 100,000 words at its start and in the middle, and a key in a paragraph of 2,000 words. A budget that breaks fails the tests.
 `test.sh --bench` also needs the generated store from `cargo run --release -p chaoz-bench`.
 One benchmark is above its budget in each browser.
 The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the budget is 10 ms.
@@ -110,6 +116,10 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 | `dist/` | The output of the build, not in git |
 
 ## Caveats
+
+- A note that a different user shares read-only can be edited in the client. The server refuses the change, and the client takes it back at the next sync. The client has no function for shares and versions yet.
+- An attachment of more than 16 MB does not come with a sync. The worker has the call for it, and the page does not use it yet.
+- The sign-in in an installed app is not tested. The manifest has the scope of the whole server, so that the pages of the sign-in stay in the window of the app.
 
 - A call that changes the store can fail in a tab that does not own the store, if the owner closes at that moment. The client does not send such a call again, because the owner may have done it.
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).

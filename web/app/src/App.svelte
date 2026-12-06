@@ -163,7 +163,8 @@
   onMount(() => {
     begin();
     // The tests reach the store through the page.
-    if (new URLSearchParams(location.search).has("test")) {
+    // The switch in the storage of the page: the address loses its query in a sign-in.
+    if (new URLSearchParams(location.search).has("test") || localStorage.getItem("chaoz-test")) {
       window.chaoz = {
         call,
         refresh,
