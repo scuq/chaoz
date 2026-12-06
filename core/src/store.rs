@@ -478,8 +478,16 @@ impl Store {
             .query_map([COMPACT_AFTER], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // Merge steps of the full-text index until no work is left or the time is used.
+        // A browser has no monotonic clock for WebAssembly: the clock of the store measures there.
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
         let start = std::time::Instant::now();
-        while start.elapsed() < MAINTAIN_TIME {
+        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+        let elapsed = |_: &Store| start.elapsed();
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let start = self.hlc.wall_now();
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        let elapsed = |s: &Store| std::time::Duration::from_millis(s.hlc.wall_now().saturating_sub(start));
+        while elapsed(self) < MAINTAIN_TIME {
             let before = self.db.total_changes();
             self.batch(|s| Ok(s.db.execute("INSERT INTO search(search, rank) VALUES('merge', 500)", [])?))?;
             if self.db.total_changes() == before {

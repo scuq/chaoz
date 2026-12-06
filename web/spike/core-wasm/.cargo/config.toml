@@ -1,0 +1,8 @@
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="wasm_js"']
+
+# The ar of Xcode writes no symbol table for WebAssembly objects: use the one of the Rust toolchain
+# (rustup component add llvm-tools). scripts/build.sh sets AR_wasm32_unknown_unknown.

@@ -1,0 +1,121 @@
+{
+ "chrome": {
+  "mode": "bench",
+  "worker_start_ms": 7.840000003576279,
+  "wasm_ms": 26.33500000834465,
+  "vfs_ms": 53.48499998450279,
+  "import_ms": 194.33500000834465,
+  "import_mb": 217.346048,
+  "first_open": "open_ms=489.84 recent=50",
+  "ready_at": 1796558881963.7202,
+  "benches": [
+   {
+    "name": "open the store and list recent items (core part of the cold start)",
+    "median": 0.82,
+    "p99": 0.955,
+    "max": 0.955,
+    "budget": 300,
+    "n": 5
+   },
+   {
+    "name": "read the text of a note of 100,000 words (core part of open)",
+    "median": 0.29,
+    "p99": 0.895,
+    "max": 0.895,
+    "budget": 50,
+    "n": 20
+   },
+   {
+    "name": "search after a key press",
+    "median": 0.295,
+    "p99": 5.09,
+    "max": 5.76,
+    "budget": 50,
+    "n": 84
+   },
+   {
+    "name": "structure command in an outline of 10,000 items",
+    "median": 1.945,
+    "p99": 5.86,
+    "max": 10.895,
+    "budget": 16,
+    "n": 1000
+   },
+   {
+    "name": "save a change of a random item",
+    "median": 2.575,
+    "p99": 4.185,
+    "max": 15.86,
+    "budget": 10,
+    "n": 1000
+   },
+   {
+    "name": "save a change in a note of 100,000 words",
+    "median": 7.415,
+    "p99": 14.21,
+    "max": 19.04,
+    "budget": 10,
+    "n": 200
+   }
+  ],
+  "bench_total_ms": 9712.425000011921,
+  "storage_usage_mb": 289.408724,
+  "storage_quota_mb": 11026.826964,
+  "persisted": false,
+  "navigation_to_ready_ms": 904.84033203125,
+  "isolated": true,
+  "version": "151.0.7922.174",
+  "starts": [
+   {
+    "mode": "start",
+    "worker_start_ms": 1.9749999940395355,
+    "wasm_ms": 10.094999998807907,
+    "vfs_ms": 8.905000001192093,
+    "first_open": "open_ms=1.67 recent=50",
+    "ready_at": 1796558892268.455,
+    "navigation_to_ready_ms": 61.755126953125,
+    "isolated": true
+   },
+   {
+    "mode": "start",
+    "worker_start_ms": 1.9500000178813934,
+    "wasm_ms": 10.245000004768372,
+    "vfs_ms": 8.375,
+    "first_open": "open_ms=1.81 recent=50",
+    "ready_at": 1796558892625.105,
+    "navigation_to_ready_ms": 60.554931640625,
+    "isolated": true
+   },
+   {
+    "mode": "start",
+    "worker_start_ms": 2.0049999952316284,
+    "wasm_ms": 10.340000003576279,
+    "vfs_ms": 9.395000010728836,
+    "first_open": "open_ms=1.58 recent=50",
+    "ready_at": 1796558892979.23,
+    "navigation_to_ready_ms": 62.18994140625,
+    "isolated": true
+   },
+   {
+    "mode": "start",
+    "worker_start_ms": 2.2600000202655792,
+    "wasm_ms": 10.854999989271164,
+    "vfs_ms": 9.735000014305115,
+    "first_open": "open_ms=1.62 recent=50",
+    "ready_at": 1796558893336.45,
+    "navigation_to_ready_ms": 62.655029296875,
+    "isolated": true
+   },
+   {
+    "mode": "start",
+    "worker_start_ms": 2.0699999928474426,
+    "wasm_ms": 10.354999989271164,
+    "vfs_ms": 9.110000014305115,
+    "first_open": "open_ms=1.82 recent=50",
+    "ready_at": 1796558893689.165,
+    "navigation_to_ready_ms": 60.380126953125,
+    "isolated": true
+   }
+  ]
+ }
+}

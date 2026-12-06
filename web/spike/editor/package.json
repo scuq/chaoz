@@ -1,0 +1,20 @@
+{
+  "name": "chaoz-spike-editor",
+  "private": true,
+  "type": "module",
+  "description": "Spike F047: CodeMirror 6 as the editor of a web client.",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=esm --outfile=dist/main.js && cp src/index.html dist/index.html"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.0.0",
+    "@codemirror/lang-markdown": "^6.0.0",
+    "@codemirror/language": "^6.0.0",
+    "@codemirror/state": "^6.0.0",
+    "@codemirror/view": "^6.0.0",
+    "@lezer/highlight": "^1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

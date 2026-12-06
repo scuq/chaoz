@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>chaoz spike: the core in a browser</title>
+<pre id="log"></pre>
+<script type="module">
+  // The page only starts the worker and shows its messages: the store never runs on this thread.
+  const log = (t) => (document.getElementById("log").textContent += t + "\n");
+  const q = new URLSearchParams(location.search);
+  const worker = new Worker("worker.js", { type: "module" });
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.log) log(m.log);
+    if (m.error) {
+      log("ERROR " + m.error);
+      window.__result = { error: m.error };
+    }
+    if (m.result) {
+      // The time of the worker on the clock of the page: both origins are wall times.
+      m.result.navigation_to_ready_ms = m.result.ready_at - performance.timeOrigin;
+      m.result.isolated = crossOriginIsolated;
+      log(JSON.stringify(m.result, null, 1));
+      window.__result = m.result;
+    }
+  };
+  worker.onerror = (e) => {
+    log("ERROR " + e.message);
+    window.__result = { error: e.message };
+  };
+  worker.postMessage({ mode: q.get("mode") || "bench", name: q.get("name") || "base.db" });
+</script>
