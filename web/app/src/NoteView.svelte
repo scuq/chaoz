@@ -12,12 +12,13 @@
 
   // A new editor for each note. Only the id and the place start it, not each change.
   $effect(() => {
-    const opened = note && { id: note.id, text: note.text, at: note.at, focus: note.focus };
+    const opened = note && { id: note.id, text: note.text, at: note.at, length: note.length, focus: note.focus };
     if (!host || !opened) return;
     const mine = createEditor({
       parent: host,
       text: opened.text,
       at: opened.at ?? 0,
+      length: opened.length ?? 0,
       // The option of now: a change of it goes to the editor that runs, and makes no new one.
       hide: untrack(() => hide),
       attach,

@@ -256,6 +256,61 @@ for (const name of names) {
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("an attachment is one file with its hash as the name, the same bytes give the same attachment, and both tabs show the image in the list and in the note");
 
+    // The search of the list and the palette (F055).
+    const field = page.locator(".list input");
+    await field.fill("hotel");
+    await page.waitForFunction(() => chaoz.rows().length === 1 && chaoz.rows()[0] === "Trip to Lisbon");
+    assert.ok((await page.locator(".list li p").textContent()).includes("hotel near the river"));
+    await field.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "listbox");
+    await page.locator(".list li").click();
+    await page.waitForFunction(() => chaoz.view() && chaoz.text().startsWith("# Trip to Lisbon"));
+    // The note opens at the match, and the match is selected.
+    assert.equal(await page.evaluate(() => chaoz.view().state.sliceDoc(chaoz.view().state.selection.main.from, chaoz.view().state.selection.main.to)), "hotel");
+    await field.fill("pass");
+    await page.waitForFunction(() => chaoz.rows().length === 1);
+    await field.fill("lis");
+    await page.waitForFunction(() => chaoz.rows().length === 2);
+    assert.deepEqual((await page.evaluate(() => chaoz.rows())).sort(), ["Reading list", "Trip to Lisbon"]);
+    await field.fill("zzzzqqq");
+    await page.waitForSelector(".list .none");
+    assert.equal(await page.locator(".list .none").textContent(), "No note has these words");
+    await field.press("Escape");
+    await page.waitForFunction(() => chaoz.rows().length === 6);
+    assert.equal(await field.inputValue(), "");
+    step("the search field finds notes by a word and by the start of a word, shows the text around the match, and opens a note at the match");
+
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.locator("dialog.palette");
+    await palette.waitFor();
+    // Each command of the client is in the palette, with its key if it has one (principle 5).
+    const listed = await palette.locator("li").evaluateAll((items) => items.map((li) => [li.querySelector(".title")?.textContent, li.querySelector("kbd")?.textContent ?? null]));
+    const commands = await page.evaluate(() => chaoz.commands());
+    for (const c of commands) assert.ok(listed.some(([title, key]) => title === c.title && key === c.key), `the command ${c.title}`);
+    assert.ok(commands.length >= 12 && commands.find((c) => c.title === "New note").key.endsWith("N"));
+    await palette.locator("input").fill("show trash");
+    assert.equal(await palette.locator("li.selected .title").textContent(), "Show Trash");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".list .none");
+    assert.equal(await palette.count(), 0);
+    await page.keyboard.press("ControlOrMeta+k");
+    await palette.locator("input").fill("coffee");
+    // The answer of the search, not the newest notes that the palette showed before it.
+    await page.waitForFunction(() => document.querySelectorAll("dialog.palette li").length === 1);
+    await palette.locator("li", { hasText: "Groceries" }).waitFor();
+    await page.keyboard.press("ArrowDown");
+    while ((await palette.locator("li.selected .title").textContent()) !== "Groceries") await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => chaoz.text().startsWith("# Groceries"));
+    assert.equal(await page.evaluate(() => chaoz.view().state.sliceDoc(chaoz.view().state.selection.main.from, chaoz.view().state.selection.main.to)), "Coffee");
+    await page.keyboard.press("ControlOrMeta+k");
+    await palette.waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("dialog.palette"));
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    await page.waitForFunction(() => chaoz.rows().length === 6);
+    step(`the palette on Ctrl+K lists the ${commands.length} commands with their keys, runs a command, and opens a note at its match`);
+
     // The editor (F053): the styles of the app, typing that saves, a new note, hidden Markdown
     // characters, and images in the text.
     await page.locator(".list li", { hasText: "Trip to Lisbon" }).click();

@@ -1,9 +1,35 @@
 <script>
-  // The list of notes: the title in bold, two lines of the text, and the date of the change
-  // (NoteList.swift of the app).
+  // The list of notes: a search field, and for each note the title in bold, two lines of the
+  // text, and the date of the change (NoteList.swift of the app). The list draws only the rows
+  // near the screen, so that a store with many notes costs no more than a small one (F055).
   import { address } from "./lib/files.js";
 
-  let { rows, selected, onselect, onmenu, oncreate } = $props();
+  /// `ids` are the notes of the view, and `rowMap` has the rows that the page got so far.
+  /// `found` is the list of a search, or null. `onneed(from, to)` asks for the rows of a range.
+  let { ids, rowMap, found, query, selected, onselect, onneed, onsearch, onmenu, oncreate } = $props();
+
+  // Each row has this height, so that the place of a row needs no measure.
+  const ROW = 92;
+  const AROUND = 6;
+  let list = $state(null);
+  let top = $state(0);
+  let height = $state(800);
+
+  let count = $derived(found ? found.length : ids.length);
+  let from = $derived(Math.max(0, Math.floor(top / ROW) - AROUND));
+  let to = $derived(Math.min(count, Math.ceil((top + height) / ROW) + AROUND));
+  let rows = $derived.by(() => {
+    const out = [];
+    for (let i = from; i < to; i++) {
+      const id = found ? found[i].id : ids[i];
+      out.push({ id, row: found ? found[i] : rowMap[id] });
+    }
+    return out;
+  });
+
+  $effect(() => {
+    if (!found) onneed(from, to);
+  });
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
@@ -17,15 +43,36 @@
     return (d.getFullYear() === now.getFullYear() ? day : dayAndYear).format(d);
   }
 
+  const idAt = (i) => (found ? found[i]?.id : ids[i]);
+  const indexOf = (id) => (found ? found.findIndex((r) => r.id === id) : ids.indexOf(id));
+
+  /// Shows the row `i`: the list scrolls only if the row is not on the screen.
+  function reveal(i) {
+    if (!list) return;
+    if (i * ROW < list.scrollTop) list.scrollTop = i * ROW;
+    else if ((i + 1) * ROW > list.scrollTop + list.clientHeight) list.scrollTop = (i + 1) * ROW - list.clientHeight;
+  }
+
   /// Up and Down select the note before and after, as in the app.
   function keys(e) {
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-    if (!step || !rows.length) return;
+    if (!step || !count) return;
     e.preventDefault();
-    const at = rows.findIndex((r) => r.id === selected);
-    const next = rows[Math.min(rows.length - 1, Math.max(0, at + step))];
-    onselect(next.id, false);
-    document.getElementById(`note-${next.id}`)?.scrollIntoView({ block: "nearest" });
+    const next = Math.min(count - 1, Math.max(0, indexOf(selected) + step));
+    onselect(idAt(next), false);
+    reveal(next);
+  }
+
+  /// In the search field: Down and Return go to the list, and Escape ends the search.
+  function searchKeys(e) {
+    if (e.key === "Escape" && query) {
+      onsearch("");
+      e.preventDefault();
+    } else if ((e.key === "ArrowDown" || e.key === "Enter") && count) {
+      if (indexOf(selected) < 0) onselect(idAt(0), false);
+      list?.focus();
+      e.preventDefault();
+    }
   }
 </script>
 
@@ -34,35 +81,50 @@
     <button class="menu" aria-label="Views" onclick={onmenu}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
     </button>
-    <span class="space"></span>
+    <input type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" spellcheck="false" value={query} oninput={(e) => onsearch(e.currentTarget.value)} onkeydown={searchKeys} />
     <button class="new" aria-label="New note" title="New note (Alt+N)" onclick={oncreate}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
     </button>
   </header>
-  {#if rows.length}
+  {#if count}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <ul role="listbox" aria-label="Notes" tabindex="0" aria-activedescendant={selected ? `note-${selected}` : undefined} onkeydown={keys}>
-      {#each rows as r (r.id)}
+    <ul
+      bind:this={list}
+      bind:clientHeight={height}
+      role="listbox"
+      aria-label="Notes"
+      tabindex="0"
+      aria-activedescendant={selected ? `note-${selected}` : undefined}
+      style:--before="{from * ROW}px"
+      style:--after="{(count - to) * ROW}px"
+      onscroll={(e) => (top = e.currentTarget.scrollTop)}
+      onkeydown={keys}
+    >
+      {#each rows as { id, row } (id)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li id="note-{r.id}" role="option" aria-selected={r.id === selected} class:selected={r.id === selected} onclick={() => onselect(r.id)}>
-          <strong>{r.title}</strong>
-          <p>{r.detail}</p>
-          {#if r.images.length}
-            <!-- Up to three images of the note, as in the app (F032). -->
-            <div class="images">
-              {#each r.images as hash (hash)}
-                {#await address(hash) then src}
-                  <img {src} alt="" />
-                {/await}
-              {/each}
+        <li id="note-{id}" role="option" aria-selected={id === selected} class:selected={id === selected} onclick={() => onselect(id)}>
+          {#if row}
+            <div class="words">
+              <strong>{row.title}</strong>
+              <p>{row.detail}</p>
+              <time datetime={new Date(row.changed).toISOString()}>{dateText(row.changed)}</time>
             </div>
+            {#if row.images.length}
+              <!-- Up to two images of the note, at the side of the row. -->
+              <div class="images">
+                {#each row.images.slice(0, 2) as hash (hash)}
+                  {#await address(hash) then src}
+                    <img {src} alt="" />
+                  {/await}
+                {/each}
+              </div>
+            {/if}
           {/if}
-          <time datetime={new Date(r.changed).toISOString()}>{dateText(r.changed)}</time>
         </li>
       {/each}
     </ul>
   {:else}
-    <p class="none">No notes</p>
+    <p class="none">{found ? "No note has these words" : "No notes"}</p>
   {/if}
 </section>
 
@@ -71,6 +133,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
     background: var(--panel);
     border-left: 1px solid var(--background);
     border-right: 1px solid var(--background);
@@ -81,7 +144,24 @@
     flex: none;
     display: flex;
     align-items: center;
-    padding: 0 10px;
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--selected-row);
+    border-radius: 14px;
+    background: var(--background);
+    color: var(--text);
+    font: inherit;
+  }
+
+  input::placeholder {
+    color: var(--secondary-text);
   }
 
   .menu {
@@ -90,10 +170,6 @@
     background: none;
     padding: 8px;
     cursor: pointer;
-  }
-
-  .space {
-    flex: 1;
   }
 
   .new {
@@ -106,6 +182,7 @@
 
   .new svg,
   .menu svg {
+    display: block;
     width: 20px;
     height: 20px;
     fill: none;
@@ -117,20 +194,42 @@
   ul {
     list-style: none;
     margin: 0;
-    padding: 0 6px 12px;
+    padding: 0 6px;
     overflow-y: auto;
     flex: 1;
     outline: none;
   }
 
+  /* The room of the rows that the list does not draw, above and below. */
+  ul::before,
+  ul::after {
+    content: "";
+    display: block;
+  }
+
+  ul::before {
+    height: var(--before);
+  }
+
+  ul::after {
+    height: var(--after);
+  }
+
   li {
     position: relative;
-    padding: 10px 12px 12px;
+    display: flex;
+    gap: 10px;
+    box-sizing: border-box;
+    height: 92px;
+    padding: 10px 12px;
     border-radius: 6px;
     cursor: default;
-    /* A row that is not near the screen costs no layout. */
-    content-visibility: auto;
-    contain-intrinsic-size: auto 92px;
+    overflow: hidden;
+  }
+
+  .words {
+    flex: 1;
+    min-width: 0;
   }
 
   /* A thin line under each row that is not selected, as in the app. */
@@ -172,7 +271,7 @@
   }
 
   p {
-    margin: 2px 0 8px;
+    margin: 2px 0 6px;
     height: 2.7em;
     color: var(--secondary-text);
     font-size: 12px;
@@ -185,9 +284,8 @@
 
   .images {
     display: flex;
-    gap: 6px;
-    height: 44px;
-    margin-bottom: 8px;
+    gap: 4px;
+    align-items: center;
   }
 
   .images img {

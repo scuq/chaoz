@@ -34,7 +34,7 @@ The MCP tools are in [mcp/](mcp/), for the server and for `chaoz mcp`.
 The web client is in [web/app/](web/app/) (phase 4, F048).
 It is a base: the server serves it under `/app`, and it runs the core as WebAssembly in a worker of the browser.
 It has the views, the tags, the note list, and the editor with Markdown styled while you type.
-It signs in to the server as a device and syncs as the app does (F054). It has no search yet.
+It signs in to the server as a device and syncs as the app does (F054), and it has the search and the palette (F055).
 It runs with persistent storage or as an installed web app (ADR-036): in Safari and Chrome the user must install it first. Several tabs of one browser share the store (F050).
 [web/spike/](web/spike/) has the benchmark runners for the browsers and the spike of the editor.
 

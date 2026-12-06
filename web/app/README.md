@@ -4,7 +4,7 @@
 
 The web client shows the notes of a local store in a browser, on the same core as the app.
 The server `chaoz-server` serves it under `/app`, and the user can install it as a web app.
-It has the views, the tags, the note list, and an editor with Markdown styled while you type. It signs in to the server as a device of the user and syncs the notes with no user action. It has no search yet.
+It has the views, the tags, the note list, and an editor with Markdown styled while you type. It signs in to the server as a device of the user and syncs the notes with no user action.
 Run `build.sh`, then `test.sh`.
 
 ## Usage
@@ -43,6 +43,10 @@ Each other tab sends its calls to that tab on a broadcast channel, and a change 
 The owner gives the store up when its page closes, and when its page hides while a visible tab waits: the worker closes the store, and the next tab opens it.
 `src/lib/store.js` has this.
 
+The field over the list searches the notes with the search of the core, after each key (F055). A row of a search shows the text around the match, and its note opens at the match, with the match selected.
+The palette on `Ctrl+K`, and `Cmd+K` on a Mac, finds each note and each command of the client and shows the key of each command. The keys of the client use `Alt`, because a browser keeps keys such as `Ctrl+N`: `Alt+N` new note, `Alt+F` search, `Alt+H` hide the Markdown characters.
+The list draws only the rows near the screen. It gets the ids of all notes of the view and the rows of the notes near the screen, so a store with many notes costs no more than a small one.
+
 An attachment of a note is one file on OPFS in the directory `.chaoz-files`, with the hash of its bytes as its name (F051).
 The worker writes the file, and each tab reads it, so the list and the note show the images of a note with no network.
 `src/lib/files.js` has this. The images show above the text of the note until the editor shows them in the text.
@@ -61,7 +65,6 @@ The service worker `src/sw.js` keeps the files of the client, so that the client
 These functions are not in the client yet. They are features of phase 4:
 
 - The commands of the editor: bold, lists, tasks, tables, and the keys for them
-- The search (F055)
 
 The store is empty at the first start, and the notes of a user who did not sign in stay on this device only.
 
@@ -125,7 +128,6 @@ The save in a note of 100,000 words takes about 12 ms to 23 ms at p99, and the b
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
 - An installed app in Safari runs with no persistent storage. The client trusts the rule of Safari that it keeps the data of an installed web app (ADR-036).
 - The installed app is not measured yet in Chrome, in Edge, on Android, and on iOS (F049).
-- The list shows at most 500 notes.
 - A table shows as its Markdown text. The editor does not draw it as a table, as the app does.
 - A second tab that shows the same note gets the text of the first tab after each change. Two tabs that type in the same note at the same moment can lose keys of one of them.
 

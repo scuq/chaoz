@@ -165,6 +165,50 @@ for (const name of names) {
         if (!ok) broken.push(`${name}: Down moved the x of the cursor by ${drift.toFixed(1)} px`);
       }
     }
+    // The list with many notes (F055): it draws only the rows near the screen.
+    await page.keyboard.press("Alt+h");
+    const made = await page.evaluate(async () => {
+      const t0 = performance.now();
+      for (let i = 0; i < 3000; i++) await chaoz.call("create", `# Note ${i}\n\nThe text of the note with the number ${i} and the word marker${i % 50}.`);
+      await chaoz.refresh();
+      return performance.now() - t0;
+    });
+    const list = await page.evaluate(async () => {
+      const ul = document.querySelector(".list ul");
+      const drawn = document.querySelectorAll(".list li").length;
+      ul.scrollTop = ul.scrollHeight;
+      for (let i = 0; i < 100 && document.querySelector(".list li:last-child strong")?.textContent !== "A small note"; i++) await new Promise((r) => setTimeout(r, 20));
+      const last = document.querySelector(".list li:last-child strong")?.textContent;
+      const atEnd = document.querySelectorAll(".list li").length;
+      ul.scrollTop = 0;
+      const t = [];
+      for (let i = 0; i < 30; i++) {
+        const s = performance.now();
+        await chaoz.refresh();
+        t.push(performance.now() - s);
+      }
+      t.sort((a, b) => a - b);
+      return { count: chaoz.count(), drawn, atEnd, last, refresh: [t[15], t[29]] };
+    });
+    const fine = list.count === 3002 && list.drawn <= 40 && list.atEnd <= 40 && list.last === "A small note";
+    console.log(`${"a list of 3,002 notes".padEnd(52)} ${list.drawn} rows drawn at the start and ${list.atEnd} at the end, the last note shows: ${list.last === "A small note"}  ${fine ? "pass" : "FAIL"}  (3,000 notes made in ${(made / 1000).toFixed(1)} s)`);
+    if (!fine) broken.push(`${name}: the list of 3,002 notes: ${JSON.stringify(list)}`);
+    row("load the list of 3,002 notes again", list.refresh[0], list.refresh[1], 50);
+    // The search after each key of a word, a number, and two words.
+    const search = await page.evaluate(async () => {
+      const t = [];
+      let hits = 0;
+      for (const text of ["marker7", "number 2999", "text note word"]) {
+        for (let k = 1; k <= text.length; k++) {
+          const s = performance.now();
+          hits = (await chaoz.call("search", text.slice(0, k))).length;
+          t.push(performance.now() - s);
+        }
+      }
+      t.sort((a, b) => a - b);
+      return { median: t[Math.floor(t.length / 2)], p99: t[Math.round((t.length - 1) * 0.99)], hits };
+    });
+    row("search after a key, 3,002 notes", search.median, search.p99, 50, `  ${search.hits} notes for the last text`);
   } catch (e) {
     broken.push(`${name}: ${e.message.split("\n")[0]}`);
     console.log(`FAILED: ${e.message.split("\n")[0]}`);

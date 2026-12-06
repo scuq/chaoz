@@ -184,11 +184,12 @@ const imageField = StateField.define({
 });
 
 /// Makes an editor in `parent`.
-/// - `text`: the text of the note. `at`: the offset of the cursor, which the editor shows.
+/// - `text`: the text of the note. `at`: the offset of the cursor, which the editor shows, with
+///   `length` characters selected from there.
 /// - `hide`: hide the Markdown characters outside the lines of the selection.
 /// - `onchange(changes)`: the changes of the user, [{ at, delete, insert }], to apply in order.
 /// - `attach(bytes)`: keeps a pasted or dropped file and gives { hash, mime }.
-export function createEditor({ parent, text, at = 0, hide = false, onchange = () => {}, attach = null }) {
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, onchange = () => {}, attach = null }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -229,7 +230,8 @@ export function createEditor({ parent, text, at = 0, hide = false, onchange = ()
     parent,
     state: EditorState.create({
       doc: text,
-      selection: { anchor: start },
+      // A match of a search is selected, so that the user sees it.
+      selection: { anchor: start, head: Math.min(start + length, text.length) },
       extensions: [
         // The style element of the editor has the value that the policy of the page allows.
         EditorView.cspNonce.of(document.querySelector('meta[name="csp-nonce"]')?.content ?? ""),

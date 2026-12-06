@@ -12,10 +12,18 @@ const STORE = "notes.db";
 // The list needs the title and two lines of each note, not a text of 100,000 words.
 const HEAD = 2000;
 
+const toRow = (r) => ({ id: r.id, title: title(r.text), detail: preview(r.text), images: imageHashes(r.text), changed: r.changed });
+
 const api = {
   notes({ filter = "all", tag = "", since = 0, limit = 500 }) {
-    return core.notes(filter, tag, since, limit, HEAD).map((r) => ({ id: r.id, title: title(r.text), detail: preview(r.text), images: imageHashes(r.text), changed: r.changed }));
+    return core.notes(filter, tag, since, limit, HEAD).map(toRow);
   },
+  /// The ids of the notes of a view, in order. The list asks for the rows near the screen.
+  noteIds: ({ filter = "all", tag = "", since = 0, limit = 1_000_000 }) => core.note_ids(filter, tag, since, limit),
+  rows: (ids) => core.rows(ids, HEAD).map(toRow),
+  /// The notes that match a query, each with the text around the match and the place of the
+  /// match in the text of the note.
+  search: (query, limit = 100) => core.search(query, limit, HEAD).map((r) => ({ ...toRow(r), detail: r.snippet, at: r.position, length: r.length })),
   /// Keeps the bytes of a file as an attachment: the hash, the size, and the media type.
   async attach(bytes) {
     const a = core.attach(bytes);

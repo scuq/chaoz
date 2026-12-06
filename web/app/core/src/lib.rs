@@ -4,7 +4,7 @@
 //! system (OPFS) through a pool of synchronous access handles, so the page thread never touches
 //! the store. One worker of the origin can hold the pool.
 
-use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Store, TextChange};
+use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Search, SearchOptions, Store, TextChange};
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::collections::HashSet;
 use rsqlite_vfs::VfsFilesManager;
@@ -142,7 +142,78 @@ pub fn has_store(name: &str) -> Result<bool, JsValue> {
 /// Each row has the id, the first `head` characters of the text, and the time of the change.
 #[wasm_bindgen]
 pub fn notes(filter: &str, tag: &str, since: f64, limit: usize, head: usize) -> Result<Array, JsValue> {
-    let filter = match filter {
+    let filter = view(filter, tag, since)?;
+    with_store(|s| {
+        let out = Array::new();
+        for id in s.notes(&filter, limit)? {
+            let r = row(s, id, head)?;
+            out.push(&r);
+        }
+        Ok(out)
+    })
+}
+
+/// One row of a list: the id, the first `head` characters of the text, and the time of the change.
+fn row(s: &Store, id: ItemId, head: usize) -> chaoz_core::Result<Object> {
+    let item = s.get(id)?;
+    let end = item.text.char_indices().nth(head).map_or(item.text.len(), |(i, _)| i);
+    let row = Object::new();
+    set(&row, "id", id.to_string());
+    set(&row, "text", &item.text[..end]);
+    set(&row, "changed", item.changed_ms as f64);
+    Ok(row)
+}
+
+/// The ids of the notes of a view, in the order of `notes`. A list with many notes asks for the
+/// rows only near the screen (`rows`).
+#[wasm_bindgen]
+pub fn note_ids(filter: &str, tag: &str, since: f64, limit: usize) -> Result<Array, JsValue> {
+    let filter = view(filter, tag, since)?;
+    with_store(|s| Ok(s.notes(&filter, limit)?.into_iter().map(|i| JsValue::from(i.to_string())).collect()))
+}
+
+/// The rows of these notes, in their order. A note that is not there any more gives no row.
+#[wasm_bindgen]
+pub fn rows(ids: Vec<String>, head: usize) -> Result<Array, JsValue> {
+    with_store(|s| {
+        let out = Array::new();
+        for text in &ids {
+            if let Ok(id) = text.parse::<ItemId>()
+                && let Ok(r) = row(s, id, head)
+            {
+                out.push(&r);
+            }
+        }
+        Ok(out)
+    })
+}
+
+/// The notes that match a query, the best first, each once. A row has the fields of `row`, the
+/// text around the match, and the place of the match in the text of the note: `position` and
+/// `length` in UTF-16 units, or -1 if the match is in an item of the outline of the note.
+#[wasm_bindgen]
+pub fn search(query: &str, limit: usize, head: usize) -> Result<Array, JsValue> {
+    with_store(|s| {
+        let out = Array::new();
+        let mut seen = std::collections::HashSet::new();
+        for hit in s.search(query, SearchOptions { limit, ..Default::default() })? {
+            let Some(note) = s.note_of(hit.item)? else { continue };
+            if !seen.insert(note) {
+                continue;
+            }
+            let r = row(s, note, head)?;
+            set(&r, "snippet", hit.snippet);
+            let here = hit.item == note;
+            set(&r, "position", if here { hit.position as f64 } else { -1.0 });
+            set(&r, "length", if here { hit.length as f64 } else { 0.0 });
+            out.push(&r);
+        }
+        Ok(out)
+    })
+}
+
+fn view(filter: &str, tag: &str, since: f64) -> Result<NoteFilter, JsValue> {
+    Ok(match filter {
         "all" => NoteFilter::All,
         "untagged" => NoteFilter::Untagged,
         "todo" => NoteFilter::Todo,
@@ -153,19 +224,6 @@ pub fn notes(filter: &str, tag: &str, since: f64, limit: usize, head: usize) -> 
         "trash" => NoteFilter::Trash,
         "tag" => NoteFilter::Tag(tag.to_string()),
         _ => return Err(err("not a filter")),
-    };
-    with_store(|s| {
-        let out = Array::new();
-        for id in s.notes(&filter, limit)? {
-            let item = s.get(id)?;
-            let end = item.text.char_indices().nth(head).map_or(item.text.len(), |(i, _)| i);
-            let row = Object::new();
-            set(&row, "id", id.to_string());
-            set(&row, "text", &item.text[..end]);
-            set(&row, "changed", item.changed_ms as f64);
-            out.push(&row);
-        }
-        Ok(out)
     })
 }
 

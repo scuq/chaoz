@@ -7,6 +7,7 @@
   import { measureKeys } from "./lib/editor.js";
   import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
   import Account from "./Account.svelte";
+  import Palette from "./Palette.svelte";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
   import NoteView from "./NoteView.svelte";
@@ -19,7 +20,15 @@
   let problem = $state("");
   let entry = $state({ filter: "all", tag: "" });
   let tags = $state([]);
-  let rows = $state([]);
+  // The notes of the view: the ids of all, and the rows near the screen (F055).
+  let ids = $state([]);
+  let rowMap = $state({});
+  let shown = { from: 0, to: 40 };
+  // The search of the list: the text, and its results, or null with no search.
+  let query = $state("");
+  let found = $state(null);
+  let searches = 0;
+  let palette = $state(false);
   let selected = $state(null);
   // The note in the editor: { id, text, at }. The text is that of the moment the note opened.
   let note = $state(null);
@@ -51,21 +60,60 @@
 
   async function refresh() {
     const midnight = new Date().setHours(0, 0, 0, 0);
-    [rows, tags] = await Promise.all([call("notes", { ...entry, since: midnight }), call("tags")]);
-    if (!rows.some((r) => r.id === selected)) await select(rows[0]?.id ?? null, false);
+    const [nextIds, nextTags] = await Promise.all([call("noteIds", { ...entry, since: midnight }), call("tags")]);
+    // The rows near the screen first, so that the list does not show empty rows for a moment.
+    // At least a screen of rows: an empty list asked for none.
+    const near = nextIds.slice(shown.from, Math.max(shown.to, shown.from + 40));
+    const rows = near.length ? await call("rows", near) : [];
+    ids = nextIds;
+    tags = nextTags;
+    rowMap = Object.fromEntries(rows.map((r) => [r.id, r]));
+    if (query.trim()) await search(query);
+    else if (!nextIds.includes(selected)) await select(nextIds[0] ?? null, false);
   }
 
-  /// Opens a note in the editor, with the cursor at the offset `at`.
-  async function select(id, show = true, at = 0) {
+  /// The list draws the rows from `from` to `to`: gets those that it does not have.
+  async function need(from, to) {
+    shown = { from, to };
+    const missing = ids.slice(from, to).filter((id) => !rowMap[id]);
+    if (!missing.length) return;
+    const rows = await call("rows", missing);
+    rowMap = { ...rowMap, ...Object.fromEntries(rows.map((r) => [r.id, r])) };
+  }
+
+  /// The search of the list: the notes that match, after each key. An answer that comes after
+  /// a newer search does not show.
+  async function search(text) {
+    query = text;
+    const mine = ++searches;
+    if (!text.trim()) {
+      found = null;
+      return;
+    }
+    const rows = await call("search", text);
+    if (mine === searches) found = rows;
+  }
+
+  /// Opens a note of the list. A row of a search opens at its match.
+  function openRow(id, show = true) {
+    const hit = found?.find((r) => r.id === id);
+    return select(id, show, hit && hit.at >= 0 ? hit.at : 0, hit && hit.at >= 0 ? hit.length : 0);
+  }
+
+  /// Opens a note in the editor, with the cursor at the offset `at`, and `length` characters
+  /// selected from there.
+  async function select(id, show = true, at = 0, length = 0) {
     selected = id;
     remote = null;
-    note = id ? { id, text: await call("text", id), at, focus: show } : null;
+    note = id ? { id, text: await call("text", id), at, length, focus: show } : null;
     if (show && id) part = "note";
   }
 
   async function view(next) {
     entry = next;
     part = "list";
+    query = "";
+    found = null;
     await refresh();
   }
 
@@ -73,6 +121,8 @@
   async function create() {
     const id = await call("create", "");
     if (entry.filter !== "all") entry = { filter: "all", tag: "" };
+    query = "";
+    found = null;
     await refresh();
     await select(id);
   }
@@ -101,14 +151,36 @@
     localStorage.setItem("chaoz-hide", hide ? "1" : "0");
   }
 
-  /// Alt+N makes a note, and Alt+H hides or shows the Markdown characters. A browser keeps
-  /// Cmd+N and Ctrl+N for itself.
+  function focusSearch() {
+    part = "list";
+    queueMicrotask(() => document.querySelector(".list input")?.focus());
+  }
+
+  // Each command of the client, for the palette (principle 3) and with its key (principle 5).
+  // The keys use Alt, because a browser keeps keys such as Cmd+N and Ctrl+N for itself.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const key = (letter) => (mac ? `⌥${letter}` : `Alt+${letter}`);
+  const views = [["all", "All Notes"], ["untagged", "Untagged"], ["todo", "Todo"], ["today", "Today"], ["pinned", "Pinned"], ["shared", "Shared"], ["archived", "Archive"], ["trash", "Trash"]];
+  let commands = $derived([
+    { title: "New note", key: key("N"), code: "KeyN", run: create },
+    { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },
+    { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
+    { title: "Find a note or a command", key: mac ? "⌘K" : "Ctrl+K", run: () => (palette = true) },
+    ...views.map(([filter, title]) => ({ title: `Show ${title}`, run: () => view({ filter, tag: "" }) })),
+    ...(sync.signedIn ? [{ title: "Sync now", run: () => call("syncNow") }, { title: "Sign out", run: signOut }] : [{ title: "Sign in", run: signIn }]),
+  ]);
+
+  /// The keys of the client. The page gets them before the editor does, so that a key of the
+  /// client is not also a key of the editor: Ctrl+K deletes to the end of the line there.
   function keys(e) {
-    if (!e.altKey || e.metaKey || e.ctrlKey || phase !== "ready") return;
-    if (e.code === "KeyN") create();
-    else if (e.code === "KeyH") toggleHide();
-    else return;
+    if (phase !== "ready") return;
+    // On a Mac the palette is on Cmd+K, and Ctrl+K stays a key of the text.
+    const k = (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyK";
+    const command = k ? { run: () => (palette = !palette) } : e.altKey && !e.metaKey && !e.ctrlKey ? commands.find((c) => c.code === e.code) : null;
+    if (!command) return;
     e.preventDefault();
+    e.stopPropagation();
+    command.run();
   }
 
   /// The start (ADR-036): in a tab with no persistent storage the client opens no store, starts
@@ -168,7 +240,9 @@
       window.chaoz = {
         call,
         refresh,
-        rows: () => rows.map((r) => r.title),
+        rows: () => (found ?? ids.map((id) => rowMap[id]).filter(Boolean)).map((r) => r.title),
+        count: () => (found ? found.length : ids.length),
+        commands: () => commands.map((c) => ({ title: c.title, key: c.key ?? "" })),
         text: () => noteView?.text() ?? "",
         view: () => noteView?.view(),
         idle: () => save.idle(),
@@ -192,7 +266,7 @@
         },
       };
     }
-    addEventListener("keydown", keys);
+    addEventListener("keydown", keys, true);
     const hide = () => stop();
     // A page that comes back from the page cache of the browser has no worker: load it again.
     const show = (e) => e.persisted && location.reload();
@@ -201,7 +275,7 @@
     return () => {
       removeEventListener("pagehide", hide);
       removeEventListener("pageshow", show);
-      removeEventListener("keydown", keys);
+      removeEventListener("keydown", keys, true);
     };
   });
 </script>
@@ -211,7 +285,7 @@
     <Sidebar {entry} {tags} onselect={view}>
       <Account {sync} problem={accountProblem} onsignin={signIn} onsignout={signOut} onsync={() => call("syncNow")} />
     </Sidebar>
-    <NoteList {rows} {selected} onselect={select} onmenu={() => (part = "sidebar")} oncreate={create} />
+    <NoteList {ids} {rowMap} {found} {query} {selected} onselect={openRow} onneed={need} onsearch={search} onmenu={() => (part = "sidebar")} oncreate={create} />
     <NoteView
       bind:this={noteView}
       {note}
@@ -224,6 +298,14 @@
       onback={() => (part = "list")}
     />
   </div>
+  {#if palette}
+    <Palette
+      {commands}
+      search={(text) => (text.trim() ? call("search", text, 30) : call("notes", { limit: 20 }))}
+      onnote={(r) => select(r.id, true, r.at >= 0 ? r.at : 0, r.at >= 0 ? r.length : 0)}
+      onclose={() => (palette = false)}
+    />
+  {/if}
 {:else if phase === "refused"}
   <main class="message gate" data-refusals={refusals}>
     <h1>chaoz needs storage that stays</h1>
