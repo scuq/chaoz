@@ -7,8 +7,10 @@
 #   ASC_KEY_P8                 the App Store Connect API key, .p8 in base64
 #   ASC_KEY_ID, ASC_ISSUER_ID  the key ID and the issuer ID of that key
 # Variables:
-#   CHAOZ_BENCH_SCALE          multiplies the editor budgets in the tests; the default is 1.
-#                              A runner is slower than the reference Mac of principle 1.
+#   CHAOZ_BENCH_SCALE          multiplies the editor budgets in the tests; the default is 5.
+#                              A hosted runner is 3 to 4 times slower than the reference Mac of
+#                              principle 1: a key press in a paragraph of 2,000 words has a p99
+#                              of 55 ms to 61 ms there. The local test run keeps the budgets.
 # If the version of the app or of the client core has no tag app-vX.Y.Z or core-vX.Y.Z yet, a
 # successful build on main makes the tag (ADR-032).
 name: app
@@ -26,7 +28,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     env:
-      CHAOZ_BENCH_SCALE: ${{ vars.CHAOZ_BENCH_SCALE || '1' }}
+      CHAOZ_BENCH_SCALE: ${{ vars.CHAOZ_BENCH_SCALE || '5' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +50,7 @@ jobs:
           log="$RUNNER_TEMP/tests.log"
           # One annotation: the lines in the text, with % and the line ends escaped.
           note() { cut -c1-300 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }'; }
-          grep -nE "panicked at|FAILED|error(\[|:)|Test Case .* failed|failed \(" "$log" | cut -d: -f1 | head -8 > "$RUNNER_TEMP/fail.txt" || true
+          grep -nE "panicked at|FAILED|error(\[|:)|Test Case .* failed|failed \(|✘|recorded an issue" "$log" | grep -v "✘ Test run with" | cut -d: -f1 | head -8 > "$RUNNER_TEMP/fail.txt" || true
           while read -r n; do
             echo "::error title=Test failure at log line $n::$(sed -n "$((n > 3 ? n - 3 : 1)),$((n + 6))p" "$log" | note)"
           done < "$RUNNER_TEMP/fail.txt"
@@ -61,7 +63,7 @@ jobs:
       - name: Benchmarks, with the cold start of the app
         run: |
           swift build -c release --package-path app/Chaoz
-          cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz
+          cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz --scale "$CHAOZ_BENCH_SCALE"
       - name: Keychain with the Developer ID
         if: github.event_name != 'pull_request'
         env:
