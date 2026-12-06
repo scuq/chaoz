@@ -7,6 +7,8 @@
 //!   the server, and keeps the versions of both directions in the store (ADR-029, ADR-031).
 //! - A sync has three steps, so that an app does the network work off its main thread and the
 //!   short merge on it: `push`, `fetch`, and `apply`. `sync` does all three.
+//! - The history of a note is on the server: `versions`, `version`, and `save_version`. A
+//!   restore is a change of the store (`Store::restore_note`) that the next push sends.
 //! - If the server refuses a batch because the user cannot write the note, the client takes the
 //!   changes back and marks the note read-only.
 
@@ -16,7 +18,7 @@ pub mod vault;
 pub use login::{Login, begin_login};
 pub use vault::{Account, FileVault, MemoryVault, Vault};
 
-use chaoz_core::{Batch, ItemId, PeerState, PersonalBatch, Source, Store};
+use chaoz_core::{Batch, ItemId, NoteContent, PeerState, PersonalBatch, Source, Store};
 use serde::Deserialize;
 use std::io::{BufRead, BufReader};
 use std::str::FromStr;
@@ -60,6 +62,18 @@ impl From<ureq::Error> for Error {
     fn from(e: ureq::Error) -> Self {
         Error::Net(e.to_string())
     }
+}
+
+/// One version of a note on the server (F034).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Version {
+    pub seq: u64,
+    pub at_ms: u64,
+    /// The user and the device, or the agent, that made the changes of the version.
+    pub author: String,
+    pub agent: bool,
+    /// What changed after the version before.
+    pub summary: String,
 }
 
 /// The certificates that the client trusts, other than the roots of the system.
@@ -433,6 +447,41 @@ impl Client {
             }
         }
         Ok((got, missing))
+    }
+
+    /// The versions of a note on the server, the newest first (F034).
+    pub fn versions(&self, note: ItemId) -> Result<Vec<Version>> {
+        #[derive(Deserialize)]
+        struct List {
+            versions: Vec<Version>,
+        }
+        let body = self.get_ok(&format!("/v1/sync/notes/{note}/versions"))?;
+        let list: List = serde_json::from_slice(&body).map_err(|e| Error::Server { status: 200, message: e.to_string() })?;
+        Ok(list.versions)
+    }
+
+    /// The content of one version of a note, for a view, a comparison, or a restore.
+    pub fn version(&self, note: ItemId, seq: u64) -> Result<NoteContent> {
+        let body = self.get_ok(&format!("/v1/sync/notes/{note}/versions/{seq}"))?;
+        Ok(NoteContent::decode(&body, MAX_ANSWER as usize)?)
+    }
+
+    /// Save Version: the note as the server has it now becomes a version. Send the changes of
+    /// the device first. Gives the number of the new version, or None if the note did not change
+    /// after the last version.
+    pub fn save_version(&self, note: ItemId) -> Result<Option<u64>> {
+        #[derive(Deserialize)]
+        struct Saved {
+            seq: Option<u64>,
+            new: bool,
+        }
+        match self.call(Some(&[]), &format!("/v1/sync/notes/{note}/versions"))? {
+            (200, body) => {
+                let s: Saved = serde_json::from_slice(&body).map_err(|e| Error::Server { status: 200, message: e.to_string() })?;
+                Ok(s.seq.filter(|_| s.new))
+            }
+            (status, body) => Err(server_error(status, &body)),
+        }
     }
 
     /// Gets one attachment of a note, of any size: for a large attachment when the user opens

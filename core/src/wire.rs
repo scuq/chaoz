@@ -1,7 +1,7 @@
 //! The compact binary form of a batch and of a personal batch for the wire (F038).
 //!
 //! - The form starts with the bytes `CZ`, a kind (`N` for a note batch, `P` for a personal
-//!   batch), and the version of the form. A reader refuses a version that it does not know.
+//!   batch, `V` for the content of a version), and the version of the form. A reader refuses a version that it does not know.
 //! - A number is an unsigned LEB128 varint. An id is 16 bytes. A text or a byte string is its
 //!   length, then its bytes. An optional id is the byte 0, or the byte 1 and the id.
 //! - A reader checks each length against the bytes that are left before it reserves memory, so
@@ -16,11 +16,13 @@ pub const WIRE_VERSION: u8 = 1;
 
 const NOTE: u8 = b'N';
 const PERSONAL: u8 = b'P';
+const VERSION: u8 = b'V';
 /// The smallest encoded size of a move, a state, a text, and a personal write, in bytes.
 const MIN_MOVE: usize = 2 + 16 + 16 + 1 + 1 + 1;
 const MIN_STATE: usize = 16 + 1 + 2;
 const MIN_TEXT: usize = 16 + 1;
 const MIN_PERSONAL: usize = 16 + 1 + 1 + 2;
+const MIN_ITEM: usize = 16 + 16 + 1 + 1 + 1;
 
 #[derive(Default)]
 struct Writer(Vec<u8>);
@@ -248,6 +250,48 @@ impl PersonalBatch {
         }
         r.end()?;
         Ok(PersonalBatch { since, version, ops })
+    }
+}
+
+impl crate::NoteContent {
+    /// The content of a version in the binary form, kind `V`.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.head(VERSION);
+        w.id(self.note);
+        w.num(self.items.len() as u64);
+        for i in &self.items {
+            w.id(i.id);
+            w.id(i.parent);
+            w.bytes(i.key.as_bytes());
+            w.bytes(i.text.as_bytes());
+            w.0.push(i.state as u8);
+        }
+        w.0
+    }
+
+    /// Reads a content in the binary form. `limit` is the largest size that the caller takes.
+    pub fn decode(bytes: &[u8], limit: usize) -> Result<crate::NoteContent> {
+        let mut r = Reader::open(bytes, VERSION, limit)?;
+        let note = r.id()?;
+        let n = r.count(MIN_ITEM)?;
+        let mut items = Vec::with_capacity(n);
+        for _ in 0..n {
+            items.push(crate::VersionItem {
+                id: r.id()?,
+                parent: r.id()?,
+                key: r.text()?,
+                text: r.text()?,
+                state: match r.byte()? {
+                    0 => State::None,
+                    1 => State::Open,
+                    2 => State::Done,
+                    _ => return Err(Error::Wire("an unknown task state")),
+                },
+            });
+        }
+        r.end()?;
+        Ok(crate::NoteContent { note, items })
     }
 }
 

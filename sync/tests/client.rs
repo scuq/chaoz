@@ -40,7 +40,7 @@ fn field<'a>(page: &'a str, name: &str) -> &'a str {
 }
 
 /// The user in the browser: signs in, approves the device, and the browser goes to the loopback address.
-async fn browser_approves(server: &Running, name: &str, step: u64, consent: &str) {
+async fn browser_approves(server: &Running, name: &str, device: &str, step: u64, consent: &str) {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let web = reqwest::Client::builder()
@@ -56,7 +56,7 @@ async fn browser_approves(server: &Running, name: &str, step: u64, consent: &str
     let page = web.get(consent).send().await.unwrap().text().await.unwrap();
     let mut form: Vec<(&str, &str)> =
         ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "scope", "state", "csrf"].iter().map(|n| (*n, field(&page, n))).collect();
-    form.extend([("name", "Device"), ("decision", "allow")]);
+    form.extend([("name", device), ("decision", "allow")]);
     let res = web.post(format!("{}/oauth/authorize", server.state.origin)).form(&form).send().await.unwrap();
     assert_eq!(res.status(), 303);
     let back = res.headers()["location"].to_str().unwrap().to_string();
@@ -69,11 +69,11 @@ async fn browser_approves(server: &Running, name: &str, step: u64, consent: &str
 async fn sign_in(server: &Running, name: &str, device: &str, step: u64) -> (Client, Arc<MemoryVault>) {
     let tls = Tls { root_pem: Some(server.cert_pem.clone()) };
     let t = tls.clone();
-    let (origin, device) = (server.state.origin.clone(), device.to_string());
-    let login = tokio::task::spawn_blocking(move || begin_login(&origin, &device, &t)).await.unwrap().unwrap();
+    let (origin, dev) = (server.state.origin.clone(), device.to_string());
+    let login = tokio::task::spawn_blocking(move || begin_login(&origin, &dev, &t)).await.unwrap().unwrap();
     let consent = login.url.clone();
     let waiting = tokio::task::spawn_blocking(move || login.finish(Duration::from_secs(30)));
-    browser_approves(server, name, step, &consent).await;
+    browser_approves(server, name, device, step, &consent).await;
     let account = waiting.await.unwrap().unwrap();
     assert_eq!(account.user, name);
     let vault = Arc::new(MemoryVault::default());
@@ -162,6 +162,21 @@ async fn two_devices_sign_in_and_get_the_same_notes() {
     l.lock().unwrap().save_text(milk, TextChange::Replace("milk, 3 l")).unwrap();
     sync(&laptop, &l).await;
     assert_eq!(heard.await.unwrap(), vec![Event::Note(note)]);
+
+    // F034: the history. The edits of the phone ended the run of the laptop: one version or more.
+    let lc = laptop.clone();
+    let (versions, content, saved) = tokio::task::spawn_blocking(move || {
+        let saved = lc.save_version(note).unwrap();
+        let versions = lc.versions(note).unwrap();
+        let content = lc.version(note, versions.last().unwrap().seq).unwrap();
+        (versions, content, saved)
+    })
+    .await
+    .unwrap();
+    assert!(saved.is_some() && versions.len() >= 2, "{versions:?}");
+    assert_eq!(versions[0].author, "alice on Laptop");
+    // The first run of the laptop ends with its offline edits, when the phone sends its own.
+    assert_eq!(content.markdown(), "Shopping\n\n- milk, 2 l\n- bread\n  - rye");
 
     // Bob has a copy of the note of Alice, as a note that Alice shared. The server refuses his
     // change: his device takes it back and shows the note as read-only.

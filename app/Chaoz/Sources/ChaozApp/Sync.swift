@@ -147,6 +147,40 @@ final class SyncController {
         }
     }
 
+    // MARK: History (F034)
+
+    /// The versions of a note on the server, the newest first.
+    func versions(of note: String, done: @escaping (Result<[VersionEntry], Error>) -> Void) {
+        guard let client else { return done(.failure(ChaozError.SignIn(message: "not signed in"))) }
+        work.async {
+            let r = Result { try client.versions(note: note) }
+            DispatchQueue.main.async { done(r) }
+        }
+    }
+
+    /// The content of one version, or nil if the server does not give it.
+    func version(of note: String, seq: UInt64, done: @escaping (NoteVersion?) -> Void) {
+        guard let client else { return done(nil) }
+        work.async {
+            let v = try? client.version(note: note, seq: seq)
+            DispatchQueue.main.async { done(v) }
+        }
+    }
+
+    /// Save Version: sends the edits of this Mac, then asks the server for a version. Gives the
+    /// number of the new version, or nil if the note did not change after the last version.
+    func saveVersion(of note: String, done: @escaping (Result<UInt64?, Error>) -> Void) {
+        guard let client, let store = host?.syncStore else { return done(.failure(ChaozError.SignIn(message: "not signed in"))) }
+        host?.flushEdits()
+        work.async {
+            let r = Result { () -> UInt64? in
+                _ = try client.push(store: store)
+                return try client.saveVersion(note: note)
+            }
+            DispatchQueue.main.async { done(r) }
+        }
+    }
+
     /// Waits on the live channel on a thread of its own, and syncs at each change.
     private func listen() {
         generation += 1

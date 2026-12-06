@@ -45,9 +45,14 @@ fn account(server: &Running, name: &str) -> String {
 
 /// An access token for one connection of the user, as the code flow gives it.
 fn connect(server: &Running, user_id: &str, name: &str) -> String {
+    connect_with(server, user_id, name, oauth::SCOPE_ACCOUNT)
+}
+
+/// An access token with a scope: a scope other than the account is an agent.
+fn connect_with(server: &Running, user_id: &str, name: &str, scope: &str) -> String {
     let store = &server.state.store;
     let client = store.register_client(name, &[CALLBACK.to_string()]).unwrap();
-    let code = store.new_code(user_id, &client, CALLBACK, &oauth::challenge(VERIFIER), oauth::SCOPE_ACCOUNT, name).unwrap();
+    let code = store.new_code(user_id, &client, CALLBACK, &oauth::challenge(VERIFIER), scope, name).unwrap();
     store.exchange_code(&code, &client, CALLBACK, VERIFIER).map_err(|_| "exchange").unwrap().access
 }
 
@@ -413,5 +418,65 @@ async fn the_data_directory_shows_no_text_and_one_busy_store_stops_no_other_user
     sync::delete_store_files(&data, &alice)?;
     assert!(!sync::store_path(&data, &alice)?.exists());
     assert_eq!(central.note_owner(note)?, None);
+    Ok(())
+}
+
+/// F034: the server cuts a version when a different author edits, and before and after the
+/// change set of an agent. Only a user who can read the note sees its history.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_of_a_note_has_a_version_for_each_author_and_around_an_agent() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server"), &MasterKey::generate()?, |_| {}).await;
+    let alice = account(&server, "alice");
+    let bob = account(&server, "bob");
+    let mut laptop = Device::new(&server, dir.path(), "laptop", connect(&server, &alice, "Laptop"));
+    let mut phone = Device::new(&server, dir.path(), "phone", connect(&server, &alice, "Phone"));
+    let mut agent = Device::new(&server, dir.path(), "agent", connect_with(&server, &alice, "Claude", "notes"));
+    let bobs = Device::new(&server, dir.path(), "bob", connect(&server, &bob, "Laptop"));
+
+    let note = laptop.store.create(Position::LastIn(ItemId::ROOT), "Plan\n\nVienna")?;
+    laptop.store.create(Position::LastIn(note), "train")?;
+    laptop.sync().await;
+    phone.sync().await;
+    phone.store.save_text(note, TextChange::Replace("Plan\n\nVienna in May"))?;
+    phone.sync().await;
+    agent.sync().await;
+    agent.store.save_text(note, TextChange::Replace("Plan\n\nVienna in May\n\nAI: the train leaves at 8"))?;
+    agent.sync().await;
+
+    let (status, body) = laptop.get(&format!("/v1/sync/notes/{note}/versions")).await;
+    assert_eq!(status, 200);
+    let list: Value = serde_json::from_slice(&body)?;
+    let v = list["versions"].as_array().unwrap();
+    let who: Vec<(&str, bool)> = v.iter().map(|v| (v["author"].as_str().unwrap(), v["agent"].as_bool().unwrap())).collect();
+    assert_eq!(who, vec![("Claude", true), ("alice on Phone", false), ("alice on Laptop", false)]);
+    assert_eq!(v[2]["summary"], "first version");
+
+    // The version before the agent, as the history of the app reads it.
+    let seq = v[1]["seq"].as_u64().unwrap();
+    let (status, bytes) = laptop.get(&format!("/v1/sync/notes/{note}/versions/{seq}")).await;
+    assert_eq!(status, 200);
+    let before_agent = chaoz_core::NoteContent::decode(&bytes, usize::MAX)?;
+    assert_eq!(before_agent.markdown(), "Plan\n\nVienna in May\n\n- train");
+
+    // Bob knows the note id: the history answers as for a note that does not exist.
+    for path in [format!("/v1/sync/notes/{note}/versions"), format!("/v1/sync/notes/{note}/versions/{seq}")] {
+        assert_eq!(bobs.get(&path).await.0, 404, "{path}");
+    }
+    assert_eq!(bobs.post(&format!("/v1/sync/notes/{note}/versions"), Vec::new()).await.0, 404);
+
+    // The laptop takes the change of the agent back with a restore, then saves a version.
+    laptop.sync().await;
+    laptop.store.restore_note(&before_agent)?;
+    laptop.sync().await;
+    let (status, saved) = laptop.post(&format!("/v1/sync/notes/{note}/versions"), Vec::new()).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["new"], true);
+    let (_, again) = laptop.post(&format!("/v1/sync/notes/{note}/versions"), Vec::new()).await;
+    assert_eq!(again["new"], false, "no change after the last version: no new version");
+    phone.sync().await;
+    assert_eq!(dump(&phone.store), dump(&laptop.store));
+    assert!(!dump(&phone.store).contains("AI:"));
+    server.stop().await;
     Ok(())
 }

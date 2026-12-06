@@ -327,6 +327,7 @@ impl Store {
         db.execute_batch(notes::SCHEMA)?;
         db.execute_batch(crate::peer::SCHEMA)?;
         db.execute_batch(crate::attach::SCHEMA)?;
+        db.execute_batch(crate::version::SCHEMA)?;
         migrate(&db)?;
         // Written only if an index is missing: a write at each open shows as a change in each
         // other process.
@@ -623,6 +624,31 @@ impl Store {
             let before = s.note_of(id)?;
             let (from, to) = s.notes_of_move(id, parent)?;
             s.apply_move(&MoveOp { stamp, item: id, parent, key, from, to }, None)?;
+            let w = wall_ms(stamp.ts) as i64;
+            s.touch_note(before, w)?;
+            s.touch_note(s.note_of(id)?, w)?;
+            Ok(())
+        })
+    }
+
+    /// Moves an item, with its children, below a parent with an exact order key, for a restore
+    /// of a version. The key can be equal to the key of a sibling: the id orders them.
+    pub(crate) fn move_exact(&mut self, id: ItemId, parent: ItemId, key: &str) -> Result<()> {
+        self.batch(|s| {
+            if id.is_fixed() {
+                return Err(Error::Fixed(id));
+            }
+            s.rowid(id)?;
+            s.rowid(parent)?;
+            if s.is_ancestor(id, parent)? {
+                return Err(Error::Cycle(id));
+            }
+            s.writable(id)?;
+            s.writable(parent)?;
+            let stamp = s.hlc.now();
+            let before = s.note_of(id)?;
+            let (from, to) = s.notes_of_move(id, parent)?;
+            s.apply_move(&MoveOp { stamp, item: id, parent, key: key.to_string(), from, to }, None)?;
             let w = wall_ms(stamp.ts) as i64;
             s.touch_note(before, w)?;
             s.touch_note(s.note_of(id)?, w)?;

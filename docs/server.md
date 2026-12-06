@@ -4,7 +4,7 @@
 
 `chaoz-server` is the server of chaoz for sync, sharing, and AI agents.
 It has TLS listeners on port 8443, accounts with passkeys or passwords, and OAuth 2.1 tokens for devices and agents.
-It keeps the notes of each user in an encrypted store and syncs them as batches of one note.
+It keeps the notes and their versions in one encrypted store for each user, and syncs batches of one note.
 Sharing and MCP endpoints do not exist yet.
 Put the server behind a reverse proxy that has the public certificate, and make the first account with `invite new`.
 
@@ -140,6 +140,28 @@ A connection that missed messages gets the message `resync` and asks for the cha
 The server keeps at most `limits.open_stores` stores open and closes the store that was not used for the longest time.
 Each store has one lock, so a long merge of one user does not stop a different user.
 
+### Versions of a note
+
+The server keeps the history of each note in the store of the owner of the note (F034).
+A version is the note at one point, with its author, its time, and a summary of the change.
+The author is the user and the name of the connection, for example `alice on Laptop`, or the name of an agent.
+A connection with a scope other than `account` is an agent.
+
+The server makes a version at these points:
+
+- Before a batch of a different connection: the edits of the last connection become a version.
+- Before a batch after a pause of `limits.version_pause_seconds` in the edits of one connection.
+- Before and after each batch of an agent, so that a restore can take back the change of the agent.
+- At `POST /v1/sync/notes/ID/versions`, the command Save Version of the app.
+
+Before the history shows, edits with no change for the pause also become a version.
+A version that is equal to the version before it is not kept.
+The server keeps each version for `limits.version_days` days.
+After that it keeps the last version of each day (UTC).
+A user who can read a note sees its history.
+A restore is the work of the device: it gets the content of a version and makes new changes, which sync as each other change.
+So the server checks the right to write at the batch of the restore.
+
 ### Routes
 
 | Route | Answer |
@@ -154,6 +176,9 @@ Each store has one lock, so a long merge of one user does not stop a different u
 | `POST /v1/sync/notes/ID` | Merges the batch of one note. The answer has the new version and the number of changes. A refusal has the status 400, 403, 413, 422, or 507 |
 | `PUT /v1/sync/attachments/HASH?note=ID&offset=N&total=N` | One part of an attachment of a note that the user can write. The first part has the offset 0. After the last part the server checks the SHA-256 and seals the bytes |
 | `GET /v1/sync/attachments/HASH?note=ID&offset=N&length=N` | A part of an attachment, with its size in the header `x-chaoz-total`. The length 0 gives only the header. The note must be readable for the user and must refer to the attachment |
+| `GET /v1/sync/notes/ID/versions` | `{"versions":[{"seq":N,"at_ms":N,"author":TEXT,"agent":BOOL,"summary":TEXT}...]}`: the versions of the note, the newest first |
+| `POST /v1/sync/notes/ID/versions` | Save Version: `{"seq":N,"new":BOOL}`. `new` is false if the note did not change after the last version. Needs the right to write |
+| `GET /v1/sync/notes/ID/versions/N` | The content of the version `N` in the binary form of the core, with the content type `application/vnd.chaoz.version` |
 | `GET /v1/sync/personal?since=N` | The personal batch with the changes after the version `N` |
 | `POST /v1/sync/personal` | Merges a personal batch |
 | `GET /v1/account` | The name of the account and the connection of the access token. With no valid token: 401 and the address of the metadata |
@@ -189,6 +214,8 @@ The environment wins.
 | `limits.store_bytes` | `CHAOZ_SERVER_STORE_BYTES` | 1073741824 | The size of the store of one account. A larger store takes no batch |
 | `limits.attachment_bytes` | `CHAOZ_SERVER_ATTACHMENT_BYTES` | 268435456 | The size of one attachment |
 | `limits.part_bytes` | none | 8388608 | The largest part of an attachment in one request |
+| `limits.version_days` | `CHAOZ_SERVER_VERSION_DAYS` | 30 | The days that the server keeps each version of a note. After that, it keeps one version for each day |
+| `limits.version_pause_seconds` | `CHAOZ_SERVER_VERSION_PAUSE_SECONDS` | 300 | The seconds with no edit after which the edits of one connection become a version |
 | `limits.open_stores` | `CHAOZ_SERVER_OPEN_STORES` | 64 | The stores of users that are open at one time |
 | `live_heartbeat_seconds` | none | 15 | The seconds between two signs of life on the live channel |
 

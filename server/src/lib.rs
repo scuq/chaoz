@@ -13,6 +13,7 @@ pub mod store;
 pub mod sync;
 pub mod tls;
 pub mod totp;
+pub mod versions;
 pub mod web;
 
 /// An error of the server, with a text for the operator.

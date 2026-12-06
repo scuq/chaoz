@@ -31,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var settingsWindow: SettingsWindow?
     /// The sync with the server (F031).
     let sync = SyncController()
+    /// Note › History of the open note (F034).
+    private var historyWindow: HistoryWindow?
+    /// A short message in the status line, for example after Save Version.
+    private var flash: String?
     private var watcher: StoreWatcher?
     /// The editor area: the text of the note, or its outline (F018).
     private let area = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 760))
@@ -629,6 +633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// The text before the view settings: a read-only note, and a problem of the sync.
     private var statusNote: String {
         var parts: [String] = []
+        if let flash { parts.append(flash) }
         if let id = current, (try? store?.isReadOnly(id: id)) == true { parts.append("Read-only") }
         let s = sync.statusText
         if !s.isEmpty { parts.append(s) }
@@ -713,6 +718,10 @@ extension AppDelegate: NSMenuItemValidation {
             return true
         }
         if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) { return current != nil }
+        if item.action == #selector(saveVersion(_:)) {
+            return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
+        }
+        if item.action == #selector(showHistory(_:)) { return sync.signedIn && historyNote != nil }
         if item.action == #selector(goBack(_:)) { return history.canGoBack }
         if item.action == #selector(goForward(_:)) { return history.canGoForward }
         if item.action == #selector(putBack(_:)) {
@@ -920,6 +929,78 @@ extension AppDelegate {
     func attachmentsArrived() {
         editor.refreshImages()
         reloadList(query: list.query)
+    }
+}
+
+// MARK: History (F034)
+
+extension AppDelegate {
+    /// The note of the open note or item.
+    var historyNote: String? {
+        guard let id = current else { return nil }
+        return ((try? store.noteOf(id: id)) ?? nil) ?? id
+    }
+
+    private func showFlash(_ text: String) {
+        flash = text
+        updateStatus()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.flash == text else { return }
+            self.flash = nil
+            self.updateStatus()
+        }
+    }
+
+    @objc func saveVersion(_ sender: Any?) {
+        guard let note = historyNote else { return }
+        sync.saveVersion(of: note) { [weak self] r in
+            switch r {
+            case .success(.some): self?.showFlash("Version saved")
+            case .success(.none): self?.showFlash("No change after the last version")
+            case .failure(let e): self?.showFlash("Save Version failed: \(e.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func showHistory(_ sender: Any?) {
+        guard let note = historyNote, let item = try? store.get(id: note) else { return }
+        saveChanges()
+        historyWindow?.close()
+        let title = item.text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "Untitled"
+        let h = HistoryWindow(title: title.isEmpty ? "Untitled" : title, canRestore: (try? store.isReadOnly(id: note)) != true)
+        h.load = { [weak self] seq, done in self?.sync.version(of: note, seq: seq, done: done) }
+        h.current = { [weak self] in
+            self?.flushEdits()
+            return (try? self?.store.noteVersion(note: note))??.markdown() ?? ""
+        }
+        h.restore = { [weak self] v in self?.restoreVersion(v) }
+        historyWindow = h
+        h.showWindow(nil)
+        sync.versions(of: note) { [weak h] r in
+            switch r {
+            case .success(let list): h?.show(list)
+            case .failure(let e): h?.fail("The history needs the server: \(e.localizedDescription)")
+            }
+        }
+    }
+
+    /// A restore is a set of new changes of the note. Undo restores the note as it was before.
+    func restoreVersion(_ v: NoteVersion) {
+        flushEdits()
+        let note = v.note()
+        guard let before = try? store.noteVersion(note: note) else { return }
+        do {
+            try store.restoreNote(version: v)
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        window.undoManager?.registerUndo(withTarget: self) { $0.restoreVersion(before) }
+        window.undoManager?.setActionName("Restore Version")
+        seenVersion = (try? store.dataVersion()) ?? seenVersion
+        if current == note { refreshFromStore() } else { show(note) }
+        reloadList(query: list.query)
+        sync.changed()
     }
 }
 

@@ -67,6 +67,11 @@ pub struct Limits {
     pub attachment_bytes: u64,
     /// The largest part of an attachment in one request, in bytes.
     pub part_bytes: usize,
+    /// The days that the server keeps each version of a note. After that it keeps the last
+    /// version of each day (F034).
+    pub version_days: u64,
+    /// The seconds with no edit after which a run of edits of one author becomes a version.
+    pub version_pause_seconds: u64,
 }
 
 impl Default for Limits {
@@ -80,6 +85,8 @@ impl Default for Limits {
             open_stores: 64,
             attachment_bytes: 256 * 1024 * 1024,
             part_bytes: 8 * 1024 * 1024,
+            version_days: 30,
+            version_pause_seconds: 300,
         }
     }
 }
@@ -166,6 +173,12 @@ impl Config {
         }
         if let Some(v) = get("CHAOZ_SERVER_ATTACHMENT_BYTES") {
             self.limits.attachment_bytes = v.parse().map_err(|e| bad("CHAOZ_SERVER_ATTACHMENT_BYTES", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_VERSION_DAYS") {
+            self.limits.version_days = v.parse().map_err(|e| bad("CHAOZ_SERVER_VERSION_DAYS", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_VERSION_PAUSE_SECONDS") {
+            self.limits.version_pause_seconds = v.parse().map_err(|e| bad("CHAOZ_SERVER_VERSION_PAUSE_SECONDS", e))?;
         }
         if let Some(v) = get("CHAOZ_SERVER_REGISTRATION") {
             self.registration = match v.as_str() {

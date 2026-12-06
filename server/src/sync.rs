@@ -320,7 +320,7 @@ pub struct Refusal {
     pub reason: String,
 }
 
-fn refuse(status: StatusCode, code: &'static str, reason: impl Into<String>) -> Refusal {
+pub(crate) fn refuse(status: StatusCode, code: &'static str, reason: impl Into<String>) -> Refusal {
     Refusal { status, code, reason: reason.into() }
 }
 
@@ -358,12 +358,12 @@ struct Since {
     since: u64,
 }
 
-fn parse_note(id: &str) -> std::result::Result<ItemId, Refusal> {
+pub(crate) fn parse_note(id: &str) -> std::result::Result<ItemId, Refusal> {
     ItemId::from_str(id).ok().filter(|n| !n.is_fixed()).ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no_note", "no such note"))
 }
 
 /// Runs the work of a request on a thread for blocking work: the core and SQLite block.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, Refusal> + Send + 'static) -> std::result::Result<T, Refusal> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::result::Result<T, Refusal> + Send + 'static) -> std::result::Result<T, Refusal> {
     tokio::task::spawn_blocking(f).await.map_err(|e| Refusal::from(Error::Store(format!("a sync task failed: {e}"))))?
 }
 
@@ -385,7 +385,7 @@ pub fn can_write(_state: &AppState, user_id: &str, _note: ItemId, owner: &str) -
 
 /// The user of a note that the user can read. A note of a different user answers as a note that
 /// does not exist, so that an id tells nothing.
-fn readable(state: &AppState, user: &User, note: ItemId) -> std::result::Result<(), Refusal> {
+pub(crate) fn readable(state: &AppState, user: &User, note: ItemId) -> std::result::Result<(), Refusal> {
     match state.store.note_owner(note)? {
         Some(owner) if owner == user.id => Ok(()),
         _ => Err(refuse(StatusCode::NOT_FOUND, "no_note", "no such note")),
@@ -470,12 +470,13 @@ async fn upload(State(state): State<AppState>, Extension(client): Extension<Clie
     };
     let bytes = read_body(&state, body).await;
     let user = b.user.clone();
+    let author = crate::versions::author(&b);
     let st = state.clone();
     let path_id = id.clone();
     let result = blocking(move || {
         let note = parse_note(&path_id)?;
         let batch = Batch::decode(&bytes?, st.config.limits.batch_bytes)?;
-        accept(&st, &user, note, &batch)
+        accept(&st, &user, &author, note, &batch)
     })
     .await;
     match result {
@@ -508,7 +509,7 @@ fn ahead(stamp: Stamp, now_ms: u64) -> bool {
 }
 
 /// Checks a batch and merges it in the store of the user. A refusal changes nothing.
-pub fn accept(state: &AppState, user: &User, note: ItemId, batch: &Batch) -> std::result::Result<ImportReport, Refusal> {
+pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: ItemId, batch: &Batch) -> std::result::Result<ImportReport, Refusal> {
     if batch.note != note {
         return Err(refuse(StatusCode::BAD_REQUEST, "wrong_note", "the batch is for a different note"));
     }
@@ -565,7 +566,12 @@ pub fn accept(state: &AppState, user: &User, note: ItemId, batch: &Batch) -> std
     if !state.store.claim_notes(&user.id, &new)? {
         return Err(refuse(StatusCode::FORBIDDEN, "no_right", "the batch changes a note that the user cannot write"));
     }
-    Ok(s.import_batch(batch)?)
+    // The history of each note of the batch (F034).
+    let notes: Vec<ItemId> = named.into_iter().collect();
+    crate::versions::before_merge(state, &mut s, &notes, author)?;
+    let report = s.import_batch(batch)?;
+    crate::versions::after_merge(state, &mut s, &notes, author)?;
+    Ok(report)
 }
 
 /// The personal data of the user after a version.

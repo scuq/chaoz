@@ -189,6 +189,15 @@ Paste or drop an image or a file into a note: the store keeps it once, by its SH
 The text gets `![name](att:HASH)` for an image and `[name](att:HASH)` for a file. The editor shows each image under its line, and the note list shows up to three.
 Attachments sync after the batch of their note. A device gets each attachment of up to 16 MB at once, and a larger one when the user opens its note.
 `chaoz export --dir` copies the attachments to `attachments/` next to the Markdown files.
+
+The server keeps the versions of each note (F034).
+It makes a version when a different device edits the note, and after a pause of 5 minutes in the edits.
+It also makes a version before and after each change of an agent.
+Note › Save Version makes a version at once.
+Note › History lists the versions with the author, the time, and a summary of the change.
+Select a version to read it, or select Compare with the Current Note to see the added and the removed lines.
+Restore This Version makes the note equal to the version with new changes, which sync as each other change. Edit › Undo takes the restore back.
+A read-only note shows its history, but you cannot restore a version of it.
 `CHAOZ_VAULT_FILE` keeps the sign-in in a file in place of the keychain, and `CHAOZ_CA_FILE` adds a trusted certificate authority in PEM form.
 
 The benchmarks of the budgets of principle 1 run on a store of 1,000,000 items.
@@ -207,6 +216,7 @@ The base works: it runs behind a reverse proxy, answers HTTP/1.1, HTTP/2, and HT
 The accounts work: a user signs in with a passkey, or with a password and a one-time code.
 Devices and agents get OAuth 2.1 tokens that the user can revoke.
 It keeps the notes of each user in an encrypted store of that user and takes and gives batches of one note.
+It keeps the versions of each note, so that a user restores an old version, also after the change of an agent.
 Sharing and MCP endpoints do not exist yet.
 Read [docs/server.md](docs/server.md) for the configuration, the accounts, and the deploy steps with Traefik.
 

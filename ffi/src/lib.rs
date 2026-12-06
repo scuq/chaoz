@@ -550,6 +550,26 @@ impl ChaozStore {
     pub fn attachments_of(&self, note: String) -> Result<Vec<String>> {
         Ok(self.lock().attachments_of(id(&note)?)?)
     }
+
+    /// The note as it is now, as the content of a version: for Undo of a restore, and to compare
+    /// a version with the note (F034).
+    pub fn note_version(&self, note: String) -> Result<Arc<NoteVersion>> {
+        Ok(Arc::new(NoteVersion(self.lock().note_content(id(&note)?)?)))
+    }
+
+    /// Makes the note equal to a version with new changes, which the next sync sends.
+    pub fn restore_note(&self, version: Arc<NoteVersion>) -> Result<()> {
+        let ids = {
+            let mut s = self.lock();
+            s.restore_note(&version.0)?;
+            let note = version.0.note;
+            let mut ids: Vec<String> = s.subtree(note)?.into_iter().map(|(i, ..)| i.to_string()).collect();
+            ids.push(note.to_string());
+            ids
+        };
+        self.notify(ids);
+        Ok(())
+    }
 }
 
 /// One attachment of the store.
@@ -559,6 +579,60 @@ pub struct AttachmentInfo {
     pub hash: String,
     pub size: u64,
     pub mime: String,
+}
+
+/// The content of one version of a note (F034).
+#[derive(uniffi::Object)]
+pub struct NoteVersion(core::NoteContent);
+
+#[uniffi::export]
+impl NoteVersion {
+    /// The note as Markdown: its text, then its items as a list.
+    pub fn markdown(&self) -> String {
+        self.0.markdown()
+    }
+
+    pub fn note(&self) -> String {
+        self.0.note.to_string()
+    }
+}
+
+/// One version of a note on the server.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct VersionEntry {
+    pub seq: u64,
+    pub at_ms: u64,
+    /// The user and the device, or the agent.
+    pub author: String,
+    pub agent: bool,
+    pub summary: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DiffKind {
+    Same,
+    Added,
+    Removed,
+}
+
+/// One line of a comparison.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct DiffLine {
+    pub kind: DiffKind,
+    pub text: String,
+}
+
+/// The lines of two texts, compared: the lines that stay, that the new text adds, and that it removes.
+#[uniffi::export]
+pub fn diff_lines(old: String, new: String) -> Vec<DiffLine> {
+    core::diff_lines(&old, &new)
+        .into_iter()
+        .map(|l| match l {
+            core::DiffLine::Same(text) => DiffLine { kind: DiffKind::Same, text },
+            core::DiffLine::Added(text) => DiffLine { kind: DiffKind::Added, text },
+            core::DiffLine::Removed(text) => DiffLine { kind: DiffKind::Removed, text },
+        })
+        .collect()
 }
 
 /// What one push did.
@@ -684,6 +758,27 @@ impl SyncClient {
     /// Gets one attachment of any size, for a note that the user opens.
     pub fn fetch_attachment(&self, store: Arc<ChaozStore>, note: String, hash: String) -> Result<bool> {
         Ok(self.client.fetch_attachment(&store.store, id(&note)?, &hash)?)
+    }
+
+    /// The versions of a note on the server, the newest first.
+    pub fn versions(&self, note: String) -> Result<Vec<VersionEntry>> {
+        Ok(self
+            .client
+            .versions(id(&note)?)?
+            .into_iter()
+            .map(|v| VersionEntry { seq: v.seq, at_ms: v.at_ms, author: v.author, agent: v.agent, summary: v.summary })
+            .collect())
+    }
+
+    /// The content of one version of a note.
+    pub fn version(&self, note: String, seq: u64) -> Result<Arc<NoteVersion>> {
+        Ok(Arc::new(NoteVersion(self.client.version(id(&note)?, seq)?)))
+    }
+
+    /// Save Version: the note as the server has it becomes a version. Push first. Gives the
+    /// number of the new version, or none if the note did not change.
+    pub fn save_version(&self, note: String) -> Result<Option<u64>> {
+        Ok(self.client.save_version(id(&note)?)?)
     }
 
     /// Ends the connection and removes the sign-in from the keychain. With `remove_notes`, the

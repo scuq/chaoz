@@ -8,6 +8,7 @@
 //! - The note is the unit of sync (ADR-029): the store exports and imports the changes of one
 //!   note as a batch. Pin, archive, and the place in the list are personal data with a batch of
 //!   their own. A batch has a compact binary form for the wire.
+//! - A version is the content of one note at one point. A restore makes new changes (F034).
 
 mod attach;
 mod batch;
@@ -21,6 +22,7 @@ mod notes;
 mod peer;
 mod search;
 mod store;
+mod version;
 mod wire;
 
 pub use attach::{ATTACHMENT_SCHEME, Attachment, attachment_refs, sniff_mime, valid_attachment_hash};
@@ -31,5 +33,6 @@ pub use id::ItemId;
 pub use notes::{Flag, NoteFilter, PersonalBatch, PersonalOp, PersonalValue};
 pub use peer::PeerState;
 pub use search::{Order, Search, SearchHit, SearchOptions};
+pub use version::{Author, DiffLine, NoteContent, RestoreReport, VersionInfo, VersionItem, diff_lines};
 pub use wire::WIRE_VERSION;
 pub use store::{Item, MergeReport, MoveOp, Options, Position, State, Store, TextChange};

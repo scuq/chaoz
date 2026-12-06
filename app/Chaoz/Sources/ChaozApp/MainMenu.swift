@@ -130,6 +130,12 @@ enum MainMenu {
         outline.addItem(withTitle: "Lines to Items", action: #selector(OutlineView.linesToItems(_:)), keyEquivalent: "")
         add(outline, to: main)
 
+        // F034: the versions of a note on the server.
+        let note = NSMenu(title: "Note")
+        note.addItem(withTitle: "Save Version", action: #selector(AppDelegate.saveVersion(_:)), keyEquivalent: "")
+        note.addItem(withTitle: "History…", action: #selector(AppDelegate.showHistory(_:)), keyEquivalent: "")
+        add(note, to: main)
+
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         add(window, to: main)
