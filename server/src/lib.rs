@@ -19,6 +19,7 @@ pub mod tls;
 pub mod totp;
 pub mod versions;
 pub mod web;
+pub mod welcome;
 
 /// An error of the server, with a text for the operator.
 #[derive(Debug, thiserror::Error)]

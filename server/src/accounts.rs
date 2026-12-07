@@ -274,8 +274,8 @@ impl Store {
     }
 
     /// Makes an account, or with the invite of an account gives that account its way to sign in.
-    /// Gives the account and its recovery codes.
-    pub fn signup(&self, id: &str, name: &str, invite: Option<&str>, open: bool, signin: &SignIn) -> std::result::Result<(User, Vec<String>), SignupError> {
+    /// Gives the account, its recovery codes, and true if the call made the account.
+    pub fn signup(&self, id: &str, name: &str, invite: Option<&str>, open: bool, signin: &SignIn) -> std::result::Result<(User, Vec<String>, bool), SignupError> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let now = now_ms();
@@ -292,6 +292,7 @@ impl Store {
             None if !open => return Err(SignupError::Closed),
             None => {}
         }
+        let created = target.is_none();
         let user = match target {
             Some(user_id) => user_by(&tx, "id", &user_id)?.filter(|u| u.id == id).ok_or(SignupError::Invite)?,
             None => {
@@ -312,7 +313,7 @@ impl Store {
         }
         let codes = new_codes(&tx, &user.id)?;
         tx.commit()?;
-        Ok((user, codes))
+        Ok((user, codes, created))
     }
 
     /// Locks or opens an account. A locked account has no session and gets no token. False if
@@ -634,7 +635,7 @@ mod tests {
 
         let (store, _dir) = store();
         let signin = SignIn::Password { hash, totp_secret: vec![1; 20], totp_step: 0 };
-        let (user, codes) = store.signup("id-1", "alice", None, true, &signin).unwrap();
+        let (user, codes, _) = store.signup("id-1", "alice", None, true, &signin).unwrap();
         assert!(!user.admin, "the first account is an ordinary account (ADR-033)");
         assert_eq!(codes.len(), RECOVERY_CODES);
         assert_eq!(codes[0].len(), 19, "{}", codes[0]);

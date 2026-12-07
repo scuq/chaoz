@@ -264,6 +264,24 @@ fn safe_next(next: Option<&str>) -> &str {
     }
 }
 
+/// Makes the welcome notes of a new account (F062). A failure goes to the log and the audit log
+/// only: the sign-up goes on.
+async fn welcome(state: &AppState, user: &User, addr: &ClientAddr) {
+    let (st, u) = (state.clone(), user.clone());
+    let result = match blocking(move || crate::welcome::make(&st, &u)).await {
+        Ok(r) => r,
+        Err(e) => Err(e.to_string()),
+    };
+    let (action, detail) = match result {
+        Ok(n) => ("welcome_notes", n.to_string()),
+        Err(reason) => {
+            eprintln!("chaoz-server: the welcome notes of {}: {reason}", user.name);
+            ("welcome_failed", reason)
+        }
+    };
+    let _ = state.store.audit(&user.name, &addr.0.to_string(), action, &detail);
+}
+
 pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(work).await.map_err(|e| Error::Store(format!("a task stopped: {e}")))
 }
@@ -494,8 +512,11 @@ async fn register_totp(State(state): State<AppState>, Extension(addr): Extension
     let open = state.registration()? == Registration::Open;
     let signin = SignIn::Password { hash: password_hash, totp_secret: secret, totp_step: step };
     match state.store.signup(&user_id, &name, invite.as_deref(), open, &signin) {
-        Ok((user, codes)) => {
+        Ok((user, codes, created)) => {
             state.store.audit(&user.name, &addr.0.to_string(), "sign_in_set", "password and TOTP")?;
+            if created {
+                welcome(&state, &user, &addr).await;
+            }
             sign_in(&state, &addr, &user, "registration", codes_page(&codes))
         }
         Err(e) => Ok(message(StatusCode::BAD_REQUEST, "The server made no account", signup_refusal(e)?)),
@@ -574,8 +595,11 @@ async fn register_passkey_finish(State(state): State<AppState>, Extension(addr):
     };
     let open = state.registration()? == Registration::Open;
     match state.store.signup(&user_id, &name, invite.as_deref(), open, &SignIn::Passkey { id, data }) {
-        Ok((user, codes)) => {
+        Ok((user, codes, created)) => {
             state.store.audit(&user.name, &addr.0.to_string(), "sign_in_set", "passkey")?;
+            if created {
+                welcome(&state, &user, &addr).await;
+            }
             sign_in(&state, &addr, &user, "registration", Json(json!({ "recovery_codes": codes, "redirect": "/account" })).into_response())
         }
         Err(e) => refused(signup_refusal(e)?),

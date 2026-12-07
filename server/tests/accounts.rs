@@ -562,7 +562,7 @@ async fn the_operator_resets_a_lost_second_factor() -> AnyResult<()> {
     let hash = chaoz_server::accounts::hash_password(PASSWORD)?;
     let secret = vec![7u8; 20];
     let signin = chaoz_server::accounts::SignIn::Password { hash, totp_secret: secret.clone(), totp_step: 0 };
-    let (before, codes) = store.signup("00000000-0000-4000-8000-000000000001", "alice", None, true, &signin).unwrap();
+    let (before, codes, _) = store.signup("00000000-0000-4000-8000-000000000001", "alice", None, true, &signin).unwrap();
     assert_eq!(login(&server, &http, "alice", PASSWORD, &totp::code(&secret, now_step())).await.status(), 303);
 
     assert!(store.reset_signin("nobody", 7)?.is_none());

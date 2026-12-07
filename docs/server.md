@@ -96,6 +96,11 @@ A wrong password, an unknown name, and a locked account give the same answer.
 The page `/account` shows the devices and the agent connections of the user, each with a button to revoke it.
 It also shows the passkeys, new recovery codes on request, and the last events of the account.
 
+A sign-up that makes an account also makes three welcome notes in it (F062, ADR-039): a text note, an outline, and how to connect ChatGPT or Claude.
+The devices of the user get them with the first sync. The texts are in `server/welcome/`.
+A new way to sign in for an existing account makes no notes, and an account that the operator makes with the command line gets none.
+If the server cannot make the notes, for example because the storage limit is too small, the sign-up goes on: the audit log gets `welcome_failed` with the reason. Else it gets `welcome_notes`.
+
 ### Administration
 
 The admin account has the name `admin` and is not a user (ADR-033).

@@ -271,8 +271,9 @@ for (const name of names) {
       await second.waitForURL(`${origin}/app/`);
       await ready(second);
       await synced(second);
-      await second.waitForFunction(() => chaoz.rows().length === 2);
-      assert.deepEqual((await second.evaluate(() => chaoz.rows())).sort(), ["From the command line", "Written before the sign-in"]);
+      // The three welcome notes of the new account (F062) and the two notes of the devices.
+      await second.waitForFunction(() => chaoz.rows().length === 5);
+      assert.deepEqual((await second.evaluate(() => chaoz.rows())).sort(), ["Connect ChatGPT or Claude", "From the command line", "Welcome to chaoz", "Welcome: the outline #welcome", "Written before the sign-in"]);
       await second.locator(".list li", { hasText: "From the command line" }).click();
       const image = second.locator(".note .cz-image img");
       await image.waitFor({ timeout: 15000 });

@@ -317,6 +317,7 @@ Owners share notes with other users, read-only or read-write.
 AI agents of Claude or ChatGPT work on the notes through MCP endpoints, with a scope and rights that the user sets.
 Each account has a storage limit, and the server has a total limit. The app and `chaoz sync` show the use, and a note that does not fit waits on the device.
 The first start makes the admin account and prints its one-time password. The admin pages on `/admin` show the users and their storage. They set the storage limit of each account, turn accounts off and on, and open the registration.
+A new account gets three welcome notes: a text note, an outline, and how to connect ChatGPT or Claude (F062).
 The server also serves the web client under `/app`, from files in its binary. These routes need no sign-in, because they give only files.
 `cargo build -p chaoz-server` puts the client into the binary only if `web/app/build.sh` ran before. With no build of the client, the server answers 503 under `/app`.
 The image of `server/Containerfile` always has the client.

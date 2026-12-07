@@ -1,0 +1,21 @@
+Welcome: the outline #welcome
+- This note is an outline: a note with items. Select a row, then use the keys
+  - Up and Down (or j and k) select a row. Left and Right collapse and expand
+  - Return adds an item below and edits it. Return again adds the next one
+  - Escape or Return ends the edit. F2 or a double-click edits a row
+- Order the items
+  - Tab and Shift+Tab indent and outdent
+  - ⇧⌘↑ and ⇧⌘↓ move an item (Ctrl+Shift+Up and Down on Windows and Linux)
+  - d d moves an item to the trash, u undoes the last command
+- Tasks
+  - [x] Space marks a task done
+  - [ ] Space again marks it open
+  - [ ] ⌥T in the web client or ⇧⌘T in the Mac app makes a task, or a plain item again
+- Focus and collapse
+  - Shift+Right shows only this branch, Shift+Left goes back
+  - 1 to 9 collapse to a depth, 0 expands all
+  - z d hides or shows the done items
+- Copy and paste
+  - ⌘C copies the items as a Markdown list
+  - ⌘V pastes lines as items: the indent gives the level, [ ] and [x] give tasks
+- The palette (⌘K) lists each command with its key
