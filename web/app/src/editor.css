@@ -5,6 +5,7 @@
   --editor-syntax: #a9a8a3;
   --editor-selection: #f1e5b4;
   --editor-pill: rgba(119, 118, 114, 0.22);
+  --editor-code: rgba(119, 118, 114, 0.1);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -13,6 +14,7 @@
     --editor-syntax: #4a4a4a;
     --editor-selection: rgba(232, 197, 71, 0.35);
     --editor-pill: rgba(128, 128, 128, 0.22);
+    --editor-code: rgba(128, 128, 128, 0.12);
   }
 }
 
@@ -21,6 +23,7 @@
   --editor-syntax: #4a4a4a;
   --editor-selection: rgba(232, 197, 71, 0.35);
   --editor-pill: rgba(128, 128, 128, 0.22);
+  --editor-code: rgba(128, 128, 128, 0.12);
 }
 
 #app .cm-editor {
@@ -88,6 +91,58 @@
 .cz-link { color: var(--blood-red); }
 .cz-tag { color: var(--blood-red); background: var(--editor-pill); border-radius: 0.6em; padding: 0.05em 0.35em; }
 .cz-syntax { color: var(--editor-syntax); font-weight: 400; }
+
+/* A code block is a box (F067). With hidden Markdown and no cursor in it, the fences show
+   only the language and Copy at the top, and a thin line at the bottom. */
+#app .cm-editor .cm-line.cz-line-codeBlock,
+#app .cm-editor .cm-line.cz-line-fenceOpen,
+#app .cm-editor .cm-line.cz-line-fenceClose {
+  background: var(--editor-code);
+  padding-left: 0.9em;
+  padding-right: 0.9em;
+}
+#app .cm-editor .cm-line.cz-line-fenceOpen { border-radius: 6px 6px 0 0; padding-top: 0.35em; }
+#app .cm-editor .cm-line.cz-line-fenceClose { border-radius: 0 0 6px 6px; margin-bottom: 0.4em; }
+#app .cm-editor .cm-line.cz-line-fenceClose.cz-line-quietFence { font-size: 0.4em; padding: 0; }
+.cz-fence-bar { display: inline-flex; width: 100%; justify-content: space-between; align-items: center; font: 0.75em var(--sans); color: var(--editor-secondary); }
+.cz-fence-copy {
+  font: inherit;
+  color: var(--editor-secondary);
+  background: none;
+  border: 1px solid var(--editor-pill);
+  border-radius: 4px;
+  padding: 0 0.6em;
+  cursor: pointer;
+}
+.cz-fence-copy:hover { color: var(--text); border-color: var(--editor-syntax); }
+
+/* With hidden Markdown, a task is a box to click and a bullet is a dot (F067). */
+.cz-taskbox input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 1.05em;
+  height: 1.05em;
+  margin: 0 0.5em 0 0;
+  vertical-align: -0.17em;
+  border: 1.5px solid var(--blood-red);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+.cz-taskbox input:checked { background: var(--blood-red); }
+.cz-taskbox input:checked::after {
+  content: "";
+  position: absolute;
+  left: 0.3em;
+  top: 0.08em;
+  width: 0.25em;
+  height: 0.55em;
+  border: solid var(--background);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.cz-bullet { color: var(--editor-secondary); font-size: 1.25em; line-height: 1; vertical-align: -0.05em; }
 
 .cz-image { padding: 0.3em 0 0.6em; }
 .cz-image img { display: block; max-width: 100%; max-height: 60vh; border-radius: 4px; }

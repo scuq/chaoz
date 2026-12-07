@@ -51,6 +51,125 @@ const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule)$/;
 const hideCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
 
+// A task line: the indent, the list mark, and the box "[ ]" or "[x]" with the space after it.
+const taskLine = /^(\s*)(?:[-*+]|\d{1,9}[.)]) \[([ xX])\] /;
+// A bullet that is no task: the indent and the mark.
+const bulletLine = /^(\s*)[-*+] (?!\[[ xX]\] )/;
+
+/// Copies the text to the clipboard, also where the page has no clipboard API.
+function copyText(text) {
+  const old = () => {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(old);
+  else old();
+}
+
+/// Changes the task on the line at `pos`: open to done, done to open. One step of undo.
+function toggleTaskAt(view, pos) {
+  if (view.state.readOnly) return;
+  const line = view.state.doc.lineAt(pos);
+  const m = taskLine.exec(line.text);
+  if (!m) return;
+  const at = line.from + m[0].length - 3;
+  view.dispatch({ changes: { from: at, to: at + 1, insert: m[2] === " " ? "x" : " " }, userEvent: "input.toggle", annotations: isolateHistory.of("full") });
+}
+
+// The box of a task with hidden Markdown (F067): a click changes the task in the text.
+class TaskWidget extends WidgetType {
+  constructor(done) {
+    super();
+    this.done = done;
+  }
+  eq(other) {
+    return other.done === this.done;
+  }
+  toDOM(view) {
+    const box = document.createElement("span");
+    box.className = "cz-taskbox";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = this.done;
+    input.tabIndex = -1;
+    input.setAttribute("aria-label", this.done ? "Done task" : "Open task");
+    // The cursor stays where it is: the line keeps its hidden characters.
+    input.addEventListener("mousedown", (e) => e.preventDefault());
+    input.addEventListener("click", (e) => {
+      e.preventDefault();
+      toggleTaskAt(view, view.posAtDOM(box));
+    });
+    box.append(input);
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+// The mark of a bullet with hidden Markdown.
+class BulletWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const dot = document.createElement("span");
+    dot.className = "cz-bullet";
+    dot.textContent = "•";
+    return dot;
+  }
+}
+
+// The opening fence of a code block with hidden Markdown: the language and a button that copies
+// the code.
+class FenceWidget extends WidgetType {
+  constructor(lang) {
+    super();
+    this.lang = lang;
+  }
+  eq(other) {
+    return other.lang === this.lang;
+  }
+  toDOM(view) {
+    const bar = document.createElement("span");
+    bar.className = "cz-fence-bar";
+    const lang = document.createElement("span");
+    lang.className = "cz-fence-lang";
+    lang.textContent = this.lang;
+    const copy = document.createElement("button");
+    copy.className = "cz-fence-copy";
+    copy.type = "button";
+    copy.textContent = "Copy";
+    copy.addEventListener("mousedown", (e) => e.preventDefault());
+    copy.addEventListener("click", (e) => {
+      e.preventDefault();
+      const state = view.state;
+      const open = state.doc.lineAt(view.posAtDOM(bar));
+      const close = state.field(fenceField).find((p) => p > open.from);
+      const from = Math.min(open.to + 1, state.doc.length);
+      const to = close === undefined ? state.doc.length : Math.max(from, close - 1);
+      copyText(state.sliceDoc(from, to));
+      copy.textContent = "Copied";
+      setTimeout(() => (copy.textContent = "Copy"), 1200);
+    });
+    bar.append(lang, copy);
+    return bar;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+const fenceOpen = Decoration.line({ class: "cz-line-fenceOpen" });
+const fenceClose = Decoration.line({ class: "cz-line-fenceClose" });
+const quietFence = Decoration.line({ class: "cz-line-quietFence" });
+
 function styled(view, hide) {
   const { doc, selection } = view.state;
   const starts = view.state.field(fenceField);
@@ -58,24 +177,49 @@ function styled(view, hide) {
   const shownTo = doc.lineAt(selection.main.to).to;
   const out = [];
   const hides = [];
+  const hideRange = (from, to, widget) => {
+    const range = (widget ? Decoration.replace({ widget }) : hidden).range(from, to);
+    out.push(range);
+    hides.push(range);
+  };
   for (const range of view.visibleRanges) {
     for (let pos = range.from; pos <= range.to; ) {
       const line = doc.lineAt(pos);
       const text = line.text;
+      pos = line.to + 1;
       const quiet = hide && (line.to < shownFrom || line.from > shownTo);
-      style(text, inFence(starts, line.from), (from, to, name) => {
+      // A fence: the top or the bottom of the box of a code block. With hidden Markdown, a block
+      // with no cursor in it shows no fences: the top shows the language and Copy.
+      const k = starts.indexOf(line.from);
+      if (k >= 0) {
+        const opens = k % 2 === 0;
+        out.push((opens ? fenceOpen : fenceClose).range(line.from));
+        const blockFrom = opens ? line.from : starts[k - 1];
+        const blockTo = opens ? (k + 1 < starts.length ? doc.lineAt(starts[k + 1]).to : doc.length) : line.to;
+        if (hide && (blockTo < shownFrom || blockFrom > shownTo)) {
+          out.push(quietFence.range(line.from));
+          if (opens) hideRange(line.from, line.to, new FenceWidget(text.replace(/^\s*(`{3,}|~{3,})/, "").trim()));
+          else if (line.to > line.from) hideRange(line.from, line.to);
+          continue;
+        }
+      }
+      const fenced = inFence(starts, line.from);
+      if (quiet && !fenced) {
+        const t = taskLine.exec(text);
+        const b = t ? null : bulletLine.exec(text);
+        if (t) hideRange(line.from + t[1].length, line.from + t[0].length, new TaskWidget(t[2] !== " "));
+        else if (b) hideRange(line.from + b[1].length, line.from + b[1].length + 1, new BulletWidget());
+      }
+      style(text, fenced, (from, to, name) => {
         if (from === to) return;
         // A ">" of a quote stays: it is the only sign of the quote.
         if (quiet && name === "syntax" && text.charCodeAt(from) !== 62) {
-          const range = hidden.range(line.from + from, line.from + to);
-          out.push(range);
-          hides.push(range);
+          hideRange(line.from + from, line.from + to);
           return;
         }
         out.push(mark(name).range(line.from + from, line.from + to));
         if (lineStyles.test(name)) out.push(lineOf(name).range(line.from));
       });
-      pos = line.to + 1;
     }
   }
   return { decorations: Decoration.set(out, true), hides: Decoration.set(hides, true) };

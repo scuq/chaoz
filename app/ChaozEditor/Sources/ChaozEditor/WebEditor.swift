@@ -327,6 +327,8 @@ public final class WebEditor: NSObject, NoteEditor {
         }
         var pill = theme.secondary
         pill.alpha = 0.22
+        var code = theme.secondary
+        code.alpha = 0.12
         let r = reading
         let values: [String: String] = [
             "--background": css(theme.background),
@@ -336,6 +338,7 @@ public final class WebEditor: NSObject, NoteEditor {
             "--blood-red": css(theme.accent),
             "--editor-selection": css(theme.selection),
             "--editor-pill": css(pill),
+            "--editor-code": css(code),
             "--sans": "\"\(theme.textFamily)\", -apple-system, sans-serif",
             "--mono": "\"\(theme.monoFamily)\", ui-monospace, monospace",
             "--reading-size": "\(r.fontSize)px",

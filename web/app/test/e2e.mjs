@@ -365,6 +365,29 @@ for (const name of names) {
     await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() === "Markdown shown");
     step("Alt+H hides the Markdown characters outside the line of the cursor, the text stays the same, and the option stays after a reload");
 
+    // With hidden Markdown, a task is a box to click, and a code block is a box with its language (F067).
+    const tasks = "Tasks\n\n- [ ] one\n- [x] two\n- three\n\n```js\nlet x = 1\n```\n\nend";
+    const taskId = await page.evaluate((t) => chaoz.call("create", t), tasks);
+    await page.evaluate(() => chaoz.refresh());
+    await page.evaluate((id) => chaoz.select(id), taskId);
+    await page.waitForFunction((t) => chaoz.text() === t, tasks);
+    await page.keyboard.press("Alt+h");
+    await page.evaluate(() => chaoz.view().dispatch({ selection: { anchor: chaoz.view().state.doc.length } }));
+    await page.waitForFunction(() => document.querySelectorAll(".cm-content .cz-taskbox input").length === 2);
+    const boxes = await page.evaluate(() => ({
+      checked: [...document.querySelectorAll(".cm-content .cz-taskbox input")].map((i) => i.checked),
+      bullets: document.querySelectorAll(".cm-content .cz-bullet").length,
+      lang: document.querySelector(".cm-content .cz-fence-lang")?.textContent,
+    }));
+    assert.deepEqual(boxes, { checked: [false, true], bullets: 1, lang: "js" });
+    await page.locator(".cm-content .cz-taskbox input").first().click();
+    await page.waitForFunction(() => chaoz.text().includes("- [x] one"));
+    await page.evaluate(() => chaoz.idle());
+    assert.ok((await page.evaluate((id) => chaoz.call("text", id), taskId)).includes("- [x] one"));
+    await page.keyboard.press("Alt+h");
+    await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() === "Markdown shown");
+    step("with hidden Markdown, a click on the box of a task marks it done and saves it, and a code block shows its language");
+
     // A pasted image becomes an attachment, and its address goes into the text.
     await page.evaluate((id) => chaoz.select(id), fresh.id);
     await page.waitForFunction((t) => chaoz.text() === t, typed);
@@ -798,7 +821,7 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    const all = ["Week", "Packing list", "Shopping", "Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    const all = ["Week", "Packing list", "Shopping", "Fresh note", "Tasks", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
     assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 

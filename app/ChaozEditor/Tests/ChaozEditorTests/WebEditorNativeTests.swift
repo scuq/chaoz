@@ -231,4 +231,53 @@ import Testing
             #expect(e.text == "!text", "the editor still works")
         }
     }
+
+    @Test func hiddenMarkdownShowsTaskBoxesBulletsAndCodeBlocks() async {
+        await onRunLoop {
+            let text = "# Tasks\n\n- [ ] an open task\n- [x] a done task\n- a bullet\n\n```swift\nlet x = 1\n```\n\nend"
+            let h = Host(makeEditor(), size: NSSize(width: 700, height: 500))
+            defer { h.close() }
+            let e = h.editor as! WebEditor
+            e.theme = .dark
+            e.reading = ReadingSettings(hidesMarkdown: true)
+            e.open(text, at: (text as NSString).length)
+            e.flush()
+            let look = js(e, """
+                const c = document.querySelector(".cm-content");
+                return {
+                  boxes: [...c.querySelectorAll(".cz-taskbox input")].map((i) => i.checked),
+                  bullets: c.querySelectorAll(".cz-bullet").length,
+                  lang: c.querySelector(".cz-fence-lang")?.textContent ?? null,
+                  copy: !!c.querySelector(".cz-fence-copy"),
+                  code: c.querySelectorAll(".cz-line-codeBlock").length,
+                };
+                """) as? [String: Any] ?? [:]
+            print("native: hidden look", look)
+            #expect(look["boxes"] as? [Bool] == [false, true])
+            #expect((look["bullets"] as? NSNumber)?.intValue == 1)
+            #expect(look["lang"] as? String == "swift")
+            #expect(look["copy"] as? Bool == true)
+            // A click on the first box marks the task done in the text, as one step of undo.
+            _ = js(e, "document.querySelector('.cz-taskbox input').click(); return true")
+            #expect(until { e.text.contains("- [x] an open task") })
+            #expect(e.selection == EditorSelection(location: (text as NSString).length), "the cursor stays")
+            e.perform(.undo)
+            #expect(e.text == text)
+            e.flush()
+            var done = false
+            e.webView.takeSnapshot(with: nil) { img, _ in
+                if let tiff = img?.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("chaoz-webeditor-hidden.png")
+                    try? png.write(to: url)
+                    print("native: picture", url.path)
+                }
+                done = true
+            }
+            _ = until { done }
+            // The cursor in the code block shows its fences.
+            e.selection = EditorSelection(location: (text as NSString).range(of: "let x").location)
+            e.flush()
+            #expect((js(e, "return !document.querySelector('.cz-fence-lang')") as? Bool) == true)
+        }
+    }
 }

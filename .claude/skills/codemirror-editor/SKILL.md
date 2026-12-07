@@ -53,6 +53,12 @@ in the web editor. A change of the Markdown rules (`styler.js`) still needs the 
   the selection become `Decoration.replace({})`, and they are atomic for the cursor. The marks of
   lists, tasks and quotes (`>`) stay, because they show the structure. Up and Down keep the x of
   the cursor (`verticalKeys`). The text never changes: search, copy and save see the Markdown.
+- **Hidden Markdown draws, too (F067).** Outside the lines of the selection:
+  - a task mark (`- [ ]`, `- [x]`) is a `TaskWidget`, a checkbox that toggles the task with `toggleTaskAt`;
+  - a bullet mark is a `BulletWidget` (•);
+  - a code block with no cursor in it hides its fences: the top fence is a `FenceWidget` with the language and Copy, and the bottom fence is a thin line.
+
+  Each code block is a box: the line classes `cz-line-fenceOpen`, `cz-line-codeBlock` and `cz-line-fenceClose` get the background `--editor-code`.
 - **Widgets.** An image (`imageField`) is a block widget under its line. A table (`tableField` and
   `tableDecorations`) is a block replace widget, except the table with the cursor, which shows its
   text. A widget that changes the text, for example a task box that toggles on a click,
