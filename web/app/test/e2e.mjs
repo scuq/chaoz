@@ -641,6 +641,16 @@ for (const name of names) {
       const o = await outline();
       return { lines: o.lines, selected: o.selected, shown: o.shown };
     };
+    // Undo reads the outline again from the store, and a paste comes after the browser reads the
+    // clipboard: the value, again for at most 2 s.
+    const settled = async (read, expected) => {
+      let got;
+      for (const end = Date.now() + 2000; ; await page.waitForTimeout(25)) {
+        got = await read();
+        if (JSON.stringify(got) === JSON.stringify(expected) || Date.now() > end) break;
+      }
+      assert.deepEqual(got, expected);
+    };
     // j and k select, g g and G go to the first and the last row.
     await keys("j", "j", "k");
     assert.deepEqual((await outline()).selected, ["gym"]);
@@ -655,26 +665,26 @@ for (const name of names) {
     await keys("j", "j", "j", ">", ">");
     assert.deepEqual((await outline()).lines, ["Monday", "  gym", "    shop", "Tuesday", "  work", "    call", "Wednesday"]);
     await keys("u");
-    assert.deepEqual(await outlineView().then((v) => [v.lines[2], v.selected]), ["  shop", ["shop"]]);
+    await settled(() => outlineView().then((v) => [v.lines[2], v.selected]), ["  shop", ["shop"]]);
     await keys("m", "j");
     assert.deepEqual((await outline()).lines.slice(0, 4), ["Monday", "  gym", "Tuesday", "  shop"]);
     await keys("ControlOrMeta+z");
-    assert.deepEqual((await outline()).lines.slice(0, 4), ["Monday", "  gym", "  shop", "Tuesday"]);
+    await settled(async () => (await outline()).lines.slice(0, 4), ["Monday", "  gym", "  shop", "Tuesday"]);
     // Shift+Down selects more items, and Shift+Tab outdents them all, u moves them back; d d
     // moves them to the trash, and u brings them back.
     await keys("k", "Shift+ArrowDown", "Shift+Tab");
     assert.deepEqual(await outlineView().then((v) => [v.lines.slice(0, 4), v.selected]), [["Monday", "gym", "shop", "Tuesday"], ["gym", "shop"]]);
     await keys("u");
-    assert.deepEqual(await outlineView().then((v) => [v.lines.slice(0, 4), v.selected]), [["Monday", "  gym", "  shop", "Tuesday"], ["gym", "shop"]]);
+    await settled(() => outlineView().then((v) => [v.lines.slice(0, 4), v.selected]), [["Monday", "  gym", "  shop", "Tuesday"], ["gym", "shop"]]);
     await keys("d", "d");
     assert.deepEqual((await outline()).lines.slice(0, 2), ["Monday", "Tuesday"]);
     await keys("u");
-    assert.deepEqual(await outlineView().then((v) => [v.lines.slice(0, 3), v.selected]), [["Monday", "  gym", "  shop"], ["gym", "shop"]]);
+    await settled(() => outlineView().then((v) => [v.lines.slice(0, 3), v.selected]), [["Monday", "  gym", "  shop"], ["gym", "shop"]]);
     // y p duplicates with the branch, t t makes a task, Space marks it done, z d hides it.
     await keys("g", "g", "j", "y", "p");
     assert.deepEqual((await outline()).lines.slice(0, 6), ["Monday", "  gym", "  shop", "Monday", "  gym", "  shop"]);
     await keys("u");
-    assert.equal((await outline()).lines.length, 7);
+    await settled(async () => (await outline()).lines.length, 7);
     await keys("j", "t", "t");
     assert.equal((await outline()).lines[1], "  [open] gym");
     await keys("Space");
@@ -728,6 +738,47 @@ for (const name of names) {
     await page.waitForFunction(() => chaoz.outline()?.lines.length === 7);
     await page.evaluate(() => chaoz.idle());
     assert.deepEqual(await storedOutline(page, week), { title: "Week", lines: ["Monday", "  [done] gym", "  shop", "Tuesday", "  work", "    call", "Wednesday"] });
+    // Copy and paste in the command mode (F060), with the real keys and the clipboard of the
+    // browser: the selected items as a Markdown list, and the lines of the clipboard as items
+    // with their hierarchy and tasks; u takes the paste back. A text clipField reads and fills the
+    // clipboard.
+    const clipField = async (text) => {
+      await page.evaluate((text) => {
+        document.getElementById("clip")?.remove();
+        const t = document.createElement("textarea");
+        t.id = "clip";
+        t.value = text;
+        document.body.append(t);
+        t.focus();
+        t.select();
+      }, text);
+    };
+    const toOutline = () => page.evaluate(() => (document.getElementById("clip")?.remove(), document.querySelector(".outline").focus()));
+    await keys("g", "g", "j", "Shift+ArrowDown", "Shift+ArrowDown", "ControlOrMeta+c");
+    await clipField("");
+    await keys("ControlOrMeta+v");
+    await settled(() => page.evaluate(() => document.getElementById("clip").value), "- Monday\n  - gym\n  - shop");
+    await clipField("- x\n\t- [ ] x1\n\t\t* x2\n  - [x] y1\n- z");
+    await keys("ControlOrMeta+c");
+    await toOutline();
+    await keys("Escape", "G", "ControlOrMeta+v");
+    await settled(() => outline().then((o) => [o.lines.slice(6), o.selected]), [["Wednesday", "x", "  [open] x1", "    x2", "  [done] y1", "z"], ["x", "z"]]);
+    await keys("u");
+    await settled(async () => (await outline()).lines.slice(6), ["Wednesday"]);
+    // The palette exports the note with its outline as Markdown and as OPML.
+    const exported = async (title) => {
+      const got = page.waitForEvent("download");
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.keyboard.type(title);
+      await page.keyboard.press("Enter");
+      const d = await got;
+      return [d.suggestedFilename(), fs.readFileSync(await d.path(), "utf8")];
+    };
+    assert.deepEqual(await exported("Export the note as Markdown"), ["Week.md", "Week\n\n- Monday\n  - [x] gym\n  - shop\n- Tuesday\n  - work\n    - call\n- Wednesday\n"]);
+    const [opmlName, opmlText] = await exported("Export the note as OPML");
+    assert.equal(opmlName, "Week.opml");
+    assert.ok(opmlText.includes('    <outline text="Week">\n      <outline text="Monday">\n        <outline text="gym" _status="checked"/>'), opmlText);
+    step("in the outline Cmd+C copies the items as Markdown, Cmd+V pastes lines as items with their levels and tasks, and the palette exports Markdown and OPML");
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
 

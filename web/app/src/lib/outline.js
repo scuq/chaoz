@@ -116,6 +116,13 @@ export class Outline {
     }
   }
 
+  /// The depth of an item: 0 for the note, 1 for its children.
+  depth(n) {
+    let d = -1;
+    for (let p = n.parent; p; p = p.parent) d++;
+    return d;
+  }
+
   /// The rows that show: the note, then each item whose parents are expanded. With `hidesDone`,
   /// done items and their branches do not show. With `hoist`, the item and its branch only.
   rows({ hidesDone = false, hoist = null } = {}) {

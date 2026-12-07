@@ -2,7 +2,7 @@
 // A fake store runs the steps of outline_edit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Outline, markdownList } from "../src/lib/outline.js";
+import { Outline, markdownList, selectionMarkdown } from "../src/lib/outline.js";
 
 /// A store with the steps of outline_edit, and the rows of `outline`.
 function fakeStore(text) {
@@ -123,4 +123,33 @@ test("a step that the store refuses calls onfail, and the steps after it still g
   await m.idle();
   assert.deepEqual(failed, ["read-only"]);
   assert.equal(store.rows().length, 2);
+});
+
+test("paste below an item makes items with the hierarchy and the tasks of the text, as in the app", async () => {
+  const store = fakeStore("Note");
+  const m = new Outline(store.rows(), store.edit);
+  const a = m.add("child", m.note);
+  m.save(a, [{ at: 0, delete: 0, insert: "a" }], "a");
+  const b = m.add("below", a);
+  m.save(b, [{ at: 0, delete: 0, insert: "b" }], "b");
+  const b1 = m.add("child", b);
+  m.save(b1, [{ at: 0, delete: 0, insert: "b1" }], "b1");
+  const c = m.add("below", b);
+  m.save(c, [{ at: 0, delete: 0, insert: "c" }], "c");
+  const made = m.paste("- x\n\t- [ ] x1\n\t\t* x2\n  - [x] y1\n- z", b);
+  assert.deepEqual(made.map((n) => n.text), ["x", "x1", "x2", "y1", "z"]);
+  await m.idle();
+  const tree = (n) => n.children.map((k) => k.text + (k.children.length ? `(${tree(k)})` : "")).join(" ");
+  assert.equal(tree(m.note), "a b(b1) x(x1(x2) y1) z c");
+  assert.deepEqual(made.map((n) => n.state), ["", "open", "", "done", ""]);
+  assert.ok(m.same(store.rows()), JSON.stringify(store.rows()));
+});
+
+test("the copy of a selection is a Markdown list with the levels of the items", () => {
+  const store = fakeStore("Note\n- a\n  - b\n- c");
+  const m = new Outline(store.rows(), store.edit);
+  const [a, b, c] = m.linesToItems();
+  assert.deepEqual([m.depth(m.note), m.depth(a), m.depth(b)], [0, 1, 2]);
+  assert.equal(selectionMarkdown([a, b, c], (n) => m.depth(n)), "- a\n  - b\n- c");
+  assert.equal(selectionMarkdown([b], (n) => m.depth(n)), "- b");
 });

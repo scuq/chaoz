@@ -6,6 +6,7 @@
   import { saver } from "./lib/saver.js";
   import { Outline } from "./lib/outline.js";
   import { outlineCommands } from "./lib/outlinekeys.js";
+  import { markdown, opml, fileName, download } from "./lib/export.js";
   import { measureKeys } from "./lib/editor.js";
   import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
   import Account from "./Account.svelte";
@@ -256,6 +257,16 @@
     listSoon();
   }
 
+  /// Export (F060): the note with its outline as a Markdown or an OPML file, from the store.
+  async function exportNote(kind) {
+    if (!note) return;
+    await Promise.all([save.idle(), note.outline?.idle()]);
+    const m = new Outline(await outlineRows(note.id), outlineEdit);
+    const text = m.noteText;
+    if (kind === "opml") download(fileName(text, "opml"), opml(text, m.note.children), "text/x-opml");
+    else download(fileName(text, "md"), markdown(text, m.note.children), "text/markdown");
+  }
+
   function toggleHide() {
     hide = !hide;
     localStorage.setItem("chaoz-hide", hide ? "1" : "0");
@@ -280,6 +291,7 @@
     { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
     { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
+    ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }] : []),
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
     // key of the page; the others are keys of the outline.
     ...(note?.outline

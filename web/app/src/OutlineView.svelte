@@ -957,22 +957,26 @@
     else pick([rows[1] ?? rows[0]]);
     const up = () => (dragFrom = -1);
     // Cmd+C and Cmd+V in the command mode copy the items and paste lines as items (F060).
+    // Firefox gives these events of a list with the focus to the document, not to the list.
+    const mine = () => document.activeElement === scroller;
     const copy = (e) => {
-      if (e.target !== scroller) return;
+      if (!mine()) return;
       e.preventDefault();
       e.clipboardData.setData("text/plain", copyText());
     };
     const paste = (e) => {
-      if (e.target !== scroller) return;
+      if (!mine()) return;
       e.preventDefault();
       timed("paste", () => pasteText(e.clipboardData.getData("text/plain")));
     };
     addEventListener("mouseup", up);
-    scroller.addEventListener("copy", copy);
-    scroller.addEventListener("paste", paste);
+    document.addEventListener("copy", copy);
+    document.addEventListener("paste", paste);
     return () => {
       ro.disconnect();
       removeEventListener("mouseup", up);
+      document.removeEventListener("copy", copy);
+      document.removeEventListener("paste", paste);
     };
   });
 </script>

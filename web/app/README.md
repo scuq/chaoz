@@ -92,6 +92,9 @@ The outline works as in the app (ADR-020). It opens in the command mode, with th
 | Cmd+Z (Ctrl+Z else) | Undo the last command of the outline, up to 100 steps back. In the edit, Cmd+Z undoes the typing |
 
 The letters of the app (F013) are commands too: `j` `k` select, `J` `K` select more, `h` `l` collapse and expand, `g g` `G` the first and the last row, `i` `a` `e e` edit at the start or the end, `o` `O` add below or above, `d d` trash, `y y` copy as Markdown, `y p` duplicate, `p` paste the lines of the clipboard as items, `> >` `< <` indent and outdent, `t t` task, `m j` `m k` `m t` `m b` move down, up, to the top, and to the end, `z c` `z o` `z M` `z R` collapse, expand, collapse all, expand all, `z d` hide done items, `f f` `f u` focus on the branch and go back, `g o` open the item as a note, and `u` undo.
+
+In the command mode, Cmd+C (Ctrl+C) copies the selected items as a Markdown list with their tasks and levels, and Cmd+V (Ctrl+V) pastes the lines of the clipboard as items below the selected item. An indent of two spaces or a tab is one level, and `- [ ]` and `- [x]` give a task. Undo takes back a paste.
+The palette commands "Export the note as Markdown" and "Export the note as OPML" give the note with its items as a file (`src/lib/export.js`). The text is the same as the export of the Mac app.
 While the outline waits for the second letter, the foot of the outline shows the first one. Escape drops it, and after 1.5 s the next letter starts again.
 The palette lists each command of the outline with its key.
 
@@ -176,7 +179,6 @@ One benchmark is just over its budget in Firefox: the save in a note of 100,000 
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
 - An installed app in Safari runs with no persistent storage. The client trusts the rule of Safari that it keeps the data of an installed web app (ADR-036).
 - The installed app is not measured yet in Chrome, in Edge, on Android, and on iOS (F049).
-- The export of an outline to Markdown and OPML comes with F060.
 - Undo takes back the structure commands, the task states, delete, duplicate, and paste. It does not take back a split, a merge, or the text of an edit that ended.
 - A row of the outline that is not in the edit shows no table as a table and no image of an attachment.
 - A second tab that shows the same note gets the text of the first tab after each change. Two tabs that type in the same note at the same moment can lose keys of one of them.
