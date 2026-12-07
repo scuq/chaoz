@@ -1,10 +1,10 @@
 ---
 id: F065
 title: Spike: the CodeMirror editor of the web client as the editor engine of the Mac app
-status: in_progress
+status: done
 phase: P01
 tags: [editor, app, spike]
-decisions: [ADR-006, ADR-014, ADR-010]
+decisions: [ADR-041, ADR-014, ADR-010]
 files: [app/ChaozEditor/Sources/ChaozEditor/WebEditor.swift, app/ChaozEditor/Sources/ChaozEditor/WebEditor/, app/ChaozEditor/Package.swift, app/ChaozEditor/Tests/ChaozEditorTests/, web/app/src/host/mac.js, web/app/src/lib/editor.js, web/app/scripts/build-mac-editor.mjs, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, scripts/build-app.sh, .claude/skills/codemirror-editor/SKILL.md]
 ---
 
@@ -35,3 +35,4 @@ Findings:
 - WebEditorNativeTests (2026-12-08), through AppKit: real key events type and continue a list; the marked text of an input method composes and commits (にほん to 日本), and the asynchronous firstRect that input methods use puts the candidate window at the cursor (the synchronous firstRect of WKWebView gives an empty rectangle); Edit › Undo and Redo through the responder chain reach CodeMirror as historyUndo; a picture of the editor shows the theme, the fonts, and the styles. The accessibility tree of the page is not readable in the process: VoiceOver stays a check by hand, with dictation, Writing Tools, the spelling check, and Services.
 
 ## Acceptance
+The engine WebEditor runs the web editor behind NoteEditor and passes all 8 ContractTests, the BenchmarkTests of principle 1 (open 13.8/17.5 ms median, a key 2.7 ms median, 9.4 ms p99), and WebEditorNativeTests (key events, input method with the candidate window at the cursor, Edit › Undo and Redo, a picture). The results and findings are in Requirements; the decision is ADR-041. The owner dropped VoiceOver from the checks. The full run used CHAOZ_BENCH_SCALE=1.25, because TextKit 2 breaks its key budget on this Mac also without this change (p99 16.2 to 17.9 ms).

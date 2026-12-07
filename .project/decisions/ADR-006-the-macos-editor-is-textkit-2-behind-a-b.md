@@ -1,10 +1,10 @@
 ---
 id: ADR-006
 title: The macOS editor is TextKit 2 behind a boundary that a different engine can replace
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [app, editor, macos]
-superseded_by:
+superseded_by: ADR-041
 files: [docs/principles.md]
 ---
 
