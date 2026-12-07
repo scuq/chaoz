@@ -12,7 +12,8 @@
 #                              principle 1: a key press in a paragraph of 2,000 words has a p99
 #                              of 55 ms to 61 ms there. The local test run keeps the budgets.
 # If the version of the app or of the client core has no tag app-vX.Y.Z or core-vX.Y.Z yet, a
-# successful build on main makes the tag (ADR-032).
+# successful build on main makes the tag (ADR-032). If the app version has no GitHub release
+# yet, the build makes one with the signed app.
 name: app
 on:
   push:
@@ -112,3 +113,22 @@ jobs:
               git push origin "$part-v$v"
             fi
           done
+      - name: Publish the app as a GitHub release
+        # The release of the app version, with the signed and notarized app, as the server
+        # publishes its image. A version with a tag but no release yet gets one too.
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v="$(scripts/version.py get app)"
+          tag="app-v$v"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag has a release already"
+            exit 0
+          fi
+          cp target/app/chaoz.zip "target/app/chaoz-$v-macos.zip"
+          pre=""
+          case "$v" in *-*) pre="--prerelease" ;; esac
+          gh release create "$tag" "target/app/chaoz-$v-macos.zip" --verify-tag $pre \
+            --title "chaoz $v for macOS" \
+            --notes "The chaoz app $v for macOS 27 and later on Apple silicon, signed with the Developer ID and notarized by Apple. Unzip it and move chaoz.app to Applications. The server and the web client are the image ghcr.io/${{ github.repository_owner }}/chaoz-server under Packages."

@@ -98,6 +98,7 @@ swift run -c release --package-path app/Chaoz
 `scripts/notarize.sh` sends the bundle to Apple for notarization (see the comments in the script).
 The workflow `.github/workflows/app.yml` runs the tests and the benchmarks, then builds, signs, and
 notarizes the app on GitHub. Its comments list the secrets it needs.
+The signed and notarized app of each version is under Releases on GitHub, as `chaoz-X.Y.Z-macos.zip`.
 
 The app is in the App Sandbox. The store is `~/Library/Application Support/chaoz/chaoz.db`; the
 app reaches that folder with a file exception in its entitlements (ADR-016).
@@ -338,9 +339,9 @@ The last command needs Docker.
 
 The server, the client core, and the app each have a semantic version (ADR-032).
 The server version is in `server/Cargo.toml`, and the app version is in `app/Chaoz/VERSION`.
-The client core version is in `core/Cargo.toml`, and the crates `ffi`, `sync`, `mcp`, and `cli` have the same version.
+The client core version is in `core/Cargo.toml`, and the crates `ffi`, `sync`, `mcp`, `cli`, and `web/app/core` have the same version.
 Before 1.0.0, a change that breaks an interface increments the minor number, and each other change increments the patch number.
-Increment a version with the script, which also updates `Cargo.lock`:
+Increment a version with the script, which also updates `Cargo.lock` and `web/app/core/Cargo.lock`:
 
     scripts/version.py
     scripts/version.py bump server patch
@@ -349,6 +350,7 @@ Increment a version with the script, which also updates `Cargo.lock`:
 A successful build on `main` releases each version that has no git tag yet.
 It makes the tag `server-vX.Y.Z`, `core-vX.Y.Z`, or `app-vX.Y.Z`.
 For the server, it also pushes the image tags `X.Y.Z` and `X.Y`.
+For the app, it also makes a GitHub release with the signed app, also for a version that has a tag but no release yet.
 The About window of the app shows the versions of the app and the core, and `/v1/info` shows the version of the server.
 
 ## Project records
