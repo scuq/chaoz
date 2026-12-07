@@ -1,13 +1,17 @@
 <script>
-  // The outline of a note (F058, ADR-020, ADR-038): the note is the first row, its items follow.
-  // Only the rows near the screen are in the page, and only the row in the edit has an editor.
+  // The outline of a note (F058, F059, ADR-020, ADR-038): the note is the first row, its items
+  // follow. Only the rows near the screen are in the page, and only the row in the edit has an
+  // editor.
   //
   // Command mode, where the outline opens: an item is selected and there is no text cursor. A
-  // click selects. Return, Alt+Return and Shift+Return add an item below, above and as a child,
-  // and edit it; on the title row Return adds its first child. F2 and a double-click edit. Up and
-  // Down select, Left and Right collapse and expand, Tab and Shift+Tab indent and outdent,
-  // Cmd+Shift+Up and Down (Ctrl+Shift else) move, Space marks a task done or open, Delete moves
-  // the item to the trash.
+  // click selects, Shift+click and a drag select more items. Return, Alt+Return and Shift+Return
+  // add an item below, above and as a child, and edit it; on the title row Return adds its first
+  // child. F2 and a double-click edit. Up and Down select (with Shift, more items), Left and Right
+  // collapse and expand, Shift+Right and Shift+Left focus on a branch and go back, 1 to 9 collapse
+  // to a depth and 0 expands all, Tab and Shift+Tab indent and outdent, Cmd+Shift+Up and Down
+  // (Ctrl+Shift else) move, Space marks a task done or open, Delete moves the items to the trash,
+  // Cmd+D duplicates, Cmd+Z undoes, Cmd+A selects all. The letters of LETTERS (outlinekeys.js)
+  // are the commands of the app (F013).
   //
   // Edit mode: Return ends the edit; in an item that Return added, Return adds the next item, and
   // Return or Escape in such an item that is still empty removes it. Escape ends the edit.
@@ -17,18 +21,26 @@
   import { onMount, tick } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
   import { rowHTML } from "./lib/rowtext.js";
+  import { selectionMarkdown } from "./lib/outline.js";
+  import { LETTERS, isPrefix } from "./lib/outlinekeys.js";
+  import { title as titleOf } from "./lib/preview.js";
 
   /// `model` is an Outline (lib/outline.js). `onchange()` runs after each change of the outline,
   /// `onfail(error)` when the store refused a command: the caller reads the outline again.
-  let { model, hide = false, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {} } = $props();
+  /// `reread()` reads the outline again from the store and gives it to `reload`. `onopen(id)`
+  /// opens an item as a note.
+  let { model, hide = false, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {} } = $props();
 
   const INDENT = 22;
   const MARGIN = 400; // pixels of rows above and below the screen
   const LINE = 22.4; // the line height of the text, 16px * 1.4
   const PAD = 6; // the space of a row above and below its text
   const CHAR = 7.6; // the mean width of a character of the text font
+  const HIDE_DONE = "chaoz-outline-hide-done";
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
   let scroller = $state(null);
+  let space = $state(null);
   let scrollTop = $state(0);
   let viewHeight = $state(800);
   let width = $state(700);
@@ -38,12 +50,30 @@
   let tops = $state.raw(new Float64Array(1));
   /// A new value after each change of the copy that the rows draw.
   let version = $state(0);
+  /// The selected items in the order of the rows, the item of the last key (`lead`), and the
+  /// item where a selection with Shift starts (`anchor`).
   let selection = $state.raw([]);
+  let picked = $derived(new Set(selection));
+  let lead = null;
+  let anchor = null;
   /// The row in the edit: { node, at, edge, x, point }, or null.
   let editing = $state.raw(null);
   /// The item that Return added and that is in the edit: Return adds the next one.
   let adding = null;
   let editor = null;
+  /// The branch in focus (F014), or null for the whole note.
+  let hoist = $state.raw(null);
+  /// Done items do not show, in each outline (F016). The setting stays in the browser.
+  let hidesDone = $state(localStorage.getItem(HIDE_DONE) === "1");
+  /// The letters of a command of two letters so far (F013), and when the first came.
+  let pending = $state("");
+  let pendingAt = 0;
+  let pendingTimer = 0;
+  /// The steps back of the commands (F015): a name, the steps for the store, and the items to
+  /// select after them. At most 100.
+  let undoStack = [];
+  /// The row where a drag of the mouse started, or -1.
+  let dragFrom = -1;
   /// The times of the commands for the benchmarks: { name, work, frame } in ms from the key.
   const times = [];
   /// The model that the rows show.
@@ -54,17 +84,24 @@
   $effect(() => {
     const m = model;
     if (m === shown) return;
-    if (m.note.id === shown.note.id) m.keepState(shown);
+    const same = m.note.id === shown.note.id;
+    if (same) m.keepState(shown);
     shown = m;
     m.onfail = onfail;
     editing = null;
     adding = null;
+    hoist = same && hoist ? (m.byId.get(hoist.id) ?? null) : null;
+    if (!same) undoStack = [];
     rebuild();
     if (takeFocus) focus();
   });
 
   const rowOf = (n) => rows.indexOf(n);
-  const current = () => editing?.node ?? selection[selection.length - 1] ?? null;
+  const current = () => editing?.node ?? (lead && picked.has(lead) ? lead : selection[selection.length - 1]) ?? null;
+  /// The items of a command: the item in the edit, or the selected items.
+  const targets = () => (editing ? [editing.node] : selection.length ? selection : [current() ?? model.note]);
+  /// The top row: the note, or the branch in focus.
+  const top = () => hoist ?? model.note;
 
   /// The height of a row before it was on the screen, from the length of its text.
   function estimate(n, depth) {
@@ -79,8 +116,10 @@
 
   /// The rows again from the tree: after each structure command.
   function rebuild() {
-    const next = model.rows();
-    const d = new Map([[model.note.parent, -1]]);
+    // A branch in focus that went away: the whole note again.
+    if (hoist && (!model.byId.get(hoist.id) || !model.within(hoist, model.note))) hoist = null;
+    const next = model.rows({ hidesDone, hoist });
+    const d = new Map([[next[0].parent, -1]]);
     const nd = new Array(next.length);
     for (let i = 0; i < next.length; i++) {
       const n = next[i];
@@ -91,6 +130,11 @@
     rows = next;
     depths = nd;
     layout();
+    // The selected items that do not show any more go.
+    if (selection.length) {
+      const shownSet = new Set(next);
+      if (selection.some((n) => !shownSet.has(n))) selection = selection.filter((n) => shownSet.has(n));
+    }
     version++;
   }
 
@@ -165,16 +209,43 @@
     scrollTop = scroller.scrollTop;
   }
 
+  // ---------- selection ----------
+
+  /// Selects the items, in the order of the rows. `to` is the item of the last key.
+  function pick(nodes, to = nodes[nodes.length - 1], from = to) {
+    // The places of the rows once, not a search for each item: a selection can have all rows.
+    const at = new Map();
+    if (nodes.length > 1) rows.forEach((r, i) => at.set(r, i));
+    else if (nodes.length === 1) at.set(nodes[0], rowOf(nodes[0]));
+    selection = nodes.filter((n) => at.get(n) >= 0).sort((a, b) => at.get(a) - at.get(b));
+    lead = to ?? null;
+    anchor = from ?? null;
+    reveal(rowOf(lead));
+  }
+
+  /// The rows from the anchor to the row `i`.
+  function extendTo(i) {
+    const a = Math.max(0, rowOf(anchor ?? lead ?? rows[0]));
+    pick(rows.slice(Math.min(a, i), Math.max(a, i) + 1), rows[i], rows[a]);
+  }
+
+  /// Down or Up: the next item; with `extend`, more items.
+  function moveSelection(by, extend) {
+    const r = Math.max(0, Math.min(rows.length - 1, rowOf(current() ?? rows[0]) + by));
+    if (extend) extendTo(r);
+    else pick([rows[r]]);
+  }
+
   // ---------- modes ----------
 
   /// The command mode, with the item selected.
   function navigate(n) {
     adding = null;
     editing = null;
-    const i = rowOf(n);
-    selection = i >= 0 ? [n] : [];
+    pending = "";
+    pick(rowOf(n) >= 0 ? [n] : []);
+    lead = anchor = n;
     scroller?.focus({ preventScroll: true });
-    reveal(i);
   }
 
   /// The cursor goes into the row of the item, which shows: at an offset, at an edge of the text
@@ -183,12 +254,14 @@
     if (readOnly) return navigate(n);
     let opened = false;
     for (let p = n.parent; p && p !== model.container; p = p.parent) if (!p.expanded) (p.expanded = true), (opened = true);
+    // An item that does not show: outside the branch in focus, or done while done items hide.
+    if (hoist && n !== hoist && !model.within(n, hoist)) (hoist = null), (opened = true);
     if (opened) rebuild();
     selection = [];
+    lead = anchor = n;
     reveal(rowOf(n));
     editing = { node: n, ...where };
   }
-
   /// The action of the text of the row in the edit: its editor, from its start to its end.
   function rowEditor(host, e) {
     const n = e.node;
@@ -349,16 +422,57 @@
       editing = null;
       edit(nodes[0], { at: caret });
     } else {
-      selection = nodes.filter((n) => rowOf(n) >= 0);
-      reveal(rowOf(nodes[0]));
+      pick(nodes, nodes[nodes.length - 1], nodes[0]);
       scroller?.focus({ preventScroll: true });
     }
   }
 
-  /// A new empty item, with the cursor in it.
+  // ---------- undo (F015) ----------
+
+  /// Keeps a step back: `steps()` gives the steps for the store, `select()` the items to select
+  /// after them. Both run at the undo, when the new items have their ids.
+  function pushUndo(name, steps, select) {
+    undoStack.push({ name, steps, select });
+    if (undoStack.length > 100) undoStack.shift();
+  }
+
+  /// The places of the items now, to move them back: the parent and the item above.
+  function undoPlaces(name, nodes) {
+    const places = nodes.filter((n) => n !== model.note).map((n) => ({ n, parent: n.parent, above: n.previous }));
+    pushUndo(
+      name,
+      () => places.map((p) => (p.above ? ["move", p.n.id, "after", p.above.id] : ["move", p.n.id, "first", p.parent.id])),
+      () => places.map((p) => p.n.id),
+    );
+  }
+
+  /// The last command goes back in the store, and the outline reads the store again.
+  async function undo() {
+    const step = undoStack.pop();
+    if (!step || readOnly) return;
+    editing = null;
+    adding = null;
+    await model.idle();
+    const keep = step.select();
+    await model.send(step.steps);
+    await reread();
+    const back = keep.map((id) => model.byId.get(id)).filter(Boolean);
+    for (const n of back) for (let p = n.parent; p && p !== model.container; p = p.parent) p.expanded = true;
+    rebuild();
+    if (back.length) pick(back, back[back.length - 1], back[0]);
+    scroller?.focus({ preventScroll: true });
+    onchange();
+  }
+
+  // ---------- structure commands ----------
+
+  /// A new empty item, with the cursor in it. Next to the branch in focus, it is a child.
   function add(place, n) {
     if (readOnly) return null;
+    if (n && n === hoist) place = "child";
     const created = model.add(place, n);
+    const back = created.previous ?? created.parent;
+    pushUndo("Add", () => [["trash", created.id]], () => [back.id]);
     editing = null;
     changed();
     edit(created, { at: 0 });
@@ -398,6 +512,7 @@
 
   function indent(nodes, caret = null) {
     if (readOnly) return;
+    undoPlaces("Indent", nodes);
     model.indent(nodes);
     changed();
     refocus(nodes, caret);
@@ -405,97 +520,342 @@
 
   function outdent(nodes, caret = null) {
     if (readOnly) return;
+    undoPlaces("Outdent", nodes);
     model.outdent(nodes);
     changed();
     refocus(nodes, caret);
   }
 
+  /// One step up or down, also into the parent above or below.
   function step(n, down, caret = null) {
-    if (readOnly || !model.step(n, down)) return;
+    if (readOnly || n === top()) return;
+    undoPlaces("Move", [n]);
+    if (!model.step(n, down)) return void undoStack.pop();
     changed();
     refocus([n], caret);
   }
 
+  /// To the top or the end of its level.
+  function moveToEdge(n, down) {
+    if (readOnly || n === top()) return;
+    undoPlaces("Move", [n]);
+    if (!model.moveToEdge(n, down)) return void undoStack.pop();
+    changed();
+    refocus([n], null);
+  }
+
+  /// Delete: the items and their branches go to the trash.
   function trash(nodes) {
     if (readOnly) return;
+    nodes = nodes.filter((n) => n !== top());
     const r = rowOf(nodes[0]);
-    if (!model.remove(nodes).length) return;
+    const gone = model.remove(nodes);
+    if (!gone.length) return;
+    pushUndo("Delete", () => [...gone].reverse().map((n) => ["restore", n.id]), () => gone.map((n) => n.id));
     editing = null;
     changed();
     navigate(rows[Math.min(r, rows.length - 1)] ?? model.note);
   }
 
-  /// Space, or a click on the box: a done item opens again, any other item is done.
-  function toggleDone(nodes) {
+  /// Duplicate: a copy of the items with their branches, below each.
+  function duplicate(nodes) {
     if (readOnly) return;
-    nodes = nodes.filter((n) => n !== model.note);
-    if (!nodes.length) return;
-    model.setState(nodes, nodes.some((n) => n.state !== "done") ? "done" : "open");
+    const made = model.duplicate(nodes.filter((n) => n !== top()));
+    if (!made.length) return;
+    pushUndo("Duplicate", () => made.map((n) => ["trash", n.id]), () => nodes.map((n) => n.id));
+    editing = null;
     changed();
+    pick(made, made[made.length - 1], made[0]);
   }
+
+  /// The task state of the items, with a step back.
+  function setState(nodes, state) {
+    nodes = nodes.filter((n) => n !== model.note);
+    if (readOnly || !nodes.length) return;
+    const old = nodes.map((n) => [n, n.state]);
+    pushUndo("Task state", () => old.map(([n, s]) => ["state", n.id, s]), () => old.map(([n]) => n.id));
+    model.setState(nodes, state);
+    // A box changes the width of the text: measure the row again.
+    for (const n of nodes) n.height = null;
+    const r = rowOf(nodes[0]);
+    changed();
+    // A done item that hides gives its place to the row there.
+    if (rowOf(nodes[0]) < 0 && !editing) navigate(rows[Math.min(r, rows.length - 1)] ?? model.note);
+  }
+
+  /// Space, Cmd+Return, or a click on the box: a done item opens again, any other item is done.
+  /// A plain item becomes a done task.
+  function toggleDone(nodes) {
+    nodes = nodes.filter((n) => n !== model.note);
+    setState(nodes, nodes.some((n) => n.state !== "done") ? "done" : "open");
+  }
+
+  /// Alt+T or t t: the items become tasks, or plain items again.
+  function toggleTask(nodes) {
+    nodes = nodes.filter((n) => n !== model.note);
+    setState(nodes, nodes.some((n) => !n.state) ? "open" : "");
+  }
+
+  /// Paste (F017): the lines of the text become items below the selected item, with the
+  /// hierarchy of their indentation.
+  function pasteText(text) {
+    if (readOnly || !text?.trim()) return [];
+    const target = editing ? null : current();
+    const made = model.paste(text, target === model.note ? null : target);
+    if (!made.length) return [];
+    const tops = made.filter((m) => !made.includes(m.parent));
+    pushUndo("Paste", () => tops.map((n) => ["trash", n.id]), () => (target ? [target.id] : []));
+    editing = null;
+    changed();
+    pick(tops, tops[tops.length - 1], tops[0]);
+    scroller?.focus({ preventScroll: true });
+    return made;
+  }
+
+  /// The selected items as a Markdown list, with two spaces for each level.
+  const copyText = () => selectionMarkdown(targets().filter((n) => n !== model.note), (n) => model.depth(n));
+
+  // ---------- views ----------
 
   function toggle(n) {
     if (!n.children.length) return;
     n.expanded = !n.expanded;
     rebuild();
     // A selected item in the branch that closed gives its place to the item of the branch.
-    if (selection.some((s) => rowOf(s) < 0)) selection = [n];
+    if (!selection.length) pick([n]);
+  }
+
+  /// Left: collapse the item, or select its parent.
+  function collapseOrParent() {
+    const n = current();
+    if (!n) return;
+    if (n.children.length && n.expanded) toggle(n);
+    else if (n.parent && rowOf(n.parent) >= 0) pick([n.parent]);
+  }
+
+  /// Right: expand the item.
+  function expand() {
+    const n = current();
+    if (n && n.children.length && !n.expanded) toggle(n);
+  }
+
+  /// Only the items down to `depth` below the top row show; 1 shows its children.
+  function collapseTo(depth) {
+    const selected = selection;
+    const walk = (n, d) => {
+      for (const c of n.children) {
+        c.expanded = d < depth - 1;
+        walk(c, d + 1);
+      }
+    };
+    top().expanded = true;
+    walk(top(), 0);
+    rebuild();
+    // A selected item that is hidden now gives its place to the parent that shows.
+    const shownOf = (n) => {
+      while (n && rowOf(n) < 0) n = n.parent;
+      return n;
+    };
+    const next = [...new Set(selected.map(shownOf).filter(Boolean))];
+    if (next.length) pick(next);
+  }
+
+  function expandAll() {
+    const walk = (n) => n.children.forEach((c) => ((c.expanded = true), walk(c)));
+    top().expanded = true;
+    walk(top());
+    rebuild();
+  }
+
+  /// Focus on a branch (F014): only the item and its items show, with the path to it over them.
+  function focusBranch() {
+    const n = current();
+    if (!n || n === model.note || n === hoist) return;
+    n.expanded = true;
+    hoist = n;
+    editing = null;
+    rebuild();
+    scroller.scrollTop = scrollTop = 0;
+    navigate(n.children.find((c) => rowOf(c) >= 0) ?? n);
+  }
+
+  /// One level back: the parent of the branch is in focus, or the whole note.
+  function focusParent(to = hoist?.parent) {
+    const h = hoist;
+    if (!h) return;
+    hoist = !to || to === model.note ? null : to;
+    editing = null;
+    rebuild();
+    navigate(h);
+  }
+
+  /// Done items hide in each outline, or show again; the setting stays in the browser.
+  function toggleHideDone() {
+    const keep = current();
+    hidesDone = !hidesDone;
+    localStorage.setItem(HIDE_DONE, hidesDone ? "1" : "0");
+    rebuild();
+    let n = keep;
+    while (n && rowOf(n) < 0) n = n.previous ?? n.parent;
+    if (n && !editing) pick([n]);
+  }
+
+  /// Open as Note (g o): the item opens as a note, when the store has it.
+  async function openAsNote() {
+    const n = current();
+    if (!n || n === model.note) return;
+    await model.idle();
+    if (n.id) onopen(n.id);
+  }
+
+  /// Runs a command of the command mode by its name (outlinekeys.js).
+  function runNamed(name) {
+    const n = current() ?? model.note;
+    const all = targets();
+    const commands = {
+      down: () => moveSelection(1, false),
+      up: () => moveSelection(-1, false),
+      extendDown: () => moveSelection(1, true),
+      extendUp: () => moveSelection(-1, true),
+      collapseOrParent,
+      expand,
+      first: () => rows.length && pick([rows[0]]),
+      last: () => rows.length && pick([rows[rows.length - 1]]),
+      openAsNote,
+      editStart: () => edit(n, { at: 0 }),
+      editEnd: () => edit(n),
+      addBelow: () => startAdding("below", n),
+      addAbove: () => startAdding("above", n),
+      addChild: () => startAdding("child", n),
+      trash: () => trash(all),
+      copy: () => navigator.clipboard?.writeText(copyText()),
+      indent: () => indent(all),
+      outdent: () => outdent(all),
+      task: () => toggleTask(all),
+      done: () => toggleDone(all),
+      moveDown: () => step(n, true),
+      moveUp: () => step(n, false),
+      moveToTop: () => moveToEdge(n, false),
+      moveToEnd: () => moveToEdge(n, true),
+      collapse: () => n.expanded && toggle(n),
+      expandBranch: () => !n.expanded && toggle(n),
+      collapseAll: () => collapseTo(1),
+      depth2: () => collapseTo(2),
+      depth3: () => collapseTo(3),
+      expandAll,
+      hideDone: toggleHideDone,
+      focusBranch,
+      focusParent: () => focusParent(),
+      undo,
+      duplicate: () => duplicate(all),
+      paste: () => navigator.clipboard?.readText().then(pasteText, () => {}),
+      selectAll: () => pick([...rows], rows[rows.length - 1], rows[0]),
+    };
+    return commands[name]?.();
+  }
+
+  /// A letter of the command mode: it runs a command, or waits for the next letter of a
+  /// family. A wait longer than 1.5 s starts again.
+  function letter(c) {
+    if (pending && performance.now() - pendingAt > 1500) pending = "";
+    let keys = pending + c;
+    if (!LETTERS[keys] && !isPrefix(keys)) keys = c;
+    clearTimeout(pendingTimer);
+    if (LETTERS[keys]) {
+      pending = "";
+      timed(LETTERS[keys], () => runNamed(LETTERS[keys]));
+      return true;
+    }
+    if (isPrefix(keys)) {
+      pending = keys;
+      pendingAt = performance.now();
+      // The foot does not show the letters after the wait is over.
+      pendingTimer = setTimeout(() => (pending = ""), 1500);
+      return true;
+    }
+    pending = "";
+    return false;
   }
 
   /// The keys of the command mode.
   function key(e) {
     if (e.target !== scroller) return;
-    const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey : e.ctrlKey;
+    const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     const n = current() ?? model.note;
     const run = (name, f) => {
       e.preventDefault();
+      pending = "";
       timed(name, f);
     };
     switch (e.key) {
       case "ArrowDown":
       case "ArrowUp": {
-        if (mod && e.shiftKey) return run(e.key === "ArrowDown" ? "move down" : "move up", () => step(n, e.key === "ArrowDown"));
+        const down = e.key === "ArrowDown";
+        if (mod && e.shiftKey) return run(down ? "move down" : "move up", () => step(n, down));
         if (mod || e.altKey) return;
-        e.preventDefault();
-        const r = Math.max(0, Math.min(rows.length - 1, rowOf(n) + (e.key === "ArrowDown" ? 1 : -1)));
-        selection = [rows[r]];
-        reveal(r);
-        return;
+        return run("select", () => moveSelection(down ? 1 : -1, e.shiftKey));
       }
       case "ArrowLeft":
-        if (mod || e.altKey || e.shiftKey) return;
-        e.preventDefault();
-        if (n.children.length && n.expanded) toggle(n);
-        else if (n.parent && n.parent !== model.container && rowOf(n.parent) >= 0) navigate(n.parent);
-        return;
-      case "ArrowRight":
-        if (mod || e.altKey || e.shiftKey) return;
-        e.preventDefault();
-        if (n.children.length && !n.expanded) toggle(n);
-        return;
+      case "ArrowRight": {
+        const right = e.key === "ArrowRight";
+        if (mod || e.altKey) return;
+        if (e.shiftKey) return run(right ? "focus on the branch" : "focus on the parent", () => (right ? focusBranch() : focusParent()));
+        return run(right ? "expand" : "collapse", () => (right ? expand() : collapseOrParent()));
+      }
       case "Enter":
         if (mod || e.ctrlKey || e.metaKey) return;
         return run("add", () => startAdding(e.shiftKey ? "child" : e.altKey ? "above" : "below", n));
       case "Tab":
         if (mod || e.altKey) return;
-        return run(e.shiftKey ? "outdent" : "indent", () => (e.shiftKey ? outdent(selection.length ? selection : [n]) : indent(selection.length ? selection : [n])));
+        return run(e.shiftKey ? "outdent" : "indent", () => (e.shiftKey ? outdent(targets()) : indent(targets())));
       case "F2":
         e.preventDefault();
         return edit(n);
       case " ":
         if (mod || e.altKey || e.shiftKey) return;
-        return run("done", () => toggleDone(selection.length ? selection : [n]));
+        return run("done", () => toggleDone(targets()));
       case "Delete":
       case "Backspace":
         if (mod || e.altKey || e.shiftKey) return;
-        return run("delete", () => trash(selection.length ? selection : [n]));
+        return run("delete", () => trash(targets()));
+      case "Escape":
+        if (pending) {
+          e.preventDefault();
+          pending = "";
+        }
+        return;
     }
+    if (mod && !e.shiftKey && !e.altKey) {
+      const name = { a: "selectAll", d: "duplicate", z: "undo" }[e.key.toLowerCase()];
+      if (name) run(name, () => runNamed(name));
+      return;
+    }
+    if (mod || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    // 1 to 9 collapse to a depth, 0 expands all.
+    if (!pending && e.key >= "0" && e.key <= "9") return run(e.key === "0" ? "expand all" : `collapse to depth ${e.key}`, () => (e.key === "0" ? expandAll() : collapseTo(Number(e.key))));
+    if (letter(e.key)) e.preventDefault();
   }
 
-  function click(e, n) {
-    if (editing?.node === n) return;
+  function mouseDown(e, n) {
+    if (editing?.node === n || e.button !== 0) return;
     e.preventDefault();
+    if (e.shiftKey && (anchor ?? lead)) {
+      editing = null;
+      extendTo(rowOf(n));
+      scroller?.focus({ preventScroll: true });
+      return;
+    }
     navigate(n);
+    dragFrom = rowOf(n);
+  }
+
+  /// A drag across rows selects whole items.
+  function mouseMove(e) {
+    if (dragFrom < 0 || !(e.buttons & 1)) return;
+    const i = Math.min(rows.length - 1, rowAt(e.clientY - space.getBoundingClientRect().top));
+    if (i === rowOf(lead)) return;
+    anchor = rows[dragFrom];
+    extendTo(i);
   }
 
   function doubleClick(e, n) {
@@ -505,31 +865,56 @@
     edit(n, { point: { x: e.clientX, y: e.clientY } });
   }
 
+  /// The path to the branch in focus, from the note: each item over it.
+  let path = $derived.by(() => {
+    version;
+    const out = [];
+    for (let p = hoist?.parent; p && p !== model.container; p = p.parent) out.unshift(p);
+    return out;
+  });
+
   // ---------- for the caller ----------
 
   /// The command mode with the first item selected, or the title row if there are no items.
   export function focus() {
     rebuild();
-    navigate(model.note.children[0] ?? model.note);
+    navigate(rows[1] ?? rows[0]);
   }
 
   /// A new copy of the outline from the store, for a change of a different tab or device. The
-  /// expanded state, the selection, and the edit stay.
+  /// expanded state, the branch in focus, the selection, and the edit stay.
   export function reload(next) {
     const sel = selection.map((n) => n.id);
+    const leadId = lead?.id;
     const edited = editing ? { id: editing.node.id, at: caretOf() } : null;
     next.keepState(model);
+    hoist = hoist ? (next.byId.get(hoist.id) ?? null) : null;
     model = next;
     shown = next;
     model.onfail = onfail;
     editing = null;
     rebuild();
-    selection = sel.map((id) => model.byId.get(id)).filter((n) => n && rowOf(n) >= 0);
+    const back = sel.map((id) => model.byId.get(id)).filter((n) => n && rowOf(n) >= 0);
+    selection = back;
+    lead = model.byId.get(leadId) ?? back[back.length - 1] ?? null;
     if (edited && model.byId.get(edited.id)) edit(model.byId.get(edited.id), { at: edited.at });
   }
 
-  /// Runs a command of the editor in the row in the edit, such as bold.
-  export const command = (name) => editor && runCommand(editor.view, name);
+  /// A command of the editor, such as bold, in the row in the edit. A task and its done state
+  /// are the state of the items (F016), in both modes.
+  export function command(name) {
+    if (name === "task") return timed("task", () => toggleTask(targets()));
+    if (name === "toggleDone") return timed("done", () => toggleDone(targets()));
+    return editor && runCommand(editor.view, name);
+  }
+
+  /// Runs a command of the outline by its name, for the palette.
+  export function run(name) {
+    if (!editing) scroller?.focus({ preventScroll: true });
+    return timed(name, () => runNamed(name));
+  }
+
+  export const hidingDone = () => hidesDone;
   /// The text of the row in the edit, for the tests.
   export const editorView = () => editor?.view ?? null;
   export const takeTimes = () => times.splice(0);
@@ -545,6 +930,11 @@
       editing: editing ? (editing.node === model.note ? "title" : editing.node.text) : null,
       drawn: scroller?.querySelectorAll(".orow").length ?? 0,
       rows: rows.length,
+      shown: rows.map((n) => n.text),
+      hoist: hoist?.text ?? null,
+      pending,
+      hidesDone,
+      undo: undoStack.length,
     };
   }
 
@@ -564,65 +954,148 @@
     rebuild();
     if (takeFocus === "edit" && model.note.children[0]) edit(model.note.children[0], { at: 0 });
     else if (takeFocus) focus();
-    else selection = [model.note.children[0] ?? model.note];
-    return () => ro.disconnect();
+    else pick([rows[1] ?? rows[0]]);
+    const up = () => (dragFrom = -1);
+    // Cmd+C and Cmd+V in the command mode copy the items and paste lines as items (F060).
+    const copy = (e) => {
+      if (e.target !== scroller) return;
+      e.preventDefault();
+      e.clipboardData.setData("text/plain", copyText());
+    };
+    const paste = (e) => {
+      if (e.target !== scroller) return;
+      e.preventDefault();
+      timed("paste", () => pasteText(e.clipboardData.getData("text/plain")));
+    };
+    addEventListener("mouseup", up);
+    scroller.addEventListener("copy", copy);
+    scroller.addEventListener("paste", paste);
+    return () => {
+      ro.disconnect();
+      removeEventListener("mouseup", up);
+    };
   });
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div
-  class="outline"
-  class:hide
-  bind:this={scroller}
-  role="tree"
-  aria-label="Outline"
-  aria-multiselectable="true"
-  tabindex="0"
-  onkeydown={key}
-  onscroll={() => (scrollTop = scroller.scrollTop)}
->
-  <div class="space" style:height="{tops[rows.length] + 48}px">
-    {#each slice as i (rows[i].key)}
-      {@const n = rows[i]}
-      {@const v = version}
-      <div
-        class="orow"
-        class:title={n === model.note}
-        class:selected={selection.includes(n)}
-        class:done={v >= 0 && n.state === "done"}
-        data-i={i}
-        role="treeitem"
-        aria-level={depths[i] + 1}
-        aria-expanded={v >= 0 && n.children.length ? n.expanded : undefined}
-        aria-selected={selection.includes(n)}
-        style:top="{tops[i]}px"
-        style:padding-left="{18 + Math.max(0, depths[i] - 1) * INDENT}px"
-        onmousedown={(e) => click(e, n)}
-        ondblclick={(e) => doubleClick(e, n)}
-      >
-        {#if n !== model.note}
-          {#if v >= 0 && n.children.length}
-            <button class="fold" class:open={v >= 0 && n.expanded} tabindex="-1" aria-label={n.expanded ? "Collapse" : "Expand"} onmousedown={(e) => e.stopPropagation()} onclick={() => timed(n.expanded ? "collapse" : "expand", () => toggle(n))}>
-              <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2l4 3-4 3z" /></svg>
-            </button>
-          {:else}
-            <span class="dot" aria-hidden="true"></span>
+<div class="outline-box">
+  {#if hoist}
+    <nav class="path" aria-label="The path to the branch in focus">
+      {#each path as p (p.key)}
+        <button onclick={() => focusParent(p)}>{titleOf(p.text) || "Untitled"}</button>
+        <span aria-hidden="true">›</span>
+      {/each}
+    </nav>
+  {/if}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="outline"
+    class:hide
+    bind:this={scroller}
+    role="tree"
+    aria-label="Outline"
+    aria-multiselectable="true"
+    tabindex="0"
+    onkeydown={key}
+    onmousemove={mouseMove}
+    onscroll={() => (scrollTop = scroller.scrollTop)}
+  >
+    <div class="space" bind:this={space} style:height="{tops[rows.length] + 48}px">
+      {#each slice as i (rows[i].key)}
+        {@const n = rows[i]}
+        {@const v = version}
+        <div
+          class="orow"
+          class:title={i === 0}
+          class:selected={picked.has(n)}
+          class:done={v >= 0 && n.state === "done"}
+          data-i={i}
+          role="treeitem"
+          aria-level={depths[i] + 1}
+          aria-expanded={v >= 0 && n.children.length ? n.expanded : undefined}
+          aria-selected={picked.has(n)}
+          style:top="{tops[i]}px"
+          style:padding-left="{18 + Math.max(0, depths[i] - 1) * INDENT}px"
+          onmousedown={(e) => mouseDown(e, n)}
+          ondblclick={(e) => doubleClick(e, n)}
+        >
+          {#if i > 0}
+            {#if v >= 0 && n.children.length}
+              <button class="fold" class:open={v >= 0 && n.expanded} tabindex="-1" aria-label={n.expanded ? "Collapse" : "Expand"} onmousedown={(e) => e.stopPropagation()} onclick={() => timed(n.expanded ? "collapse" : "expand", () => toggle(n))}>
+                <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2l4 3-4 3z" /></svg>
+              </button>
+            {:else}
+              <span class="dot" aria-hidden="true"></span>
+            {/if}
           {/if}
-          {#if v >= 0 && n.state}
+          {#if v >= 0 && n.state && n !== model.note}
             <button class="box" class:checked={n.state === "done"} tabindex="-1" aria-label={n.state === "done" ? "Reopen" : "Mark done"} onmousedown={(e) => e.stopPropagation()} onclick={() => timed("done", () => toggleDone([n]))}></button>
           {/if}
-        {/if}
-        {#if editing?.node === n}
-          <div class="text editing" use:rowEditor={editing}></div>
-        {:else}
-          <div class="text">{@html rowHTML(v >= 0 ? n.text : "", hide)}</div>
-        {/if}
-      </div>
-    {/each}
+          {#if editing?.node === n}
+            <div class="text editing" use:rowEditor={editing}></div>
+          {:else}
+            <div class="text">{@html rowHTML(v >= 0 ? n.text : "", hide)}</div>
+          {/if}
+        </div>
+      {/each}
+    </div>
   </div>
+  {#if pending || hidesDone}
+    <div class="foot" role="status">
+      {#if pending}<kbd>{pending}</kbd>{/if}
+      {#if hidesDone}<span>Done items hidden</span>{/if}
+    </div>
+  {/if}
 </div>
 
 <style>
+  .outline-box {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .path {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    max-width: 44em;
+    width: 100%;
+    margin: 0 auto;
+    padding: 4px 24px 0;
+    color: var(--secondary-text);
+    font-size: 13px;
+  }
+
+  .path button {
+    border: 0;
+    background: none;
+    padding: 2px 4px;
+    border-radius: 4px;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .path button:hover {
+    background: var(--selected-row);
+  }
+
+  .foot {
+    flex: none;
+    display: flex;
+    gap: 12px;
+    padding: 4px 16px;
+    color: var(--secondary-text);
+    font: 11px var(--mono);
+  }
+
+  .foot kbd {
+    color: var(--blood-red);
+    font: inherit;
+  }
+
   .outline {
     flex: 1;
     min-height: 0;

@@ -8,7 +8,7 @@
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
   /// user and a function for the full text.
   /// `meta` is { readOnly, share } of the note: who shares it and the role of the user (F057).
-  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {} } = $props();
+  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {}, onreread = async () => {}, onopen = () => {} } = $props();
   let outlineView = $state(null);
 
   /// The line of the header for a note that users share.
@@ -103,7 +103,7 @@
   </header>
   {#if note?.outline}
     {#key note.id}
-      <OutlineView bind:this={outlineView} model={note.outline} {hide} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} />
+      <OutlineView bind:this={outlineView} model={note.outline} {hide} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
     {/key}
   {:else if note}
     <div class="editor" bind:this={host}></div>

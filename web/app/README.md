@@ -76,12 +76,24 @@ The outline works as in the app (ADR-020). It opens in the command mode, with th
 |---|---|
 | Return, Alt+Return, Shift+Return | Add an item below, above, or as a child, and edit it. On the title row, add its first child |
 | F2, a double-click | Edit the item |
-| Up, Down | Select the item above or below |
+| Up, Down | Select the item above or below. With Shift, select more items |
+| Shift+click, a drag across rows | Select adjacent items |
+| Cmd+A (Ctrl+A else) | Select all rows |
 | Left, Right | Collapse or expand the branch. Left on an item with no open branch selects its parent |
+| 1 to 9, 0 | Collapse to that depth, expand all |
+| Shift+Right, Shift+Left | Focus on the branch, with the path to it over the rows; go back one level. A click on the path goes to that item |
 | Tab, Shift+Tab | Indent or outdent |
 | Cmd+Shift+Up and Down (Ctrl+Shift else) | Move the item one step, also into the end of the item above or the start of the item below |
-| Space | Mark a task done or open |
-| Delete, Backspace | Move the item and its branch to the trash |
+| Space, Cmd+Return (Ctrl+Enter else), a click on the box | Mark a task done or open. A plain item becomes a done task |
+| Alt+T | Make the items tasks, or plain items again. A browser keeps Cmd+Shift+T, the key of the app |
+| Alt+D | Hide or show the done items in each outline. The setting stays in the browser |
+| Delete, Backspace | Move the items and their branches to the trash |
+| Cmd+D (Ctrl+D else) | Duplicate the items with their branches |
+| Cmd+Z (Ctrl+Z else) | Undo the last command of the outline, up to 100 steps back. In the edit, Cmd+Z undoes the typing |
+
+The letters of the app (F013) are commands too: `j` `k` select, `J` `K` select more, `h` `l` collapse and expand, `g g` `G` the first and the last row, `i` `a` `e e` edit at the start or the end, `o` `O` add below or above, `d d` trash, `y y` copy as Markdown, `y p` duplicate, `p` paste the lines of the clipboard as items, `> >` `< <` indent and outdent, `t t` task, `m j` `m k` `m t` `m b` move down, up, to the top, and to the end, `z c` `z o` `z M` `z R` collapse, expand, collapse all, expand all, `z d` hide done items, `f f` `f u` focus on the branch and go back, `g o` open the item as a note, and `u` undo.
+While the outline waits for the second letter, the foot of the outline shows the first one. Escape drops it, and after 1.5 s the next letter starts again.
+The palette lists each command of the outline with its key.
 
 | Key | Edit mode |
 |---|---|
@@ -95,7 +107,7 @@ The outline works as in the app (ADR-020). It opens in the command mode, with th
 
 The rows are a list that the client draws (ADR-038). Only the rows near the screen are in the page, and only the row in the edit has an editor. The other rows are HTML with the styles of the editor.
 The page keeps a copy of the outline. A command changes the copy at once and sends its steps to the worker, which runs them in one batch of the store, in the order of the commands. If the store refuses a step, the outline shows the store again and says so.
-`src/lib/outline.js` has the model, `src/OutlineView.svelte` the rows and the keys, and `src/lib/rowtext.js` the HTML of a row.
+`src/lib/outline.js` has the model, `src/OutlineView.svelte` the rows and the keys, `src/lib/outlinekeys.js` the letters and the commands for the palette, and `src/lib/rowtext.js` the HTML of a row.
 A change of the outline in a different tab or on a different device shows in the outline. The expanded branches, the selection, and the edit stay.
 
 The store is empty at the first start, and the notes of a user who did not sign in stay on this device only.
@@ -135,7 +147,7 @@ The client is 7.62 MB as files and 2.01 MB with Brotli.
 `test.sh` builds the server and the command-line tool and runs `test/sync.mjs`: a server with a new data directory, a browser that signs in, and the command-line tool as a second device.
 `test.sh` also runs the tests of the styler, of the gate, and of the model of the outline, the tests in the browsers (`test/e2e.mjs`), and the benchmarks of principle 1.
 `test/bench-editor.mjs` opens a note of 100,000 words at its start and in the middle, and types in a paragraph of 2,000 words.
-`test/bench-outline.mjs` opens an outline of 10,000 items and gives each structure command with a real key: indent, outdent, move, add, remove, split, merge, and an arrow to the next row.
+`test/bench-outline.mjs` opens an outline of 10,000 items and gives each structure command with a real key: indent, outdent, move, add, remove, split, merge, an arrow to the next row, collapse to depth 1, expand all, and a selection of all rows.
 A budget that breaks fails the tests.
 On the reference Mac the outline opens in 34 ms in Chrome, 42 ms in Firefox, and 35 ms in WebKit (budget 50 ms), and each command with its layout takes at most 7 ms at p99 (budget 16 ms).
 `test.sh --bench` also needs the generated store from `cargo run --release -p chaoz-bench`.
@@ -164,7 +176,8 @@ One benchmark is just over its budget in Firefox: the save in a note of 100,000 
 - In Safari and in Chrome, a page in a tab gets no persistent storage, so the client shows only the page that tells the user to install it. The tests give the answer of the browser themselves (`test/e2e.mjs`).
 - An installed app in Safari runs with no persistent storage. The client trusts the rule of Safari that it keeps the data of an installed web app (ADR-036).
 - The installed app is not measured yet in Chrome, in Edge, on Android, and on iOS (F049).
-- The outline has the commands of F058 only: the letters of the command mode, collapse to a depth, focus on a branch, a selection of many items, undo, paste, and export come with F059 and F060.
+- The export of an outline to Markdown and OPML comes with F060.
+- Undo takes back the structure commands, the task states, delete, duplicate, and paste. It does not take back a split, a merge, or the text of an edit that ended.
 - A row of the outline that is not in the edit shows no table as a table and no image of an attachment.
 - A second tab that shows the same note gets the text of the first tab after each change. Two tabs that type in the same note at the same moment can lose keys of one of them.
 

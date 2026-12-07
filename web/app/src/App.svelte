@@ -5,6 +5,7 @@
   import { allowed, guide } from "./lib/gate.js";
   import { saver } from "./lib/saver.js";
   import { Outline } from "./lib/outline.js";
+  import { outlineCommands } from "./lib/outlinekeys.js";
   import { measureKeys } from "./lib/editor.js";
   import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
   import Account from "./Account.svelte";
@@ -279,6 +280,16 @@
     { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
     { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
+    // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
+    // key of the page; the others are keys of the outline.
+    ...(note?.outline
+      ? outlineCommands(mac).map((c) => ({
+          title: c.title,
+          key: c.key,
+          ...(c.name === "hideDone" ? { code: "KeyD" } : {}),
+          run: () => noteView?.outline()?.run(c.name),
+        }))
+      : []),
     ...(note
       ? [
           format("Bold", "bold", cmd("B"), "KeyB", "cmd"),
@@ -446,6 +457,8 @@
       onconvert={convert}
       onoutline={listSoon}
       onfail={outlineFailed}
+      onreread={async () => note?.outline && reloadOutline(await outlineRows(note.id))}
+      onopen={(id) => select(id)}
       onback={() => (part = "list")}
     />
   </div>

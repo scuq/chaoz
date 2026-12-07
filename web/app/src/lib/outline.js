@@ -312,6 +312,73 @@ export class Outline {
     return this.send(() => changes.map((c) => ["splice", n.id, c.at, c.delete, c.insert]));
   }
 
+  /// Duplicate (F015): a copy of each item with its branch, after the item. An item inside
+  /// another item of the list goes with that one. Gives the copies.
+  duplicate(nodes) {
+    const tops = nodes.filter((n) => n !== this.note && n.parent && !nodes.some((m) => m !== n && this.within(n, m)));
+    const made = [];
+    const steps = [];
+    const plan = []; // [node, step index]
+    const copy = (n, parent, index, at) => {
+      const ref = `$${steps.length}`;
+      steps.push(at);
+      const c = this.insert(new Node(null, n.text, n.state), parent, index);
+      c.expanded = n.expanded;
+      plan.push(c);
+      n.children.forEach((k, i) => copy(k, c, i, () => ["create", "last", ref, k.text, k.state]));
+      return c;
+    };
+    // In reverse, so that the index of each item stays right.
+    for (const n of [...tops].reverse()) made.unshift(copy(n, n.parent, n.index + 1, () => ["create", "after", n.id, n.text, n.state]));
+    this.send(
+      () => steps.map((f) => f()),
+      (ids) => plan.forEach((c, k) => this.named(c, ids[k])),
+    );
+    return made;
+  }
+
+  /// Paste (F017): the items of the text below the item, at its level, with their hierarchy;
+  /// with no item or the note, at the end of the note. Gives the new items.
+  paste(text, anchor) {
+    let last = anchor === this.note ? null : anchor;
+    const top = last?.parent ?? this.note;
+    const stack = [];
+    const made = [];
+    const steps = [];
+    for (const e of hierarchy(text)) {
+      const depth = Math.min(e.depth, stack.length);
+      stack.length = depth;
+      const parent = stack.length ? stack[stack.length - 1] : null;
+      const ref = `$${steps.length}`;
+      let node;
+      if (depth === 0 && last) {
+        const after = last;
+        steps.push(() => ["create", "after", after.ref ?? after.id, e.text, e.state]);
+        node = this.insert(new Node(null, e.text, e.state), top, after.index + 1);
+      } else if (depth === 0) {
+        steps.push(() => ["create", "last", top.id, e.text, e.state]);
+        node = this.insert(new Node(null, e.text, e.state), top, top.children.length);
+      } else {
+        const p = parent;
+        steps.push(() => ["create", "last", p.ref, e.text, e.state]);
+        node = this.insert(new Node(null, e.text, e.state), p, p.children.length);
+      }
+      node.ref = ref;
+      if (depth === 0) last = node;
+      stack.push(node);
+      made.push(node);
+    }
+    this.send(
+      () => steps.map((f) => f()),
+      (ids) =>
+        made.forEach((n, k) => {
+          this.named(n, ids[k]);
+          delete n.ref;
+        }),
+    );
+    return made;
+  }
+
   /// Lines to Items (ADR-023): each line of the note text after the first becomes an item. Two
   /// spaces or a tab are one level, and a list mark (-, *, +) goes. The note keeps its first
   /// line. Gives the new items; none if the note has one line.
@@ -374,6 +441,37 @@ export class Outline {
     this.send(() => [["text", this.note.id, text], ...kids.map((c) => ["trash", c.id])]);
     return text;
   }
+}
+
+/// The lines of pasted text as items (F017): the indentation gives the level (a tab counts as
+/// four spaces), list marks go, and [ ] and [x] give open and done tasks. Empty lines go.
+export function hierarchy(text) {
+  const out = [];
+  const widths = [];
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    let width = 0;
+    let i = 0;
+    while (line[i] === " " || line[i] === "\t") width += line[i++] === "\t" ? 4 : 1;
+    let t = line.slice(i).trim();
+    if (!t) continue;
+    t = t.replace(/^([-*+]|\d{1,9}[.)])\s+/, "");
+    let state = "";
+    const box = /^\[([ xX])\]\s*/.exec(t);
+    if (box) {
+      state = box[1] === " " ? "open" : "done";
+      t = t.slice(box[0].length);
+    }
+    while (widths.length && widths[widths.length - 1] >= width) widths.pop();
+    out.push({ depth: widths.length, text: t, state });
+    widths.push(width);
+  }
+  return out;
+}
+
+/// Markdown with two spaces of indentation for each level, for the copy of a selection of items.
+export function selectionMarkdown(nodes, depthOf) {
+  const top = Math.min(...nodes.map(depthOf));
+  return nodes.map((n) => "  ".repeat(depthOf(n) - top) + "- " + n.text).join("\n");
 }
 
 /// The items with their branches as Markdown list lines: a task is a task list item, and more

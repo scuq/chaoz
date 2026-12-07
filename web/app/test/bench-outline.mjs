@@ -128,11 +128,21 @@ for (const name of names) {
       await press("ArrowLeft");
       await press("ArrowRight");
     }
+    // Collapse to depth 1 and expand all, and a selection of all 10,001 rows (F059).
+    for (let i = 0; i < 20; i++) {
+      await press("1");
+      await press("0");
+    }
+    for (let i = 0; i < 10; i++) {
+      await press(`${mod}+a`);
+      await press("Escape");
+      await press("j");
+    }
     await settle();
     const times = await page.evaluate(() => chaoz.outlineTimes());
     const by = new Map();
     for (const t of times) by.set(t.name, [...(by.get(t.name) ?? []), t]);
-    for (const label of ["indent", "outdent", "move down", "move up", "add", "escape", "split", "merge", "arrow to the next item"]) {
+    for (const label of ["indent", "outdent", "move down", "move up", "add", "escape", "split", "merge", "arrow to the next item", "collapse to depth 1", "expand all", "selectAll"]) {
       const s = by.get(label) ?? [];
       if (!s.length) {
         broken.push(`${name}: no samples of ${label}`);

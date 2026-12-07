@@ -526,7 +526,7 @@ for (const name of names) {
     };
     await page.keyboard.press("Alt+o");
     await page.waitForFunction(() => chaoz.outline()?.lines.length === 3);
-    assert.deepEqual(await outline(), { title: "Packing", lines: ["shirts", "socks", "  wool"], selected: ["shirts"], editing: null, drawn: 4, rows: 4 });
+    assert.deepEqual(await outline().then(({ title, lines, selected, editing, drawn, rows }) => ({ title, lines, selected, editing, drawn, rows })), { title: "Packing", lines: ["shirts", "socks", "  wool"], selected: ["shirts"], editing: null, drawn: 4, rows: 4 });
     assert.equal(await page.locator(".outline [role=treeitem]").count(), 4);
     assert.equal((await page.locator('.outline [aria-level="3"]').textContent()).trim(), "wool");
     // Return adds an item below and edits it, Return in it adds the next one, Escape ends.
@@ -620,6 +620,117 @@ for (const name of names) {
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("a second tab shows the changes of the outline, the edit of the first tab stays, and Alt+O makes the outline a text note and back");
 
+    // The commands of the outline (F059): letters, selection, undo, focus, tasks, and depth.
+    const week = await page.evaluate(async () => {
+      const id = await chaoz.call("create", "Week");
+      await chaoz.call("outlineEdit", [
+        ["create", "last", id, "Monday", ""],
+        ["create", "last", "$0", "gym", ""],
+        ["create", "last", "$0", "shop", ""],
+        ["create", "last", id, "Tuesday", ""],
+        ["create", "last", "$3", "work", ""],
+        ["create", "last", "$4", "call", ""],
+        ["create", "last", id, "Wednesday", ""],
+      ]);
+      await chaoz.refresh();
+      await chaoz.select(id);
+      return id;
+    });
+    await page.waitForFunction(() => chaoz.outline()?.lines.length === 7);
+    const outlineView = async () => {
+      const o = await outline();
+      return { lines: o.lines, selected: o.selected, shown: o.shown };
+    };
+    // j and k select, g g and G go to the first and the last row.
+    await keys("j", "j", "k");
+    assert.deepEqual((await outline()).selected, ["gym"]);
+    await keys("G");
+    assert.deepEqual((await outline()).selected, ["Wednesday"]);
+    await keys("g");
+    assert.equal((await outline()).pending, "g");
+    assert.equal((await page.locator(".outline-box .foot kbd").textContent()).trim(), "g");
+    await keys("g");
+    assert.deepEqual(await outline().then((o) => [o.selected, o.pending]), [["Week"], ""]);
+    // > > indents, < < outdents, m j moves down, u undoes each.
+    await keys("j", "j", "j", ">", ">");
+    assert.deepEqual((await outline()).lines, ["Monday", "  gym", "    shop", "Tuesday", "  work", "    call", "Wednesday"]);
+    await keys("u");
+    assert.deepEqual(await outlineView().then((v) => [v.lines[2], v.selected]), ["  shop", ["shop"]]);
+    await keys("m", "j");
+    assert.deepEqual((await outline()).lines.slice(0, 4), ["Monday", "  gym", "Tuesday", "  shop"]);
+    await keys("ControlOrMeta+z");
+    assert.deepEqual((await outline()).lines.slice(0, 4), ["Monday", "  gym", "  shop", "Tuesday"]);
+    // Shift+Down selects more items, and Shift+Tab outdents them all, u moves them back; d d
+    // moves them to the trash, and u brings them back.
+    await keys("k", "Shift+ArrowDown", "Shift+Tab");
+    assert.deepEqual(await outlineView().then((v) => [v.lines.slice(0, 4), v.selected]), [["Monday", "gym", "shop", "Tuesday"], ["gym", "shop"]]);
+    await keys("u");
+    assert.deepEqual(await outlineView().then((v) => [v.lines.slice(0, 4), v.selected]), [["Monday", "  gym", "  shop", "Tuesday"], ["gym", "shop"]]);
+    await keys("d", "d");
+    assert.deepEqual((await outline()).lines.slice(0, 2), ["Monday", "Tuesday"]);
+    await keys("u");
+    assert.deepEqual(await outlineView().then((v) => [v.lines.slice(0, 3), v.selected]), [["Monday", "  gym", "  shop"], ["gym", "shop"]]);
+    // y p duplicates with the branch, t t makes a task, Space marks it done, z d hides it.
+    await keys("g", "g", "j", "y", "p");
+    assert.deepEqual((await outline()).lines.slice(0, 6), ["Monday", "  gym", "  shop", "Monday", "  gym", "  shop"]);
+    await keys("u");
+    assert.equal((await outline()).lines.length, 7);
+    await keys("j", "t", "t");
+    assert.equal((await outline()).lines[1], "  [open] gym");
+    await keys("Space");
+    assert.equal((await outline()).lines[1], "  [done] gym");
+    await keys("z", "d");
+    assert.deepEqual(await outline().then((o) => [o.hidesDone, o.shown.includes("gym"), o.selected]), [true, false, ["Monday"]]);
+    assert.ok((await page.locator(".outline-box .foot").textContent()).includes("Done items hidden"));
+    await keys("Alt+d");
+    assert.deepEqual(await outline().then((o) => [o.hidesDone, o.shown.includes("gym")]), [false, true]);
+    // 1 collapses to depth 1, 0 expands all; Left and Right collapse and expand one branch.
+    await keys("1");
+    assert.deepEqual((await outline()).shown, ["Week", "Monday", "Tuesday", "Wednesday"]);
+    await keys("0");
+    assert.equal((await outline()).rows, 8);
+    // f f focuses on the branch, with the path over it; f u and Shift+Left go back.
+    await keys("j", "j", "j", "j");
+    assert.deepEqual((await outline()).selected, ["work"]);
+    await keys("f", "f");
+    assert.deepEqual(await outline().then((o) => [o.hoist, o.shown, o.selected]), ["work", ["work", "call"], ["call"]]);
+    assert.deepEqual((await page.locator(".outline-box .path button").allTextContents()).map((t) => t.trim()), ["Week", "Tuesday"]);
+    await keys("Shift+ArrowLeft");
+    assert.deepEqual(await outline().then((o) => [o.hoist, o.shown, o.selected]), ["Tuesday", ["Tuesday", "work", "call"], ["work"]]);
+    await keys("f", "u");
+    assert.deepEqual(await outline().then((o) => [o.hoist, o.selected]), [null, ["Tuesday"]]);
+    // A click on the path focuses on that item.
+    await keys("j", "Shift+ArrowRight");
+    assert.equal((await outline()).hoist, "work");
+    await page.locator(".outline-box .path button", { hasText: "Week" }).click();
+    assert.deepEqual(await outline().then((o) => [o.hoist, o.rows]), [null, 8]);
+    // Cmd+A selects all rows; a drag across rows and Shift+click select adjacent items.
+    await keys("ControlOrMeta+a");
+    assert.equal((await outline()).selected.length, 8);
+    const rowBox = async (text) => page.locator(".outline .orow", { hasText: new RegExp(`^\\s*${text}\\s*$`) }).boundingBox();
+    const dragStart = await rowBox("Monday");
+    const dragEnd = await rowBox("shop");
+    await page.mouse.move(dragStart.x + 60, dragStart.y + dragStart.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(dragEnd.x + 60, dragEnd.y + dragEnd.height / 2, { steps: 4 });
+    await page.mouse.up();
+    assert.deepEqual((await outline()).selected, ["Monday", "gym", "shop"]);
+    await page.locator(".outline .orow", { hasText: "Wednesday" }).click({ modifiers: ["Shift"] });
+    assert.equal((await outline()).selected.length, 7);
+    // The palette has the commands of the outline with their keys.
+    const outlineListed = (await page.evaluate(() => chaoz.commands())).filter((c) => ["Indent the items", "Undo the last outline command", "Focus on the branch", "Hide or show the done items", "Collapse all"].includes(c.title));
+    assert.equal(outlineListed.length, 5);
+    assert.ok(outlineListed.every((c) => c.key));
+    // g o opens an item as a note.
+    await keys("Escape", "G", "g", "o");
+    await page.waitForFunction(() => !chaoz.outline() && chaoz.text() === "Wednesday");
+    await page.evaluate((id) => chaoz.select(id), week);
+    await page.waitForFunction(() => chaoz.outline()?.lines.length === 7);
+    await page.evaluate(() => chaoz.idle());
+    assert.deepEqual(await storedOutline(page, week), { title: "Week", lines: ["Monday", "  [done] gym", "  shop", "Tuesday", "  work", "    call", "Wednesday"] });
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
+
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
     assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".note").isVisible()));
@@ -636,7 +747,7 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    const all = ["Packing list", "Shopping", "Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    const all = ["Week", "Packing list", "Shopping", "Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
     assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 
