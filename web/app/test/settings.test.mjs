@@ -1,0 +1,50 @@
+// The settings of the web client and the texts of its AI endpoints (F064), with the cases of
+// the app (EndpointText).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { clean, load, save, cssValues, DEFAULTS } from "../src/lib/settings.js";
+import { scopeText, rightsText, endpointSpec, callLine } from "../src/lib/endpoints.js";
+
+const memory = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) };
+};
+
+test("settings: the defaults, the limits, and the full width", () => {
+  assert.deepEqual(clean(undefined), { ...DEFAULTS });
+  assert.deepEqual(clean({ theme: "neon", fontSize: 99, lineHeight: 0.2, lineWidth: 10 }), { theme: "system", fontSize: 28, lineHeight: 1, lineWidth: 40 });
+  assert.deepEqual(clean({ theme: "dark", fontSize: "14", lineHeight: 1.234, lineWidth: null }), { theme: "dark", fontSize: 14, lineHeight: 1.25, lineWidth: null });
+  const s = memory();
+  assert.deepEqual(load(s), { ...DEFAULTS });
+  save({ theme: "light", fontSize: 18, lineHeight: 1.6, lineWidth: null }, s);
+  assert.deepEqual(load(s), { theme: "light", fontSize: 18, lineHeight: 1.6, lineWidth: null });
+  s.setItem("chaoz-settings", "not json");
+  assert.deepEqual(load(s), { ...DEFAULTS });
+});
+
+test("settings: the CSS values give the look of the client before settings", () => {
+  assert.deepEqual(cssValues(DEFAULTS), { "--reading-size": "16px", "--reading-height": "1.4", "--reading-width": "36em", "--outline-width": "44em" });
+  assert.equal(cssValues({ ...DEFAULTS, lineWidth: null })["--reading-width"], "none");
+});
+
+test("endpoints: the scope, the rights, and the form", () => {
+  assert.equal(scopeText({ scope: "all", shared: false }), "All notes");
+  assert.equal(scopeText({ scope: "tag", tag: "work", shared: true }), "#work + shared");
+  assert.equal(scopeText({ scope: "notes", notes: ["a", "b"], shared: false }), "2 notes");
+  assert.equal(rightsText({ write: false, create: false, ends_ms: null }), "read");
+  assert.equal(rightsText({ write: true, create: true, ends_ms: 5 }), "read, write, create, ends");
+  const form = { name: " Claude ", scope: "all", tag: "", openNote: null, shared: false, write: true, create: false, ends: null };
+  assert.deepEqual(endpointSpec(form), { spec: { name: "Claude", scope: "all", shared: false, write: true, create: false, ends_ms: 0 } });
+  assert.equal(endpointSpec({ ...form, name: " " }).error, "Type a name for the endpoint.");
+  assert.equal(endpointSpec({ ...form, scope: "tag", tag: "#" }).error, "Type the tag of the notes.");
+  assert.deepEqual(endpointSpec({ ...form, scope: "tag", tag: "#work" }).spec.tag, "work");
+  assert.equal(endpointSpec({ ...form, scope: "notes" }).error, "Open a note first.");
+  assert.deepEqual(endpointSpec({ ...form, scope: "notes", openNote: "n1", ends: new Date(1000) }).spec, { name: "Claude", scope: "notes", notes: ["n1"], shared: false, write: true, create: false, ends_ms: 1000 });
+});
+
+test("endpoints: a line of the log with the title of the note", () => {
+  const at = new Date(2026, 11, 7, 9, 5, 3).getTime();
+  assert.equal(callLine({ at_ms: at, tool: "read_note", note: "n1" }, () => "Plan"), "2026-12-07 09:05:03  read_note  Plan");
+  assert.equal(callLine({ at_ms: at, tool: "read_note", note: "n2" }, () => undefined), "2026-12-07 09:05:03  read_note  n2");
+  assert.equal(callLine({ at_ms: at, tool: "list_notes", note: null }, () => "x"), "2026-12-07 09:05:03  list_notes");
+});

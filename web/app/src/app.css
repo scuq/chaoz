@@ -19,8 +19,13 @@
   --mono: "IBM Plex Mono", ui-monospace, monospace;
 }
 
+/* The theme of Settings (F064): with no data-theme the page follows the system. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --background: #080808;
     --panel: #171717;
     --sidebar: #171717;
@@ -29,6 +34,17 @@
     --secondary-text: #808080;
     --blood-red: #e52232;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #080808;
+  --panel: #171717;
+  --sidebar: #171717;
+  --selected-row: #292929;
+  --text: #eeeeee;
+  --secondary-text: #808080;
+  --blood-red: #e52232;
 }
 
 html,
@@ -56,7 +72,7 @@ button {
   outline-offset: -2px;
 }
 
-/* The dialogs of the client: share and history (F057). */
+/* The dialogs of the client: share, history (F057), and settings (F064). */
 dialog.sheet {
   width: min(520px, calc(100vw - 32px));
   padding: 16px 18px;

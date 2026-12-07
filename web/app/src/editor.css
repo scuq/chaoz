@@ -8,12 +8,19 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --editor-secondary: #808080;
     --editor-syntax: #4a4a4a;
     --editor-selection: rgba(232, 197, 71, 0.35);
     --editor-pill: rgba(128, 128, 128, 0.22);
   }
+}
+
+:root[data-theme="dark"] {
+  --editor-secondary: #808080;
+  --editor-syntax: #4a4a4a;
+  --editor-selection: rgba(232, 197, 71, 0.35);
+  --editor-pill: rgba(128, 128, 128, 0.22);
 }
 
 #app .cm-editor {
@@ -27,13 +34,13 @@
 }
 
 #app .cm-editor .cm-scroller {
-  font: 16px/1.4 var(--sans);
+  font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--sans);
   overflow: auto;
 }
 
-/* 72 characters of the text font. */
+/* 72 characters of the text font by default, or the line width of Settings (F064). */
 #app .cm-editor .cm-content {
-  max-width: 36em;
+  max-width: var(--reading-width, 36em);
   margin: 0 auto;
   padding: 24px 24px 48px;
   caret-color: var(--blood-red);

@@ -360,6 +360,47 @@ export async function saveVersion(note) {
   return answer?.new ? answer.seq : null;
 }
 
+// ---------- AI endpoints (F064, ADR-030), as Settings › AI Endpoints of the app ----------
+
+/// The address of the server of the account, or "".
+export const server = () => account?.server ?? "";
+
+/// The MCP endpoints of the user: [{ id, name, url, scope, tag, notes, shared, write, create,
+/// ends_ms, enabled, has_token, created_ms }].
+export async function endpoints() {
+  return (await json("GET", "/v1/endpoints")).json.endpoints;
+}
+
+/// A new endpoint. The server gives it only the rights of the body: a new endpoint reads only.
+export async function createEndpoint(spec) {
+  return (await json("POST", "/v1/endpoints", spec)).json;
+}
+
+/// Changes an endpoint: { enabled }, the rights, or the scope.
+export async function changeEndpoint(id, change) {
+  return (await json("PATCH", `/v1/endpoints/${enc(id)}`, change)).json;
+}
+
+/// Deletes an endpoint: each agent of it loses its access at once.
+export async function deleteEndpoint(id) {
+  await json("DELETE", `/v1/endpoints/${enc(id)}`);
+}
+
+/// A new long token of an endpoint, for an agent that cannot sign in. It stops the old one.
+export async function endpointToken(id) {
+  return (await json("POST", `/v1/endpoints/${enc(id)}/token`)).json.token;
+}
+
+/// Stops the long token of an endpoint.
+export async function dropEndpointToken(id) {
+  await json("DELETE", `/v1/endpoints/${enc(id)}/token`);
+}
+
+/// The calls of the agents of an endpoint, the newest first: [{ at_ms, tool, note }].
+export async function endpointLog(id) {
+  return (await json("GET", `/v1/endpoints/${enc(id)}/log`)).json.calls;
+}
+
 /// The worker closes: the sync that runs ends before its next request.
 export async function stop() {
   stopped = true;

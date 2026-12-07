@@ -262,6 +262,8 @@ Type a name, select All Notes, Notes with a Tag, or The Open Note, and select th
 A new endpoint can only read. Copy Address copies the address for the connector of the agent.
 New Token makes a long token for an agent that cannot sign in with OAuth.
 The check box On turns an endpoint off at once, and Show Log lists each call of the agent.
+The web client has the same endpoints under Settings › AI Endpoints (Alt+,), and also Stop Token, which stops the long token (F064).
+The account page of the server, `/account`, lists the devices and agents, revokes one, and shows from where each connected in the last 30 days.
 Each change of an agent is a version, so History takes it back.
 Note › Ask AI (Option-Command-A) asks an agent for help with a note, for example "make a clean note of this" on a pasted screenshot (F036).
 The request syncs with the note. The note list shows Ask AI, AI works, or AI answered.

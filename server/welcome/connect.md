@@ -6,14 +6,18 @@ change of the agent is a version of the note, so you can restore the note.
 
 ## 1. Make an endpoint
 
-You make an endpoint in the Mac app. The web client cannot make one yet.
+Make an endpoint in the web client or in the Mac app.
 
-1. Sign in under Settings › Account.
-2. Open Settings › AI Endpoints › **Manage AI Endpoints…**.
+1. Sign in: **Sign in** in the web client, or Settings › Account in the Mac app.
+2. Open Settings: **Settings** below the sidebar of the web client (⌥, or Alt+,), or Settings ›
+   AI Endpoints › **Manage AI Endpoints…** in the Mac app.
 3. Type a name, for example `Claude`.
 4. Select the notes: **All Notes**, **Notes with a Tag**, or **The Open Note**.
 5. Select the rights: **Can change notes** and **Can create notes**. A new endpoint can only read.
 6. Click **Make Endpoint**, then **Copy Address**.
+
+The switch of an endpoint turns it off, and **Delete** removes it: each agent of it loses its
+access at once. The account page of the server shows from where your devices and agents connect.
 
 ## 2. Give the address to the agent
 

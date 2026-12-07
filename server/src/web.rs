@@ -811,6 +811,30 @@ async fn account_page(State(state): State<AppState>, headers: HeaderMap) -> Web 
             .collect();
         format!("<table><tr><th>Name</th><th>Access</th><th>Since</th><th>Last new token</th><th></th></tr>{rows}</table>")
     };
+    // From where and how often the devices and agents of the user connect (F064, ADR-040).
+    let seen: String = state
+        .store
+        .connections(30, Some(&s.user.name), None, 200)?
+        .iter()
+        .map(|c| {
+            format!(
+                "<tr data-kind=\"{kind}\"><td>{day}</td><td>{kind}</td><td>{name}</td><td>{how}</td><td>{addr}</td><td class=\"num\">{connects}</td><td class=\"num\">{requests}</td><td>{last}</td></tr>",
+                day = crate::connections::day_text(c.day),
+                kind = esc(&c.kind),
+                name = if c.name.is_empty() { "-".to_string() } else { esc(&c.name) },
+                how = esc(&c.how),
+                addr = esc(&c.addr),
+                connects = c.connects,
+                requests = c.requests,
+                last = time_text(c.last_ms),
+            )
+        })
+        .collect();
+    let seen = if seen.is_empty() {
+        "<p>No connection in the last 30 days.</p>".to_string()
+    } else {
+        format!("<table><thead><tr><th>Day</th><th>Kind</th><th>Name</th><th>Sign-in</th><th>Address</th><th>Connects</th><th>Requests</th><th>Last</th></tr></thead><tbody id=\"connections\">{seen}</tbody></table>")
+    };
     let has_password = state.store.credentials(&s.user.name)?.is_some_and(|c| c.password_hash.is_some());
     let passkeys: String = state
         .store
@@ -829,6 +853,9 @@ async fn account_page(State(state): State<AppState>, headers: HeaderMap) -> Web 
         "<p>You are signed in as <strong>{name}</strong>.</p>
 <h2>Devices and agent connections</h2>
 {connections}
+<h2>Where they connect from</h2>
+<p class=\"quiet-text\">The last 30 days, with no content. Revoke a device or an agent that you do not know.</p>
+{seen}
 <h2>Ways to sign in</h2>
 <p>Password with an authenticator app: {password}.</p>
 <table>{passkeys}</table>

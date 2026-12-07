@@ -96,6 +96,7 @@ Then the delay starts at 1 second, doubles with each try, and stops at 15 minute
 A wrong password, an unknown name, and a locked account give the same answer.
 
 The page `/account` shows the devices and the agent connections of the user, each with a button to revoke it.
+It also shows the connection log of the user for the last 30 days: from where and how often each device and agent connected (F064). It is the part of `/admin/connections` for this user.
 It also shows the passkeys, new recovery codes on request, and the last events of the account.
 
 A sign-up that makes an account also makes three welcome notes in it (F062, ADR-039): a text note, an outline, and how to connect ChatGPT or Claude.

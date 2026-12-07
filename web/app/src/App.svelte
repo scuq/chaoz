@@ -13,6 +13,8 @@
   import Palette from "./Palette.svelte";
   import ShareDialog from "./ShareDialog.svelte";
   import HistoryDialog from "./HistoryDialog.svelte";
+  import SettingsDialog from "./SettingsDialog.svelte";
+  import * as appSettings from "./lib/settings.js";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
   import NoteView from "./NoteView.svelte";
@@ -41,11 +43,14 @@
   // A different text of this note from a different tab.
   let remote = $state(null);
   let hide = $state(localStorage.getItem("chaoz-hide") === "1");
+  // The settings of the theme and the text (F064).
+  let settings = $state(appSettings.load());
+  appSettings.apply(settings);
   let saved = $state("saved");
   let noteView = $state(null);
   // The share mark and the read-only state of the open note (F057).
   let meta = $state({ readOnly: false, share: null });
-  let dialog = $state(null); // share, history, or null
+  let dialog = $state(null); // share, history, settings, or null
   // A message for the user, such as a change that the server refused.
   let notice = $state("");
   // On a narrow screen one part shows at a time.
@@ -267,6 +272,14 @@
     else download(fileName(text, "md"), markdown(text, m.note.children), "text/markdown");
   }
 
+  /// A change of Settings: it applies and stays at once. The editor measures its lines again.
+  function changeSettings(next) {
+    settings = appSettings.clean(next);
+    appSettings.apply(settings);
+    appSettings.save(settings);
+    requestAnimationFrame(() => noteView?.view()?.requestMeasure());
+  }
+
   function toggleHide() {
     hide = !hide;
     localStorage.setItem("chaoz-hide", hide ? "1" : "0");
@@ -290,6 +303,7 @@
     { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },
     { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
     { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
+    { title: "Settings", key: key(","), code: "Comma", run: () => (dialog = "settings") },
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
     ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }] : []),
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
@@ -450,7 +464,7 @@
 {#if phase === "ready"}
   <div class="window" data-part={part}>
     <Sidebar {entry} {tags} onselect={view}>
-      <Account {sync} problem={accountProblem} onsignin={signIn} onsignout={signOut} onsync={() => call("syncNow")} />
+      <Account {sync} problem={accountProblem} onsignin={signIn} onsignout={signOut} onsync={() => call("syncNow")} onsettings={() => (dialog = "settings")} />
     </Sidebar>
     <NoteList {ids} {rowMap} {found} {query} {selected} onselect={openRow} onneed={need} onsearch={search} onmenu={() => (part = "sidebar")} oncreate={create} />
     <NoteView
@@ -462,6 +476,7 @@
       onshare={() => (dialog = "share")}
       onhistory={async () => (await save.idle(), (dialog = "history"))}
       {hide}
+      reading={settings}
       {saved}
       onedit={edited}
       attach={(bytes) => call("attach", bytes)}
@@ -476,6 +491,9 @@
   </div>
   {#if dialog === "share" && note}
     <ShareDialog note={note.id} title={found?.find((r) => r.id === note.id)?.title ?? rowMap[note.id]?.title ?? "Note"} {call} onclose={async (left) => ((dialog = null), left ? await refresh() : (meta = await noteMeta(note.id)))} />
+  {/if}
+  {#if dialog === "settings"}
+    <SettingsDialog {settings} onchange={changeSettings} {hide} onhide={toggleHide} {sync} openNote={note?.id ?? null} {call} onsignin={signIn} onsignout={signOut} onclose={() => (dialog = null)} />
   {/if}
   {#if dialog === "history" && note}
     <HistoryDialog note={note.id} title={rowMap[note.id]?.title ?? "Note"} readOnly={meta.readOnly} {call} onclose={() => (dialog = null)} />

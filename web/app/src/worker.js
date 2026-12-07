@@ -69,6 +69,14 @@ const api = {
   version: (note, seq) => sync.version(note, seq),
   restore: (note, seq) => sync.restore(note, seq),
   saveVersion: (note) => sync.saveVersion(note),
+  server: () => sync.server(),
+  endpoints: () => sync.endpoints(),
+  createEndpoint: (spec) => sync.createEndpoint(spec),
+  changeEndpoint: (id, change) => sync.changeEndpoint(id, change),
+  deleteEndpoint: (id) => sync.deleteEndpoint(id),
+  endpointToken: (id) => sync.endpointToken(id),
+  dropEndpointToken: (id) => sync.dropEndpointToken(id),
+  endpointLog: (id) => sync.endpointLog(id),
   /// One change of the editor: `del` UTF-16 units at `at` become `insert`.
   save(id, at, del, insert) {
     core.save(id, at, del, insert);

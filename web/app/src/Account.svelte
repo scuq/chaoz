@@ -1,7 +1,7 @@
 <script>
   // The account of the user on the server and the state of the sync (F054), at the foot of the
   // sidebar.
-  let { sync, problem = "", onsignin, onsignout, onsync } = $props();
+  let { sync, problem = "", onsignin, onsignout, onsync, onsettings } = $props();
 
   /// One line that says where the notes of this device are.
   let line = $derived.by(() => {
@@ -37,6 +37,7 @@
       {/if}
       <button onclick={onsignout}>Sign out</button>
     {/if}
+    <button onclick={onsettings}>Settings</button>
   </div>
 </footer>
 

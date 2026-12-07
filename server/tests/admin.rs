@@ -420,6 +420,12 @@ async fn the_administrator_sees_from_where_and_how_often_users_connect() -> AnyR
     let page = admin.get(url(&server, "/admin/connections")).send().await?.text().await?;
     assert!(between(&page, "<tbody id=\"failed\">", "</tbody>").contains("sign_in_failed"), "{page}");
 
+    // The user sees the own connections on the account page (F064), and not those of bob.
+    let page = web.get(url(&server, "/account")).send().await?.text().await?;
+    let own = between(&page, "<tbody id=\"connections\">", "</tbody>");
+    assert!(own.contains("<td>Claude Code</td><td>token</td><td>127.0.0.1</td><td class=\"num\">1</td><td class=\"num\">2</td>"), "{own}");
+    assert!(own.contains("data-kind=\"device\""));
+
     // Only the administrator sees the page.
     assert_eq!(web.get(url(&server, "/admin/connections")).send().await?.status(), 303);
 

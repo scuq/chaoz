@@ -18,7 +18,7 @@
   // Shift+Return is a new line, Alt+Return splits. Up and Down at the edge of the text go to the
   // next row, Backspace at the start merges the item into the row above, Tab and Shift+Tab indent
   // and outdent. In the title row, Tab is a tab.
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
   import { rowHTML } from "./lib/rowtext.js";
   import { selectionMarkdown } from "./lib/outline.js";
@@ -29,13 +29,15 @@
   /// `onfail(error)` when the store refused a command: the caller reads the outline again.
   /// `reread()` reads the outline again from the store and gives it to `reload`. `onopen(id)`
   /// opens an item as a note.
-  let { model, hide = false, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {} } = $props();
+  let { model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {} } = $props();
 
   const INDENT = 22;
   const MARGIN = 400; // pixels of rows above and below the screen
-  const LINE = 22.4; // the line height of the text, 16px * 1.4
+  // The line height of the text: the font size of Settings times its line height (F064).
+  const LINE = () => reading.fontSize * reading.lineHeight;
   const PAD = 6; // the space of a row above and below its text
-  const CHAR = 7.6; // the mean width of a character of the text font
+  // The mean width of a character of the text font: 7.6 pixels at 16 pixels.
+  const CHAR = () => reading.fontSize * 0.475;
   const HIDE_DONE = "chaoz-outline-hide-done";
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -106,11 +108,12 @@
   /// The height of a row before it was on the screen, from the length of its text.
   function estimate(n, depth) {
     const room = Math.max(120, width - 70 - depth * INDENT);
-    if (n.estimate && n.estimate.text === n.text && n.estimate.room === room) return n.estimate.height;
+    const line = LINE();
+    if (n.estimate && n.estimate.text === n.text && n.estimate.room === room && n.estimate.line === line) return n.estimate.height;
     let lines = 0;
-    for (const l of n.text.split("\n")) lines += Math.max(1, Math.ceil((l.length * CHAR) / room));
-    const height = lines * LINE + PAD * 2;
-    n.estimate = { text: n.text, room, height };
+    for (const l of n.text.split("\n")) lines += Math.max(1, Math.ceil((l.length * CHAR()) / room));
+    const height = lines * line + PAD * 2;
+    n.estimate = { text: n.text, room, line, height };
     return height;
   }
 
@@ -176,6 +179,17 @@
     version;
     if (!scroller) return;
     measure();
+  });
+
+  // A change of the reading settings: each row gets a new height.
+  $effect(() => {
+    reading.fontSize, reading.lineHeight, reading.lineWidth;
+    untrack(() => {
+      for (const n of rows) n.height = undefined;
+      if (!scroller) return;
+      layout();
+      tick().then(() => scroller && measure());
+    });
   });
 
   function measure() {
@@ -1065,7 +1079,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-    max-width: 44em;
+    max-width: var(--outline-width, 44em);
     width: 100%;
     margin: 0 auto;
     padding: 4px 24px 0;
@@ -1107,12 +1121,12 @@
     position: relative;
     outline: none;
     background: var(--background);
-    font: 16px/1.4 var(--sans);
+    font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--sans);
   }
 
   .space {
     position: relative;
-    max-width: 44em;
+    max-width: var(--outline-width, 44em);
     margin: 0 auto;
   }
 

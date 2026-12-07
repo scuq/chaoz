@@ -45,6 +45,8 @@ The owner gives the store up when its page closes, and when its page hides while
 
 The field over the list searches the notes with the search of the core, after each key (F055). A row of a search shows the text around the match, and its note opens at the match, with the match selected.
 The palette on `Ctrl+K`, and `Cmd+K` on a Mac, finds each note and each command of the client and shows the key of each command. The keys of the client use `Alt`, because a browser keeps keys such as `Ctrl+N`: `Alt+N` new note, `Alt+F` search, `Alt+H` hide the Markdown characters.
+Settings, on `Alt+,` or the button below the sidebar, has the settings of the app (F064): the theme (System, Light, or Dark), the font size, the line height, and the line width of the text, and the Markdown option. The browser keeps them. The quick capture keys of the app are global keys of macOS, so the web client does not have them.
+Settings also shows the account, with a link to the account page of the server, and the AI endpoints of the user on the server, as Settings › AI Endpoints of the app: make an endpoint with a name, a scope, and rights, copy its address, make or stop its long token, show the log of the agent calls, turn it off, and delete it.
 The list draws only the rows near the screen. It gets the ids of all notes of the view and the rows of the notes near the screen, so a store with many notes costs no more than a small one.
 
 An attachment of a note is one file on OPFS in the directory `.chaoz-files`, with the hash of its bytes as its name (F051).

@@ -455,6 +455,56 @@ for (const name of names) {
       step("an attachment of 17 MB does not come with the sync, and comes when its note opens");
     }
 
+    // Settings (F064): the theme and the text apply at once and stay after a reload.
+    await page.locator(".account button", { hasText: "Settings" }).click();
+    const settings = page.locator("dialog.settings");
+    await settings.locator("#set-theme").selectOption("light");
+    await settings.locator("#set-size").fill("20");
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".cm-scroller") ?? document.body).getPropertyValue("--reading-size").trim()), "20px");
+    step("Settings change the theme and the font size at once");
+
+    // An AI endpoint from the web client, as in the app: make, token, an agent call, log, off, delete.
+    await settings.locator("#ep-name").fill("Claude");
+    await settings.getByLabel("Can change notes").check();
+    await settings.getByRole("button", { name: "Make Endpoint" }).click();
+    await settings.locator('li[data-endpoint="Claude"]').waitFor();
+    assert.ok((await settings.locator('li[data-endpoint="Claude"] .meta').textContent()).includes("All notes · read, write"));
+    const ep = (await page.evaluate(() => chaoz.call("endpoints")))[0];
+    await settings.locator('li[data-endpoint="Claude"]').getByRole("button", { name: "New Token…" }).click();
+    const agentToken = await settings.getByLabel("The token").inputValue();
+    assert.ok(agentToken.length > 20);
+    await settings.getByRole("button", { name: "Close", exact: true }).first().click();
+    const answers = await page.evaluate(
+      async ([id, t]) => {
+        const send = (body) => fetch(`/mcp/${id}`, { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body) }).then((r) => r.status);
+        return [
+          await send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", clientInfo: { name: "test-agent" } } }),
+          await send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_notes", arguments: {} } }),
+        ];
+      },
+      [ep.id, agentToken],
+    );
+    assert.deepEqual(answers, [200, 200]);
+    await settings.locator('li[data-endpoint="Claude"]').getByRole("button", { name: "Show Log" }).click();
+    assert.match(await settings.locator("pre.log").textContent(), /list_notes/);
+    await settings.getByLabel("Claude is on").uncheck();
+    await page.waitForFunction(async () => (await chaoz.call("endpoints"))[0].enabled === false);
+    step("an endpoint made in Settings gives a token, an agent calls it, the log shows the call, and the switch turns it off");
+
+    // The account page shows from where the agent connected.
+    const own = await ctx.newPage();
+    await own.goto(`${origin}/account`);
+    assert.ok((await own.textContent("#connections")).includes("test-agent"));
+    await own.close();
+    await settings.locator('li[data-endpoint="Claude"]').getByRole("button", { name: "Delete" }).click();
+    await settings.locator(".confirm").getByRole("button", { name: "Delete" }).click();
+    await settings.getByText("No endpoint yet.").waitFor();
+    await page.reload();
+    await ready(page);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+    step("the account page shows the agent with its name, the endpoint goes, and the settings stay after a reload");
+
     // The user sees the devices on the account page, and a sign-out ends the connection.
     const account = await ctx.newPage();
     await account.goto(`${origin}/account`);
