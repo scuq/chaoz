@@ -32,5 +32,6 @@ Findings:
 - A window that does not show gets no animation frames, so the benchmarks measure the work and the layout before the frame, as the web benchmarks do.
 - The fonts of the app bundle do not reach the web content process: the page loads them with @font-face.
 - The Swift styler and commands go away only if the outline rows also move into the web view; else they stay for the rows.
+- WebEditorNativeTests (2026-12-08), through AppKit: real key events type and continue a list; the marked text of an input method composes and commits (にほん to 日本), and the asynchronous firstRect that input methods use puts the candidate window at the cursor (the synchronous firstRect of WKWebView gives an empty rectangle); Edit › Undo and Redo through the responder chain reach CodeMirror as historyUndo; a picture of the editor shows the theme, the fonts, and the styles. The accessibility tree of the page is not readable in the process: VoiceOver stays a check by hand, with dictation, Writing Tools, the spelling check, and Services.
 
 ## Acceptance

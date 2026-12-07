@@ -116,7 +116,9 @@ node web/app/scripts/build-mac-editor.mjs
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swift test -c release --package-path app/ChaozEditor --filter "ContractTests|BenchmarkTests"
 CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor \
-    --filter "ContractTests|BenchmarkTests"
+    --filter "ContractTests|BenchmarkTests|WebEditorNativeTests"
+# WebEditorNativeTests: key events, an input method, Edit › Undo, and a picture of the editor
+# (it prints the path of the PNG), through AppKit and not through the page
 
 # The app with the web engine for the note editor (the outline rows keep TextKit 2). Quit the
 # installed app first: both use the same store. The sandbox keeps the defaults of the installed
