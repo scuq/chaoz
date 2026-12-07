@@ -1,0 +1,46 @@
+{
+  "about": "The example notes of the screenshots, oldest first. scripts/screenshots.sh puts them into a new store for the app and for the web client. An item is [text, state, items]: state is \"\", \"open\", or \"done\".",
+  "notes": [
+    {
+      "text": "Reading list\n\n- The Pragmatic Programmer\n- A Philosophy of Software Design\n- Designing Data-Intensive Applications\n\n#books"
+    },
+    {
+      "text": "Groceries\n\n- Coffee beans\n- Oat milk\n- Lemons\n- Bread\n\n#home"
+    },
+    {
+      "text": "Ideas for the garden\n\nPlant tomatoes along the south wall. Ask Carol about the old seeds.\n\nRain barrel next to the shed. #garden"
+    },
+    {
+      "text": "Meeting with Bob\n\nBob wants the export before the end of the month. Send the draft of the OPML export on Monday.\n\n#work"
+    },
+    {
+      "text": "Launch of the website\n\nThe plan for March. #work",
+      "items": [
+        ["Content", "", [
+          ["Write the about page", "done", []],
+          ["Photos of the team", "open", []],
+          ["Texts for the shop", "", [
+            ["Prices and delivery", "open", []],
+            ["Returns", "", []]
+          ]]
+        ]],
+        ["Design", "", [
+          ["Pick the colors", "done", []],
+          ["Logo in two sizes", "open", []]
+        ]],
+        ["Technology", "", [
+          ["Domain and certificate", "done", []],
+          ["Backups every night", "open", []],
+          ["Test on a phone", "open", []]
+        ]],
+        ["Launch day", "", [
+          ["Mail to the customers", "", []],
+          ["Post on the blog", "", []]
+        ]]
+      ]
+    },
+    {
+      "text": "# Trip to Lisbon\n\nFlight on **Friday** at 07:40, hotel near the river.\n\n## To pack\n- [x] Passport\n- [ ] Charger and adapter\n- [ ] Light jacket\n\n## Places\n1. Tram 28 early in the morning\n2. *Pastéis* in Belém\n3. The view from the castle\n\n> Ask Alice for her list of cafes.\n\nSee also [[Reading list]]. #travel #2027"
+    }
+  ]
+}

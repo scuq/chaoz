@@ -16,9 +16,13 @@ The first scope is a notepad and an outliner for macOS, on a core in Rust.
 Read [docs/principles.md](docs/principles.md) for the plan and the principles, and [docs/research.md](docs/research.md) for the model tools.
 [docs/dependencies.md](docs/dependencies.md) lists each image, library, and tool with its version, and `scripts/deps.py check` finds newer and vulnerable versions.
 
-<img src="docs/screenshots/main-dark.png" alt="The main window: the sidebar, the note list, and a note with headings, tasks, and tags." width="800">
+| | A text note | An outline |
+|---|---|---|
+| macOS app | <img src="docs/screenshots/main-dark.png" alt="The app: the sidebar, the note list, and a note with headings, tasks, and tags." width="400"> | <img src="docs/screenshots/outline-dark.png" alt="The app: a note as an outline with groups, tasks, and done tasks, in the command mode." width="400"> |
+| Web client | <img src="docs/screenshots/web-main-dark.png" alt="The web client: the sidebar, the note list, and the same text note." width="400"> | <img src="docs/screenshots/web-outline-dark.png" alt="The web client: the same outline, in the command mode." width="400"> |
 
-The picture shows the main window with example notes in the dark theme, which is the default.
+The pictures show the example notes in the dark theme, which is the default.
+`scripts/screenshots.sh` makes them again from `docs/screenshots/examples.json`.
 
 ## Status
 
@@ -32,8 +36,9 @@ The sync client is in [sync/](sync/): the app and the command-line tool sign in 
 The MCP tools are in [mcp/](mcp/), for the server and for `chaoz mcp`.
 
 The web client is in [web/app/](web/app/) (phase 4, F048).
-It is a base: the server serves it under `/app`, and it runs the core as WebAssembly in a worker of the browser.
+The server serves it under `/app`, and it runs the core as WebAssembly in a worker of the browser.
 It has the views, the tags, the note list, and the editor with Markdown styled while you type.
+A note with items shows as an outline with the keys of the app: the command mode and the edit mode, the letters, collapse, focus, tasks, undo, copy and paste as Markdown, and the export to Markdown and OPML (F058 to F060).
 It signs in to the server as a device and syncs as the app does (F054), and it has the search and the palette (F055).
 It runs with persistent storage or as an installed web app (ADR-036): in Safari and Chrome the user must install it first. Several tabs of one browser share the store (F050).
 [web/spike/](web/spike/) has the benchmark runners for the browsers and the spike of the editor.

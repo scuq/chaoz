@@ -27,8 +27,14 @@ enum Measure {
     /// Saves a picture of the content of the window.
     @MainActor
     static func snapshot(_ window: NSWindow, to path: String) {
-        guard let v = window.contentView?.superview ?? window.contentView,
-              let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        // Two pixels for each point at least, as on a Retina display, also from a screen with one.
+        guard let v = window.contentView?.superview ?? window.contentView else { return }
+        let scale = max(2, window.backingScaleFactor)
+        let size = v.bounds.size
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        rep.size = size
         v.cacheDisplay(in: v.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }

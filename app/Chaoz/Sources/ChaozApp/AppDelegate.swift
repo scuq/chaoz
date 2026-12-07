@@ -219,10 +219,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                     self.sync.host = self
                     self.sync.start()
                 }
+                // The pictures after the outline mode is ready.
+                if let dir = Measure.snapshotFolder {
+                    DispatchQueue.main.async { self.snapshots(to: dir) }
+                }
             }
-        }
-        if let dir = Measure.snapshotFolder {
-            DispatchQueue.main.async { self.snapshots(to: dir) }
         }
     }
 
@@ -237,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private func snapshots(to dir: String) {
         func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.4)) }
         reloadList(query: "")
+        let outline = ((try? store.notes(filter: sidebar.selected.filter(), limit: 500)) ?? []).first { hasOutline($0) }
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: look)
             settle()
@@ -250,6 +252,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             settle()
             if let w = settingsWindow?.window { Measure.snapshot(w, to: "\(dir)/settings-\(name).png") }
             settingsWindow?.window.orderOut(nil)
+        }
+        // The first note with an outline, in the outline mode (F018).
+        if let outline {
+            show(outline)
+            for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                NSApp.appearance = NSAppearance(named: look)
+                settle()
+                Measure.snapshot(window, to: "\(dir)/outline-\(name).png")
+            }
         }
         exit(0)
     }

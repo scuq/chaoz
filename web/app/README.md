@@ -168,7 +168,7 @@ One benchmark is just over its budget in Firefox: the save in a note of 100,000 
 | `src/lib/` | The code of the page thread that calls the worker, and the preview of a note |
 | `public/` | The manifest and the icons |
 | `scripts/` | `finish.mjs` ends the build. `icons.mjs` draws the PNG icons from `public/icon.svg` |
-| `test/` | `e2e.mjs` is the test in the browsers, `bench-editor.mjs` and `bench-outline.mjs` the benchmarks, and `sync.mjs` the test with a server. `serve.mjs` is the server for the tests |
+| `test/` | `e2e.mjs` is the test in the browsers, `bench-editor.mjs` and `bench-outline.mjs` the benchmarks, and `sync.mjs` the test with a server. `serve.mjs` is the server for the tests. `screenshots.mjs` takes the pictures of the README (`scripts/screenshots.sh`) |
 | `dist/` | The output of the build, not in git |
 
 ## Caveats
