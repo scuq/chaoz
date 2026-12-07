@@ -12,6 +12,7 @@ files: [app/ChaozEditor/Sources/ChaozEditor/WebEditor.swift, app/ChaozEditor/Sou
 Find out with numbers if the editor of the web client (CodeMirror 6 in a WKWebView) can replace TextKit 2 as the editor engine of text notes in the Mac app, so that a feature of a text note (task boxes, code blocks) is built once for both clients. The engine sits behind the protocol NoteEditor (ADR-006) and must pass its tests and benchmarks.
 
 ## Requirements
+- A second engine WebEditor behind NoteEditor, with the page web/app/src/host/mac.js that uses createEditor of web/app/src/lib/editor.js, built by web/app/scripts/build-mac-editor.mjs.
 - The tests of the protocol (ContractTests) and the benchmarks of principle 1 (BenchmarkTests) run on either engine: CHAOZ_EDITOR_ENGINE=web.
 - The app can use it for the note editor: CHAOZ_EDITOR_ENGINE=web swift run -c release --package-path app/Chaoz (the sandbox keeps the defaults of the installed app from the Terminal). The rows of the outline keep TextKit 2.
 - The skill .claude/skills/codemirror-editor describes the setup of the editor and the bridge.
