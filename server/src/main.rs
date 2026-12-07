@@ -54,6 +54,15 @@ enum Command {
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
+    /// Print the connection log: from where and how often each user, device, and agent connects.
+    Connections {
+        /// Only the rows of this user.
+        #[arg(long)]
+        user: Option<String>,
+        /// The days of the log, with today.
+        #[arg(long, default_value_t = 7)]
+        days: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -237,6 +246,15 @@ fn run(cli: Cli) -> Result<()> {
         Command::Audit { limit } => {
             for e in Store::open(&config.data_dir, &master)?.audit_log(limit)? {
                 println!("{}\t{}\t{}\t{}\t{}", e.at_ms, e.actor, e.addr, e.action, e.detail);
+            }
+            Ok(())
+        }
+        Command::Connections { user, days } => {
+            let rows = Store::open(&config.data_dir, &master)?.connections(days, user.as_deref(), None, 10_000)?;
+            println!("day\tuser\tkind\tname\thow\taddress\tconnects\trequests\tfirst_ms\tlast_ms");
+            for c in rows {
+                let day = chaoz_server::connections::day_text(c.day);
+                println!("{day}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.user, c.kind, c.name, c.how, c.addr, c.connects, c.requests, c.first_ms, c.last_ms);
             }
             Ok(())
         }

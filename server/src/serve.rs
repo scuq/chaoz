@@ -42,6 +42,8 @@ impl Running {
         for t in self.tasks {
             let _ = t.await;
         }
+        // The counts of the connection log that wait.
+        let _ = self.state.store.flush_connections(crate::store::now_ms());
     }
 }
 
@@ -73,6 +75,7 @@ pub async fn start(config: Config, master: &MasterKey) -> Result<Running> {
     let (stop, stopped) = watch::channel(false);
     let tasks = vec![
         tokio::spawn(serve_tcp(tcp, tokio_rustls::TlsAcceptor::from(tcp_tls), router.clone(), stopped.clone())),
+        tokio::spawn(prune_connections(state.clone(), stopped.clone())),
         tokio::spawn(serve_quic(quic, router, body_limit, stopped)),
     ];
     state.store.audit("server", "", "started", &addr.to_string())?;
@@ -87,6 +90,28 @@ pub async fn start(config: Config, master: &MasterKey) -> Result<Running> {
         stop,
         tasks,
     })
+}
+
+/// Removes the old rows of the connection log at the start and then each hour (F063), and
+/// writes the waiting counts each minute.
+async fn prune_connections(state: crate::app::AppState, mut stopped: watch::Receiver<bool>) {
+    let mut tick = 0u64;
+    loop {
+        let now = crate::store::now_ms();
+        let result = if tick % 60 == 0 {
+            state.store.prune_connections(i64::from(state.config.connection_log_days), now).map(|_| ())
+        } else {
+            state.store.flush_connections(now)
+        };
+        if let Err(e) = result {
+            eprintln!("chaoz-server: the connection log: {e}");
+        }
+        tick += 1;
+        tokio::select! {
+            _ = stopped.changed() => return,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+        }
+    }
 }
 
 async fn serve_tcp(listener: tokio::net::TcpListener, acceptor: tokio_rustls::TlsAcceptor, router: Router, mut stopped: watch::Receiver<bool>) {

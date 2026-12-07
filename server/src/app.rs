@@ -116,7 +116,8 @@ async fn guard(State(state): State<AppState>, mut req: Request, next: Next) -> R
         }
     }
     let from_proxy = state.config.trusts(peer);
-    let mut res = next.run(req).await;
+    // The check of a token logs the connection with this address (F063).
+    let mut res = crate::connections::CLIENT.scope(client, next.run(req)).await;
     // Behind a proxy, the proxy gives HTTP/3 to the clients: the port of this server is not public.
     if !from_proxy {
         if let Ok(v) = HeaderValue::from_str(&format!("h3=\":{}\"; ma=86400", state.port)) {
@@ -193,7 +194,16 @@ async fn info(State(state): State<AppState>, Extension(client): Extension<Client
 /// The connection of a request to the live channel. With no Authorization header the channel
 /// gives only the heartbeat. A wrong token gets the answer 401.
 fn live_bearer(state: &AppState, headers: &HeaderMap) -> Result<Option<crate::oauth::Bearer>, Response> {
-    if headers.contains_key(header::AUTHORIZATION) { crate::oauth::bearer(state, headers).map(Some) } else { Ok(None) }
+    if !headers.contains_key(header::AUTHORIZATION) {
+        return Ok(None);
+    }
+    let b = crate::oauth::bearer(state, headers)?;
+    // The live channel of a device is one connect of the connection log.
+    if let Some(addr) = crate::connections::client() {
+        use crate::connections::{Kind, Seen};
+        crate::connections::seen(state, Seen { user_id: &b.user.id, kind: Kind::Device, source: &b.grant.id, name: &b.grant.name, addr, how: "oauth", connect: true });
+    }
+    Ok(Some(b))
 }
 
 /// A change that this connection must hear: a change of its user from a different connection.

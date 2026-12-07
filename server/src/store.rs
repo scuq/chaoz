@@ -28,6 +28,8 @@ pub struct AuditEntry {
 pub struct Store {
     db: Mutex<Connection>,
     dir: PathBuf,
+    /// The counts of the connection log that wait for the database.
+    pending: Mutex<crate::connections::Pending>,
 }
 
 impl Store {
@@ -63,11 +65,16 @@ impl Store {
         db.execute_batch(crate::attach::SCHEMA)?;
         db.execute_batch(crate::share::SCHEMA)?;
         db.execute_batch(crate::mcp::SCHEMA)?;
-        Ok(Self { db: Mutex::new(db), dir: dir.to_path_buf() })
+        db.execute_batch(crate::connections::SCHEMA)?;
+        Ok(Self { db: Mutex::new(db), dir: dir.to_path_buf(), pending: Mutex::default() })
     }
 
     pub(crate) fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn pending(&self) -> std::sync::MutexGuard<'_, crate::connections::Pending> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Adds an entry to the audit log. `detail` must not hold note content.

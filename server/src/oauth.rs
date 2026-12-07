@@ -359,7 +359,14 @@ pub fn bearer(state: &AppState, headers: &HeaderMap) -> std::result::Result<Bear
         Some(Ok(Some(bearer))) if !crate::mcp::is_account(&bearer.grant.scope) => {
             Err((StatusCode::FORBIDDEN, Json(json!({ "error": "insufficient_scope", "error_description": "the token is for an MCP endpoint" }))).into_response())
         }
-        Some(Ok(Some(bearer))) => Ok(bearer),
+        Some(Ok(Some(bearer))) => {
+            // Each request of a device is one request of the connection log (F063).
+            if let Some(addr) = crate::connections::client() {
+                use crate::connections::{Kind, Seen};
+                crate::connections::seen(state, Seen { user_id: &bearer.user.id, kind: Kind::Device, source: &bearer.grant.id, name: &bearer.grant.name, addr, how: "oauth", connect: false });
+            }
+            Ok(bearer)
+        }
         Some(Err(e)) => Err(web::AppError::from(e).into_response()),
         _ => {
             let challenge = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\"", state.origin);

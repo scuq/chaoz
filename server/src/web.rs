@@ -252,6 +252,8 @@ fn set_cookie(res: &mut Response, value: &str, seconds: u32) {
 fn sign_in(state: &AppState, addr: &ClientAddr, user: &User, how: &str, mut res: Response) -> Web {
     let cookie = state.store.new_session(&user.id)?;
     state.store.audit(&user.name, &addr.0.to_string(), "signed_in", how)?;
+    use crate::connections::{Kind, Seen};
+    crate::connections::seen(state, Seen { user_id: &user.id, kind: Kind::Web, source: "", name: "", addr: addr.0, how, connect: true });
     set_cookie(&mut res, &cookie, SESSION_SECONDS);
     Ok(res)
 }

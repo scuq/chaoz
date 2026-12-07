@@ -25,6 +25,7 @@ Put the server behind a reverse proxy, then sign in on `/admin` with the one-tim
     chaoz-server [--config FILE] account delete NAME --yes
     chaoz-server [--config FILE] admin reset
     chaoz-server [--config FILE] audit [--limit N]
+    chaoz-server [--config FILE] connections [--user NAME] [--days N]
 
 `serve` runs the server and is the default.
 `key new` prints a new master key.
@@ -38,6 +39,7 @@ Put the server behind a reverse proxy, then sign in on `/admin` with the one-tim
 `account reset` removes each way to sign in of an account and prints a link that sets a new one.
 `admin reset` prints a new one-time password of the admin account and removes its authenticator app.
 `audit` prints the newest entries of the audit log, 50 by default.
+`connections` prints the connection log of the last 7 days by default, as tab-separated lines. While the server runs, the counts of the last minute are not in it yet.
 
 The `invite`, `account`, and `admin` commands work while the server runs.
 
@@ -130,6 +132,23 @@ A storage limit is a number of bytes, or a number with `KiB`, `MiB`, `GiB`, or `
 A lower limit removes no data. The account gets no new data until its storage is under the limit.
 An account that is off has no session and gets no token, as with `account lock`.
 The audit log keeps each action of the administrator.
+
+The page `/admin/connections` shows the connection log: from where and how often each user connects.
+The name of a user on `/admin` opens the log of that user.
+The log has one row for each day, user, kind, source, address, and way of sign-in:
+
+- `web`: a sign-in on the pages of the server. The name is empty.
+- `device`: an app, the web client, or the command-line tool with a token of the account. The name is the name of the device. A live channel that opens is a connect, and each other request is a request.
+- `agent`: an AI agent at an MCP endpoint. The name is the client name that the agent sends with `initialize`, for example `Claude Code`. `initialize` is a connect, and each other MCP message is a request.
+
+Each row has the address, the way of sign-in (`password`, `passkey`, `oauth`, or `token`), the number of connects and of requests, and the first and the last time.
+The log keeps no content: no note, no tool, and no text.
+The page also shows the totals for each user, and the failed sign-ins and refused tokens of the period from the audit log.
+Filters select a user, a kind, and 7, 30, or 90 days.
+The address is the client address of the rate limit: a forwarded address counts only from a trusted proxy.
+The server keeps the counts in memory and writes them to the database each minute and before it shows the log.
+
+**Personal data:** the log holds the addresses of the users. The server removes the rows after `connection_log_days`, 90 days by default. Set a lower value if your privacy rules need it, or 0 to keep no log.
 
 Each request to `/admin` passes these checks:
 
@@ -403,6 +422,7 @@ The environment wins.
 | `limits.admin_requests_per_minute` | `CHAOZ_SERVER_ADMIN_REQUESTS_PER_MINUTE` | 60 | The requests of one address to `/admin` in one minute. 0 is no limit |
 | `limits.admin_failures` | `CHAOZ_SERVER_ADMIN_FAILURES` | 5 | The wrong admin sign-ins from one address that lock it out of `/admin`. 0 is no lockout |
 | `limits.admin_lockout_seconds` | `CHAOZ_SERVER_ADMIN_LOCKOUT_SECONDS` | 3600 | The time of a lockout |
+| `connection_log_days` | `CHAOZ_SERVER_CONNECTION_LOG_DAYS` | 90 | The days that the server keeps the connection log. 0 keeps no log |
 | `live_heartbeat_seconds` | none | 15 | The seconds between two signs of life on the live channel |
 
 The server refuses to start with no master key, and with a master key file in the data directory.

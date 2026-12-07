@@ -352,3 +352,85 @@ async fn forms_with_the_headers_of_a_browser_work() -> AnyResult<()> {
     server.stop().await;
     Ok(())
 }
+
+/// F063: the connection log. A web sign-in, a device with its sync requests and its live
+/// channel, and an AI agent show on /admin/connections with the address and the counts, and
+/// with no content: no tool and no note.
+#[tokio::test]
+async fn the_administrator_sees_from_where_and_how_often_users_connect() -> AnyResult<()> {
+    use serde_json::{Value, json};
+    const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const CALLBACK: &str = "http://127.0.0.1/callback";
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), &MasterKey::generate()?, |_| {}).await;
+    let admin = browser(&server);
+    first_sign_in(&server, &admin).await;
+    let secret = user(&server, "alice")?;
+    user(&server, "bob")?;
+    let web = browser(&server);
+    assert_eq!(user_login(&server, &web, "alice", USER_PASSWORD, &totp::code(&secret, now_step())).await.status(), 303);
+
+    // A device: two sync requests, one with a forwarded address that the server must not trust,
+    // and its live channel.
+    let alice_id = server.state.store.user_named("alice")?.unwrap().id;
+    let store = &server.state.store;
+    let client = store.register_client("Laptop", &[CALLBACK.to_string()])?;
+    let code = store.new_code(&alice_id, &client, CALLBACK, &chaoz_server::oauth::challenge(VERIFIER), "account", "Laptop")?;
+    let laptop = store.exchange_code(&code, &client, CALLBACK, VERIFIER).map_err(|_| "exchange")?.access;
+    let http = browser(&server);
+    assert_eq!(http.get(url(&server, "/v1/sync/notes?since=0")).bearer_auth(&laptop).send().await?.status(), 200);
+    let res = http.get(url(&server, "/v1/sync/notes?since=0")).bearer_auth(&laptop).header("x-forwarded-for", "203.0.113.9").send().await?;
+    assert_eq!(res.status(), 200);
+    let live = http.get(url(&server, "/v1/live/events")).bearer_auth(&laptop).send().await?;
+    assert_eq!(live.status(), 200);
+    drop(live);
+
+    // An AI agent with the long token of an endpoint: initialize and one call.
+    let res = http.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "Claude" })).send().await?;
+    let id = res.json::<Value>().await?["id"].as_str().unwrap().to_string();
+    let res = http.post(url(&server, &format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop).send().await?;
+    let token = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "clientInfo": { "name": "claude-code", "title": "Claude Code" } } });
+    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_notes", "arguments": {} } });
+    for msg in [init, call] {
+        assert_eq!(http.post(url(&server, &format!("/mcp/{id}"))).bearer_auth(&token).json(&msg).send().await?.status(), 200);
+    }
+
+    let page = admin.get(url(&server, "/admin/connections?days=7")).send().await?.text().await?;
+    let rows = between(&page, "<tbody id=\"connections\">", "</tbody>");
+    let row = |kind: &str| rows.split("</tr>").find(|r| r.contains(&format!("data-kind=\"{kind}\""))).unwrap_or_else(|| panic!("no {kind} row: {rows}")).to_string();
+    // The user, the kind, the name, the sign-in, the address, the connects, and the requests.
+    assert!(row("web").contains("<td>alice</td><td>web</td><td>-</td><td>password</td><td>127.0.0.1</td><td class=\"num\">1</td><td class=\"num\">0</td>"), "{rows}");
+    let device = row("device");
+    assert!(device.contains("<td>Laptop</td><td>oauth</td><td>127.0.0.1</td><td class=\"num\">1</td>"), "the live channel is a connect: {device}");
+    assert!(!device.contains("<td class=\"num\">1</td><td class=\"num\">1</td>"), "the device made more requests than one: {device}");
+    assert!(row("agent").contains("<td>Claude Code</td><td>token</td><td>127.0.0.1</td><td class=\"num\">1</td><td class=\"num\">2</td>"), "{rows}");
+    assert!(!page.contains("203.0.113.9"), "a forwarded address counts only from a trusted proxy");
+    assert!(!page.contains("list_notes"), "no tool in the log");
+    assert!(between(&page, "<tbody id=\"totals\">", "</tbody>").contains(">alice</a></td><td class=\"num\">1</td>"), "{page}");
+
+    // The filters: a user, and a kind.
+    let page = admin.get(url(&server, "/admin/connections?user=bob")).send().await?.text().await?;
+    assert_eq!(between(&page, "<tbody id=\"connections\">", "</tbody>").trim(), "");
+    let page = admin.get(url(&server, "/admin/connections?kind=agent")).send().await?.text().await?;
+    assert!(!between(&page, "<tbody id=\"connections\">", "</tbody>").contains("data-kind=\"web\""));
+
+    // A failed sign-in shows with its address.
+    assert_eq!(user_login(&server, &browser(&server), "alice", "wrong password", "000000").await.status(), 401);
+    let page = admin.get(url(&server, "/admin/connections")).send().await?.text().await?;
+    assert!(between(&page, "<tbody id=\"failed\">", "</tbody>").contains("sign_in_failed"), "{page}");
+
+    // Only the administrator sees the page.
+    assert_eq!(web.get(url(&server, "/admin/connections")).send().await?.status(), 303);
+
+    // Rows older than the days of the configuration go.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+    let old = chaoz_server::connections::Seen { user_id: &alice_id, kind: chaoz_server::connections::Kind::Web, source: "", name: "", addr: "127.0.0.2".parse()?, how: "password", connect: true };
+    store.connection(&old, now - 100 * 24 * 3600 * 1000)?;
+    store.flush_connections(now)?;
+    assert!(store.connections(366, Some("alice"), None, 100)?.iter().any(|r| r.addr == "127.0.0.2"));
+    assert!(store.prune_connections(90, now)? >= 1);
+    assert!(!store.connections(366, Some("alice"), None, 100)?.iter().any(|r| r.addr == "127.0.0.2"));
+    server.stop().await;
+    Ok(())
+}

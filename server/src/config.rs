@@ -37,6 +37,8 @@ pub struct Config {
     pub admin_allow: Vec<IpNet>,
     /// Seconds between two signs of life on the live channel, so that a proxy keeps it open.
     pub live_heartbeat_seconds: u64,
+    /// The days that the connection log keeps (F063). 0: no connection log.
+    pub connection_log_days: u32,
 }
 
 /// Who can make an account.
@@ -144,6 +146,7 @@ impl Default for Config {
             limits: Limits::default(),
             registration: Registration::Invite,
             live_heartbeat_seconds: 15,
+            connection_log_days: 90,
         }
     }
 }
@@ -224,6 +227,9 @@ impl Config {
         }
         if let Some(v) = get("CHAOZ_SERVER_VERSION_PAUSE_SECONDS") {
             self.limits.version_pause_seconds = v.parse().map_err(|e| bad("CHAOZ_SERVER_VERSION_PAUSE_SECONDS", e))?;
+        }
+        if let Some(v) = get("CHAOZ_SERVER_CONNECTION_LOG_DAYS") {
+            self.connection_log_days = v.parse().map_err(|e| bad("CHAOZ_SERVER_CONNECTION_LOG_DAYS", e))?;
         }
         if let Some(v) = get("CHAOZ_SERVER_REGISTRATION") {
             self.registration = Registration::parse(&v).ok_or_else(|| bad("CHAOZ_SERVER_REGISTRATION", "must be open, invite, or closed"))?;

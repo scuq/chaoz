@@ -39,6 +39,7 @@ const WRONG: &str = "The password or the code is wrong.";
 pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/admin", get(overview))
+        .route("/admin/connections", get(connections))
         .route("/admin/login", get(login_page).post(login))
         .route("/admin/setup", post(setup))
         .route("/admin/logout", post(logout))
@@ -381,12 +382,13 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
         let active = u.sessions > 0 || (u.last_used_ms > 0 && now - u.last_used_ms < ACTIVE_MS);
         let (label, value, button) = if u.locked { ("off", "on", "Turn on") } else { ("on", "off", "Turn off") };
         rows.push_str(&format!(
-            "<tr data-user=\"{name}\"><td>{name}</td><td>{label}</td><td>{active}</td><td>{sessions}</td><td>{connections}</td><td>{last}</td><td class=\"num\">{size} of {limit}</td>\
+            "<tr data-user=\"{name}\"><td><a href=\"/admin/connections?user={link}&amp;days=30\" title=\"Connections\">{name}</a></td><td>{label}</td><td>{active}</td><td>{sessions}</td><td>{connections}</td><td>{last}</td><td class=\"num\">{size} of {limit}</td>\
 <td><form method=\"post\" action=\"/admin/users/limit\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"{name}\">\
 <input name=\"limit\" value=\"{set}\" placeholder=\"default\" size=\"8\" aria-label=\"Storage limit of {name}\"><button>Set</button></form></td><td>{created}</td>\
 <td><form method=\"post\" action=\"/admin/users/state\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"{name}\">\
 <input type=\"hidden\" name=\"state\" value=\"{value}\"><button>{button}</button></form></td></tr>\n",
             name = esc(&u.name),
+            link = esc(&urlencode(&u.name)),
             active = if active { "yes" } else { "no" },
             sessions = u.sessions,
             connections = u.connections,
@@ -407,7 +409,7 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
 <p><button>Save</button></p></form>
 <form method=\"post\" action=\"/admin/invite\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button>Make an invite link</button></form>
 <h2>Users</h2>
-<p id=\"total\">{count} users. Storage of all users: {total}.</p>
+<p id=\"total\">{count} users. Storage of all users: {total}. <a href=\"/admin/connections\">Connections of the users and their agents</a></p>
 <p>Signed in: a browser session, or a connection used in the last 15 minutes. Limit: the storage limit of the account, for example 2 GiB. Empty: the default, {default}.</p>
 <table class=\"wide\"><thead><tr><th>Name</th><th>Account</th><th>Signed in</th><th>Sessions</th><th>Connections</th><th>Last connection</th><th>Storage</th><th>Limit</th><th>Created</th><th></th></tr></thead>
 <tbody>
@@ -420,6 +422,101 @@ async fn overview(State(state): State<AppState>, headers: HeaderMap) -> Web {
         default = size_text(default_limit),
     );
     Ok(page(StatusCode::OK, "Administration", &body))
+}
+
+// ---- The connection log (F063) ----
+
+#[derive(Deserialize, Default)]
+struct ConnectionQuery {
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    kind: String,
+    days: Option<i64>,
+}
+
+/// From where and how often each user, device, and agent connected: the rows of the connection
+/// log, the totals of each user, and the failed sign-ins. No content of a note.
+async fn connections(State(state): State<AppState>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<ConnectionQuery>) -> Web {
+    if session(&state, &headers)?.is_none() {
+        return Ok(see_other("/admin/login"));
+    }
+    let days = q.days.unwrap_or(7).clamp(1, 366);
+    let user = Some(q.user.trim()).filter(|u| !u.is_empty());
+    let kind = Some(q.kind.as_str()).filter(|k| ["web", "device", "agent"].contains(k));
+    let rows = state.store.connections(days, user, kind, 2000)?;
+    // The totals of each user: the addresses, the connects, and the requests.
+    let mut totals: Vec<(String, std::collections::BTreeSet<String>, i64, i64)> = Vec::new();
+    for r in &rows {
+        let i = match totals.iter().position(|t| t.0 == r.user) {
+            Some(i) => i,
+            None => {
+                totals.push((r.user.clone(), Default::default(), 0, 0));
+                totals.len() - 1
+            }
+        };
+        totals[i].1.insert(r.addr.clone());
+        totals[i].2 += r.connects;
+        totals[i].3 += r.requests;
+    }
+    let total_rows: String = totals
+        .iter()
+        .map(|(u, addrs, c, r)| format!("<tr><td><a href=\"/admin/connections?user={q}&amp;days={days}\">{n}</a></td><td class=\"num\">{a}</td><td class=\"num\">{c}</td><td class=\"num\">{r}</td></tr>\n", q = esc(&urlencode(u)), n = esc(u), a = addrs.len()))
+        .collect();
+    let log_rows: String = rows
+        .iter()
+        .map(|r| {
+            format!(
+                "<tr data-kind=\"{kind}\"><td>{day}</td><td>{user}</td><td>{kind}</td><td>{name}</td><td>{how}</td><td>{addr}</td><td class=\"num\">{c}</td><td class=\"num\">{q}</td><td>{first}</td><td>{last}</td></tr>\n",
+                day = crate::connections::day_text(r.day),
+                user = esc(&r.user),
+                kind = esc(&r.kind),
+                name = esc(if r.name.is_empty() { "-" } else { &r.name }),
+                how = esc(&r.how),
+                addr = esc(&r.addr),
+                c = r.connects,
+                q = r.requests,
+                first = web::time_text(r.first_ms),
+                last = web::time_text(r.last_ms),
+            )
+        })
+        .collect();
+    let failed = state.store.audit_since(&["sign_in_failed", "token_refused", "admin_sign_in_failed"], now_ms() - days * 24 * 3600 * 1000, 200)?;
+    let failed_rows: String = failed
+        .iter()
+        .map(|e| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", web::time_text(e.at_ms), esc(&e.action), esc(&e.actor), esc(&e.addr)))
+        .collect();
+    let option = |v: &str, label: &str, cur: &str| format!("<option value=\"{v}\"{}>{label}</option>", if v == cur { " selected" } else { "" });
+    let kinds = [("", "All"), ("web", "Web sign-ins"), ("device", "Devices"), ("agent", "AI agents")].iter().map(|(v, l)| option(v, l, &q.kind)).collect::<String>();
+    let periods = [7, 30, 90].iter().map(|d| option(&d.to_string(), &format!("{d} days"), &days.to_string())).collect::<String>();
+    let keep = match state.config.connection_log_days {
+        0 => "The server keeps no connection log (connection_log_days is 0).".to_string(),
+        d => format!("The server keeps the log for {d} days."),
+    };
+    let body = format!(
+        "<p><a href=\"/admin\">Back to the users</a></p>
+<p>From where and how often the users, their devices, and their AI agents connect. A row is one day, user, kind, connection, way of sign-in, and address. The log holds no content of a note and no tool call. Days in UTC. {keep}</p>
+<form method=\"get\" action=\"/admin/connections\"><label>User <input name=\"user\" value=\"{user}\" size=\"12\"></label>
+<label>Kind <select name=\"kind\">{kinds}</select></label> <label>Period <select name=\"days\">{periods}</select></label> <button>Show</button></form>
+<h2>Users</h2>
+<table><thead><tr><th>User</th><th>Addresses</th><th>Connects</th><th>Requests</th></tr></thead><tbody id=\"totals\">
+{total_rows}</tbody></table>
+<h2>Connections</h2>
+<p>Connects: web sign-ins, live channels of devices, and the start of an AI agent. Requests: the sync requests of devices and the messages of agents.</p>
+<table class=\"wide\"><thead><tr><th>Day</th><th>User</th><th>Kind</th><th>Name</th><th>Sign-in</th><th>Address</th><th>Connects</th><th>Requests</th><th>First</th><th>Last</th></tr></thead>
+<tbody id=\"connections\">
+{log_rows}</tbody></table>
+<h2>Failed sign-ins</h2>
+<table><thead><tr><th>Time</th><th>What</th><th>Name</th><th>Address</th></tr></thead><tbody id=\"failed\">
+{failed_rows}</tbody></table>",
+        user = esc(q.user.trim()),
+    );
+    Ok(page(StatusCode::OK, "Connections", &body))
+}
+
+/// The text for a query parameter of a link.
+fn urlencode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 // ---- Actions ----

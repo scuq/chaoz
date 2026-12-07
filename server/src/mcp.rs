@@ -11,6 +11,7 @@
 //! - The audit log gets one entry for each call: the endpoint, the tool, and the note.
 //! - A search reads at most `SEARCH_STORES` stores of other owners and stops after `SEARCH_TIME`.
 
+use crate::connections::{Kind, Seen};
 use crate::accounts::{User, digest, token};
 use crate::app::{AppState, ClientAddr};
 use crate::oauth::{SCOPE_ACCOUNT, bearer};
@@ -426,8 +427,8 @@ fn unauthorized(state: &AppState, id: &str) -> Response {
 }
 
 /// The user and the endpoint of a request: the long token of the endpoint, or an OAuth token
-/// with the scope of the endpoint.
-fn caller(state: &AppState, headers: &HeaderMap, id: &str) -> std::result::Result<(User, Endpoint), Response> {
+/// with the scope of the endpoint. Also the way of sign-in and the name of the OAuth grant.
+fn caller(state: &AppState, headers: &HeaderMap, id: &str) -> std::result::Result<(User, Endpoint, &'static str, String), Response> {
     let t = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -440,34 +441,38 @@ fn caller(state: &AppState, headers: &HeaderMap, id: &str) -> std::result::Resul
     }
     let found = if t.starts_with("chaoz_mcp_") {
         match state.store.endpoint_by_token(t).map_err(fail)? {
-            Some(e) if e.id == id => state.store.user(&e.owner).map_err(fail)?.map(|u| (u, e)),
+            Some(e) if e.id == id => state.store.user(&e.owner).map_err(fail)?.map(|u| (u, e, "token", String::new())),
             _ => None,
         }
     } else {
         match state.store.bearer(t).map_err(fail)? {
-            Some(b) if b.grant.scope == format!("mcp:{id}") => state.store.endpoint(id).map_err(fail)?.filter(|e| e.owner == b.user.id).map(|e| (b.user, e)),
+            Some(b) if b.grant.scope == format!("mcp:{id}") => {
+                state.store.endpoint(id).map_err(fail)?.filter(|e| e.owner == b.user.id).map(|e| (b.user, e, "oauth", b.grant.name))
+            }
             _ => None,
         }
     };
-    let Some((user, e)) = found else { return Err(unauthorized(state, id)) };
+    let Some((user, e, how, name)) = found else { return Err(unauthorized(state, id)) };
     if user.locked || !e.live(now_ms()) {
         return Err((StatusCode::FORBIDDEN, Json(json!({ "error": "endpoint_off", "error_description": "the endpoint is off or ended" }))).into_response());
     }
-    Ok((user, e))
+    Ok((user, e, how, name))
 }
 
 async fn mcp(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, UrlPath(id): UrlPath<String>, body: axum::body::Body) -> Response {
-    let (user, endpoint) = match caller(&state, &headers, &id) {
+    let (user, endpoint, how, grant) = match caller(&state, &headers, &id) {
         Ok(c) => c,
         Err(res) => return res,
     };
+    // Each message is one request of the connection log (F063); initialize is also a connect.
+    crate::connections::seen(&state, Seen { user_id: &user.id, kind: Kind::Agent, source: &endpoint.id, name: &grant, addr: addr.0, how, connect: false });
     let Ok(bytes) = axum::body::to_bytes(body, MAX_MESSAGE).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, "the message is too large").into_response();
     };
     let Ok(msg) = serde_json::from_slice::<Value>(&bytes) else {
         return Json(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "the message is not JSON" } })).into_response();
     };
-    let backend = ServerBackend { author: author(&endpoint), state: state.clone(), user, endpoint, addr: addr.0.to_string() };
+    let backend = ServerBackend { author: author(&endpoint), state: state.clone(), user, endpoint, addr: addr.0.to_string(), ip: addr.0, how };
     let answers = tokio::task::spawn_blocking(move || match &msg {
         Value::Array(list) => {
             let v: Vec<Value> = list.iter().filter_map(|m| chaoz_mcp::handle(&backend, m)).collect();
@@ -495,6 +500,9 @@ pub struct ServerBackend {
     pub endpoint: Endpoint,
     pub author: Author,
     pub addr: String,
+    /// The client address and the way of sign-in, for the connection log.
+    pub ip: std::net::IpAddr,
+    pub how: &'static str,
 }
 
 fn denied(note: ItemId) -> chaoz_mcp::Error {
@@ -799,6 +807,11 @@ impl Backend for ServerBackend {
         let owner = self.owner(note)?;
         let store = self.store_of(&owner)?;
         Ok(lock(&store).versions(note)?)
+    }
+
+    /// The agent says its name in initialize: one connect of the connection log, with the name.
+    fn hello(&self, client: &str) {
+        crate::connections::seen(&self.state, Seen { user_id: &self.user.id, kind: Kind::Agent, source: &self.endpoint.id, name: client, addr: self.ip, how: self.how, connect: true });
     }
 
     fn audit(&self, tool: &str, note: Option<ItemId>) {
