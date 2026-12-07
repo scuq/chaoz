@@ -55,6 +55,19 @@ fn filters_give_the_notes_of_the_sidebar() {
     assert!(!s.notes(&All, 10).unwrap().contains(&e));
 }
 
+/// F061: notes with the same changed time keep one order, the newest id first: notes of one
+/// sync import can get the same millisecond on a device.
+#[test]
+fn notes_of_the_same_time_keep_their_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let ids: Vec<ItemId> = (0..5).map(|i| s.create(LastIn(ItemId::ROOT), &format!("note {i}")).unwrap()).collect();
+    let mut newest_first = ids.clone();
+    newest_first.reverse();
+    assert_eq!(s.notes(&All, 10).unwrap(), newest_first);
+}
+
 #[test]
 fn a_flag_merges_by_its_stamp() {
     let dir = tempfile::tempdir().unwrap();

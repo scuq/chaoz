@@ -103,3 +103,83 @@ fn an_agent_takes_and_finishes_a_help_request() {
     assert_eq!(read["structuredContent"]["request"]["answer"], "I added the hotel.");
     assert_eq!(tool(&b, "finish_request", json!({ "note": note.to_string(), "answer": "again" }))["isError"], true);
 }
+
+/// F061: the instructions name the guide, a read-only connection reads the guide, and the guide
+/// gives the rules of an outline and the layouts of notes about code.
+#[test]
+fn the_guide_is_there_for_each_connection() {
+    let (_dir, store, _, _) = setup();
+    let b = LocalBackend::new(store, Rights::default());
+    let init = rpc(&b, 1, "initialize", json!({ "protocolVersion": "2025-06-18" }));
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("guide"));
+    let g = tool(&b, "guide", json!({}));
+    assert_eq!(g["isError"], false);
+    let text = g["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("outline") && text.contains("#ref/go") && text.contains("#repo/"));
+}
+
+/// F061: create_note makes an outline in one call, and add_items adds many items in one change,
+/// below a parent or after an item.
+#[test]
+fn an_agent_makes_an_outline_in_one_call() {
+    let (_dir, store, note, item) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let made = tool(&b, "create_note", json!({ "text": "Launch #work", "outline": "- Content\n  - [x] About page\n  - [ ] Photos\n- Design\n\t- Colors" }));
+    assert_eq!(made["isError"], false, "{made}");
+    assert_eq!(made["structuredContent"]["items"], 5);
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    let read = tool(&b, "read_note", json!({ "note": id }));
+    let items: Vec<(u64, String, String)> = read["structuredContent"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["depth"].as_u64().unwrap(), i["text"].as_str().unwrap().to_string(), i["state"].as_str().unwrap().to_string()))
+        .collect();
+    let want = [(1, "Content", "none"), (2, "About page", "done"), (2, "Photos", "open"), (1, "Design", "none"), (2, "Colors", "none")];
+    assert_eq!(items, want.map(|(d, t, s)| (d, t.to_string(), s.to_string())));
+
+    // Many items below an item, in one version.
+    let before = tool(&b, "list_versions", json!({ "note": note.to_string() }))["structuredContent"]["versions"].as_array().unwrap().len();
+    let r = tool(&b, "add_items", json!({ "note": note.to_string(), "parent": item.to_string(), "outline": "- seat\n- [ ] ticket\n  - print" }));
+    assert_eq!(r["structuredContent"]["ids"].as_array().unwrap().len(), 3, "{r}");
+    let after = tool(&b, "list_versions", json!({ "note": note.to_string() }))["structuredContent"]["versions"].as_array().unwrap().len();
+    assert!(after <= before + 2, "one change: {before} -> {after}");
+    let s = store.lock().unwrap();
+    let below: Vec<String> = s.children(item).unwrap().iter().map(|c| s.get(*c).unwrap().text).collect();
+    assert_eq!(below, ["seat", "ticket"]);
+    drop(s);
+
+    // After an item: the new items go between.
+    let first = tool(&b, "add_item", json!({ "note": note.to_string(), "text": "first" }))["structuredContent"]["id"].as_str().unwrap().to_string();
+    tool(&b, "add_item", json!({ "note": note.to_string(), "text": "last" }));
+    tool(&b, "add_items", json!({ "note": note.to_string(), "after": first, "outline": "a\nb" }));
+    let s = store.lock().unwrap();
+    let top: Vec<String> = s.children(note).unwrap().iter().map(|c| s.get(*c).unwrap().text).collect();
+    assert_eq!(top, ["book the train", "first", "a", "b", "last"]);
+    drop(s);
+
+    // A wrong place, an empty outline, and too many items fail and change nothing.
+    let diary = store.lock().unwrap().children(ItemId::ROOT).unwrap()[1];
+    let r = tool(&b, "add_items", json!({ "note": note.to_string(), "after": diary.to_string(), "outline": "x" }));
+    assert_eq!(r["isError"], true);
+    assert_eq!(tool(&b, "add_items", json!({ "note": note.to_string(), "outline": "\n\n" }))["isError"], true);
+    let big = "- x\n".repeat(chaoz_mcp::MAX_OUTLINE_ITEMS + 1);
+    assert_eq!(tool(&b, "add_items", json!({ "note": note.to_string(), "outline": big }))["isError"], true);
+    assert_eq!(tool(&b, "create_note", json!({ "text": "Big", "outline": big }))["isError"], true);
+    assert_eq!(store.lock().unwrap().children(note).unwrap().len(), 5);
+}
+
+/// F061: a reference-code note as the guide gives it: the tag ref finds it, and a line in its
+/// code block is no tag.
+#[test]
+fn a_reference_code_note_has_only_its_tags() {
+    let (_dir, store, _, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let text = "OIDC sign-in in C #ref/c #oidc\nLanguage: C\n\n```c\n#include <stdio.h>\n```\n";
+    let made = tool(&b, "create_note", json!({ "text": text }));
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    let refs = tool(&b, "list_notes", json!({ "tag": "ref" }));
+    assert_eq!(refs["structuredContent"]["notes"][0]["id"], id);
+    let tags: Vec<String> = store.lock().unwrap().tags().unwrap().into_iter().map(|(t, _)| t).collect();
+    assert!(tags.contains(&"oidc".to_string()) && !tags.iter().any(|t| t.starts_with("include")), "{tags:?}");
+}

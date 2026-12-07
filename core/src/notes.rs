@@ -306,7 +306,7 @@ impl Store {
              LEFT JOIN flags p ON p.item = i.rowid AND p.flag = 0
              LEFT JOIN flags a ON a.item = i.rowid AND a.flag = 1
              WHERE i.parent = {parent} AND {cond}
-             ORDER BY coalesce(p.value, 0) DESC, i.changed DESC LIMIT ?1"
+             ORDER BY coalesce(p.value, 0) DESC, i.changed DESC, i.id DESC LIMIT ?1"
         );
         let mut st = self.db.prepare_cached(&sql)?;
         let limit = limit as i64;

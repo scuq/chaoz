@@ -283,6 +283,8 @@ cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz   # a
 
 `chaoz mcp` gives the same tools to an AI agent on the Mac over MCP, with no server and no account (F037).
 The agent reads and changes the notes of the store of the app. Add `--read-only` for an agent that only reads.
+The tool `guide` tells the agent how chaoz notes work: text notes and outlines, tags, tasks, and the layouts of notes about repositories and reference code.
+An agent makes an outline in one call: `create_note` with `outline`, a Markdown list.
 For Claude Code, run this command once:
 
 ```sh

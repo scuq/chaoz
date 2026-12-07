@@ -272,9 +272,11 @@ A new token replaces the old one.
 If the endpoint is off or ended, or the administrator locked the account, a call gets 403 and the error `endpoint_off`.
 The removal of an endpoint revokes its OAuth connections.
 
-The tools are `search`, `list_notes`, `read_note`, `get_image`, `list_versions`, and `open_requests`.
-With the right to change notes, also `change_text`, `add_item`, `move_item`, `check_item`, `delete_item`, `take_request`, and `finish_request`.
+The tools are `guide`, `search`, `list_notes`, `read_note`, `get_image`, `list_versions`, and `open_requests`.
+With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `delete_item`, `take_request`, and `finish_request`.
 With the right to create notes, also `create_note`.
+`guide` gives the agent the rules of the format of chaoz (`mcp/src/guide.md`), and the instructions of `initialize` tell the agent to read it first (F061).
+`create_note` with `outline` and `add_items` make many items in one call from a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, and `- [ ]` and `- [x]` are tasks. One call has at most 5000 items.
 A note out of the scope gives a tool error, as if the note does not exist.
 A note that the user can only read takes no change.
 A note that an agent creates goes into the scope of the endpoint: it gets the tag of the scope, or joins the selected notes.

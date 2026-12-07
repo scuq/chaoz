@@ -5,7 +5,7 @@
 //! the store catches up with those writes before each use.
 
 use crate::{Backend, Error, Hit, NoteRef, Result, Rights, StoreFn, title};
-use chaoz_core::{Author, ItemId, NoteFilter, Position, Search, SearchOptions, Store, VersionInfo};
+use chaoz_core::{Author, ItemId, NoteFilter, OutlineLine, Position, Search, SearchOptions, Store, VersionInfo};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -107,11 +107,15 @@ impl Backend for LocalBackend {
         }
     }
 
-    fn create(&self, text: &str) -> Result<ItemId> {
+    fn create(&self, text: &str, outline: &[OutlineLine]) -> Result<ItemId> {
         if !self.rights.create {
             return Err(Error::Denied("the connection cannot create notes".into()));
         }
-        Ok(self.lock().create(Position::LastIn(ItemId::ROOT), text)?)
+        Ok(self.lock().batch(|s| {
+            let id = s.create(Position::LastIn(ItemId::ROOT), text)?;
+            s.add_outline(id, None, outline)?;
+            Ok(id)
+        })?)
     }
 
     fn attachment(&self, note: ItemId, hash: &str) -> Result<Option<(Vec<u8>, String)>> {

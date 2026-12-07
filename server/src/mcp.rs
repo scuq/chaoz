@@ -742,7 +742,7 @@ impl Backend for ServerBackend {
         result
     }
 
-    fn create(&self, text: &str) -> chaoz_mcp::Result<ItemId> {
+    fn create(&self, text: &str, outline: &[chaoz_core::OutlineLine]) -> chaoz_mcp::Result<ItemId> {
         if !self.endpoint.create {
             return Err(chaoz_mcp::Error::Denied("the endpoint cannot create notes".into()));
         }
@@ -750,17 +750,23 @@ impl Backend for ServerBackend {
         if self.state.store.note_count(&self.user.id).map_err(other)? >= limits.notes_per_account {
             return Err(chaoz_mcp::Error::Denied(format!("an account has at most {} notes", limits.notes_per_account)));
         }
-        crate::sync::check_room(&self.state, &self.user.id, text.len() as u64).map_err(|r| chaoz_mcp::Error::Denied(r.reason))?;
+        let size = text.len() + outline.iter().map(|l| l.text.len()).sum::<usize>();
+        crate::sync::check_room(&self.state, &self.user.id, size as u64).map_err(|r| chaoz_mcp::Error::Denied(r.reason))?;
         let store = self.store_of(&self.user.id)?;
         let (id, version) = {
             let mut s = lock(&store);
-            let id = s.create(chaoz_core::Position::LastIn(ItemId::ROOT), text)?;
-            if let Scope::Tag(t) = &self.endpoint.scope
-                && !s.note_has_tag(id, t)?
-            {
-                let sep = if text.ends_with('\n') || text.is_empty() { "" } else { "\n" };
-                s.save_text(id, chaoz_core::TextChange::Replace(&format!("{text}{sep}#{t}")))?;
-            }
+            // The note, its items, and the tag of the scope in one transaction: one version.
+            let id = s.batch(|s| {
+                let id = s.create(chaoz_core::Position::LastIn(ItemId::ROOT), text)?;
+                s.add_outline(id, None, outline)?;
+                if let Scope::Tag(t) = &self.endpoint.scope
+                    && !s.note_has_tag(id, t)?
+                {
+                    let sep = if text.ends_with('\n') || text.is_empty() { "" } else { "\n" };
+                    s.save_text(id, chaoz_core::TextChange::Replace(&format!("{text}{sep}#{t}")))?;
+                }
+                Ok(id)
+            })?;
             if !self.state.store.claim_notes(&self.user.id, &[id]).map_err(other)? {
                 return Err(chaoz_mcp::Error::Other("the note id is taken".into()));
             }

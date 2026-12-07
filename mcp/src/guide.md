@@ -1,0 +1,115 @@
+# chaoz: the guide for agents
+
+chaoz keeps the notes of one person: notes in Markdown and outlines. You see only the notes of
+your connection, and you have only the tools of its rights. Read this guide one time before your
+first change.
+
+## A note is a text note or an outline
+
+- A note with no items is a **text note**: the text is Markdown.
+- A note with items is an **outline**. The apps show only the first line of its text as the
+  title, then the items. Do not write more text into the note of an outline: the user does not
+  see it.
+- The first line of the text is the **title**. A `#` at its start is not part of the title.
+- An item has one line of text, or more lines. An item has a state: `none` (a plain item),
+  `open`, or `done` (a task).
+
+## Make a note
+
+- A text note: `create_note` with the text. Start with the title line.
+- An outline: `create_note` with the title line (and the tags) as `text`, and the items as
+  `outline`. Make the whole outline in this one call:
+
+  ```
+  text:    "Trip to Lisbon #travel"
+  outline: "- To pack\n  - [ ] Passport\n  - [x] Charger\n- Places\n  - Tram 28\n  - Belém"
+  ```
+
+  In `outline`, each line is one item. An indent of 2 spaces or a tab is one level. The marks
+  `-`, `*`, `+`, `1.` go. `- [ ] ` makes an open task and `- [x] ` a done task.
+- From a screenshot, a photo, or a pasted text: put the structure into the outline (groups as
+  parent items, steps or things as their items, tasks as tasks). Do not copy the picture text
+  word for word if the user asks for a clean note.
+- More items in an existing outline: `add_items` (many items, one change) or `add_item` (one
+  item, also with more than one line). Give `parent` for items below an item, and `after` for a
+  place in the middle.
+
+## Change a note
+
+- Call `read_note` first. Use the ids that it gives.
+- `change_text` replaces the full text of the note, or of one item with `item`. Send the
+  complete new text: the text that you leave out goes.
+- `move_item` moves an item with its items in the same note. `check_item` marks a task done or
+  open. `delete_item` moves an item to the trash. No tool deletes a note.
+- Each call that changes a note is one version. The user can see and restore each version. Use
+  one call for one change where you can: one `add_items` and not twenty `add_item`.
+
+## Text and Markdown
+
+- The apps show headings (`#` to `######`), **bold**, *emphasis*, ~~strikethrough~~, `code`,
+  code blocks with three backticks, quotes (`>`), lists, links `[text](address)`, and tables (a
+  header line, then a line such as `|---|---|`).
+- **Tags**: `#` at the start of a line or after a space, then a letter or a digit, up to the
+  next space: `#travel`, `#2027`, `#area/project`. A `/` makes a tag below a tag. The case does
+  not count. `# Heading` with a space is a heading, not a tag. A tag in code is not a tag. A tag
+  in an item counts for its note.
+- **Tasks in a text note**: `- [ ] text` and `- [x] text`.
+- **Views**: Todo shows each note with an open task (a `- [ ]` line or an open task item).
+  Today shows the notes that changed today. Pinned and Archived are set by the user only.
+- **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.
+  `get_image` gives an image up to 8 MB. You cannot add an attachment. Keep these lines when
+  you replace a text.
+
+## Help requests
+
+The user can ask for help on a note ("Ask AI"). Then:
+
+1. `open_requests` lists the requests that wait.
+2. `take_request` takes one, so that no other agent works on it. It gives the request and the note.
+3. Do the work with the other tools.
+4. `finish_request` with a short answer: what you did, or why you could not. Always finish a
+   request that you took.
+
+## Notes about code
+
+Use these two layouts, so that you and other agents find these notes again. They are text notes.
+
+**A repository**: one note for each repository.
+
+```
+my-service #repo/my-service
+Location: ~/repos/my-service
+Remote: git@github.com:example/my-service.git
+Language: Go
+
+What it does, in one or two lines.
+
+- [ ] An open item of the repository
+- [x] A done item
+```
+
+**Reference code**: code that is tested and good to use again.
+
+````
+OIDC sign-in with PKCE in Go #ref/go #oidc
+Language: Go
+Tested with: Go 1.25, coreos/go-oidc v3.11, 2026-11
+Source: my-service, internal/auth/oidc.go
+
+```go
+// the code
+```
+
+When to use it, and what to look out for.
+````
+
+- Find them with `list_notes` and the tag `repo` or `ref` (a tag also gives the tags below it,
+  such as `#ref/go`), or with `search`.
+- Put code only in code blocks of a text note, not in the items of an outline.
+
+## Limits
+
+- One `outline` has at most 5000 items.
+- A note that is not in your connection answers as a note that does not exist.
+- A note that another user shares with read rights only takes no change.
+- The storage of the account can be full: then a change fails with a reason.

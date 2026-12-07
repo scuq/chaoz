@@ -83,7 +83,7 @@ fn each_tool_works_over_stdio_and_undo_takes_the_changes_of_the_agent_back() {
     assert_eq!(init["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     a.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
     let tools = a.rpc("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 14, "{tools}");
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 16, "{tools}");
     assert_eq!(a.rpc("ping", json!({}))["result"], json!({}));
 
     // The tools that read.

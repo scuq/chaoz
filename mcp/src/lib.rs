@@ -1,8 +1,10 @@
 //! The tools of chaoz for AI agents over the Model Context Protocol (MCP), ADR-030.
 //!
 //! - The tools are the commands of the user, written once: search, list and read notes, get an
-//!   image, create a note, change text, add, move, check, and delete items, list versions, and
-//!   list, take, and finish help requests (F036).
+//!   image, create a note (with an outline in one call), change text, add (one or many), move,
+//!   check, and delete items, list versions, and list, take, and finish help requests (F036).
+//! - `guide` gives the rules of the format to the agent (F061, `guide.md`), and the instructions
+//!   of `initialize` tell the agent to read it.
 //! - A `Backend` gives the notes in the scope of one connection and decides the rights. The
 //!   server has one backend for each endpoint (F035). `LocalBackend` works on one store for the
 //!   command `chaoz mcp` (F037).
@@ -16,7 +18,7 @@ mod local;
 
 pub use local::LocalBackend;
 
-use chaoz_core::{HelpRequest, ItemId, Position, State, Store, TextChange, VersionInfo};
+use chaoz_core::{HelpRequest, ItemId, OutlineLine, Position, State, Store, TextChange, VersionInfo, parse_outline};
 use serde_json::{Value, json};
 use std::str::FromStr;
 
@@ -24,6 +26,12 @@ use std::str::FromStr;
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 /// The largest image that `get_image` gives, in bytes: a model takes no larger image.
 pub const MAX_IMAGE: usize = 8 * 1024 * 1024;
+/// The most items that one call of `create_note` or `add_items` makes.
+pub const MAX_OUTLINE_ITEMS: usize = 5000;
+/// The guide for agents: what chaoz is and how to write notes and outlines.
+pub const GUIDE: &str = include_str!("guide.md");
+/// The instructions of `initialize`: the short form of the guide.
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -103,8 +111,9 @@ pub trait Backend {
     fn read(&self, note: ItemId, f: StoreFn<'_>) -> Result<Value>;
     /// Runs a change of a note in the scope, with the right to write it, as one change set.
     fn change(&self, note: ItemId, tool: &str, f: StoreFn<'_>) -> Result<Value>;
-    /// Makes a new note with the text, with the right to create. Gives its id.
-    fn create(&self, text: &str) -> Result<ItemId>;
+    /// Makes a new note with the text and the items of the outline, as one change, with the
+    /// right to create. Gives its id.
+    fn create(&self, text: &str, outline: &[OutlineLine]) -> Result<ItemId>;
     /// The bytes and the media type of an attachment of a note in the scope.
     fn attachment(&self, note: ItemId, hash: &str) -> Result<Option<(Vec<u8>, String)>>;
     fn versions(&self, note: ItemId) -> Result<Vec<VersionInfo>>;
@@ -142,7 +151,7 @@ pub fn handle(backend: &dyn Backend, msg: &Value) -> Option<Value> {
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "chaoz", "title": backend.name(), "version": backend.version() },
-                "instructions": "The notes of chaoz. A note has a text in Markdown and can have items, an outline with tasks. Read a note before you change it. Each change makes a version that the user can restore.",
+                "instructions": INSTRUCTIONS,
             }))
         }
         "ping" => Ok(json!({})),
@@ -176,11 +185,13 @@ fn tool(name: &str, description: &str, input: Value, read_only: bool) -> Value {
 pub fn tools(rights: Rights) -> Vec<Value> {
     let id = json!({ "type": "string", "description": "The id of a note or an item" });
     let mut v = vec![
-        tool("search", "Finds notes and items with each word of the query. Gives the note, the item, and a snippet.",
+        tool("guide", "Gives the rules of chaoz for agents: text notes and outlines, titles, tags, tasks, Markdown, attachments, help requests, and the layouts of notes about code. Read it one time before your first change.",
+             schema(json!({}), &[]), true),
+        tool("search", "Finds notes and items with each word of the query: each word must be in the item, and the last word can be the start of a word. Gives the note, the item, and a snippet.",
              schema(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &["query"]), true),
-        tool("list_notes", "Lists the notes, the newest change first. With a tag, only the notes with that #tag.",
+        tool("list_notes", "Lists the notes, the newest change first. With a tag, only the notes with that #tag or a tag below it, such as #area/project for #area.",
              schema(json!({ "tag": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }), &[]), true),
-        tool("read_note", "Reads a note: its text in Markdown, its items as an outline with ids and task states, and its attachments.",
+        tool("read_note", "Reads a note: its text in Markdown, its items as an outline with ids, depths, and task states, and its attachments. A note with items is an outline: the apps show only the first line of its text, then the items.",
              schema(json!({ "note": id }), &["note"]), true),
         tool("get_image", "Gets an image attachment of a note by its hash, from the address att:HASH in the text.",
              schema(json!({ "note": id, "hash": { "type": "string" } }), &["note", "hash"]), true),
@@ -190,18 +201,20 @@ pub fn tools(rights: Rights) -> Vec<Value> {
              schema(json!({ "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &[]), true),
     ];
     if rights.create {
-        v.push(tool("create_note", "Makes a new note. The first line of the text is the title.",
-                    schema(json!({ "text": { "type": "string" } }), &["text"]), false));
+        v.push(tool("create_note", "Makes a new note. The first line of the text is the title. With outline, the note is an outline: a Markdown list where each line is one item, an indent of 2 spaces or a tab is one level, \"- [ ] \" is an open task and \"- [x] \" a done task. For an outline, give only the title line and the tags as the text.",
+                    schema(json!({ "text": { "type": "string" }, "outline": { "type": "string", "description": "A Markdown list: one line is one item" } }), &["text"]), false));
     }
     if rights.write {
         v.extend([
-            tool("change_text", "Replaces the full text of a note, or of one item of the note.",
+            tool("change_text", "Replaces the full text of a note, or of one item with item. Send the complete new text: the text that you leave out goes. Keep each ![name](att:HASH) line of an attachment.",
                  schema(json!({ "note": id, "item": id, "text": { "type": "string" } }), &["note", "text"]), false),
-            tool("add_item", "Adds an item to the outline of a note: below a parent (the note by default), at the end or after an item. With task, the item is an open task.",
+            tool("add_item", "Adds one item to the outline of a note: below a parent (the note by default), at the end or after an item. With task, the item is an open task. The text can have more than one line. For many items, use add_items.",
                  schema(json!({ "note": id, "parent": id, "after": id, "text": { "type": "string" }, "task": { "type": "boolean" } }), &["note", "text"]), false),
+            tool("add_items", "Adds many items to the outline of a note in one change: below a parent (the note by default), at the end or after an item. The outline is a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, \"- [ ] \" is an open task and \"- [x] \" a done task.",
+                 schema(json!({ "note": id, "parent": id, "after": id, "outline": { "type": "string" } }), &["note", "outline"]), false),
             tool("move_item", "Moves an item with its items in the same note: below a parent (the note by default), at the end or after an item.",
                  schema(json!({ "note": id, "item": id, "parent": id, "after": id }), &["note", "item"]), false),
-            tool("check_item", "Marks a task item done, or open again.",
+            tool("check_item", "Marks a task item done, or open again. A plain item becomes a task.",
                  schema(json!({ "note": id, "item": id, "done": { "type": "boolean" } }), &["note", "item", "done"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": id, "item": id }), &["note", "item"]), false),
@@ -395,11 +408,16 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 "seq": v.seq, "at_ms": v.at_ms, "author": v.author.name, "agent": v.author.agent, "summary": v.summary,
             })).collect::<Vec<_>>() }))
         }
+        "guide" => Ok(json!({ "content": [{ "type": "text", "text": GUIDE }], "isError": false })),
         "create_note" if rights.create => {
-            let id = backend.create(arg_text(args, "text")?)?;
-            Ok(json!({ "id": id.to_string() }))
+            let lines = match args.get("outline").and_then(Value::as_str) {
+                Some(o) => outline_lines(o)?,
+                None => Vec::new(),
+            };
+            let id = backend.create(arg_text(args, "text")?, &lines)?;
+            Ok(json!({ "id": id.to_string(), "items": lines.len() }))
         }
-        "change_text" | "add_item" | "move_item" | "check_item" | "delete_item" if rights.write => {
+        "change_text" | "add_item" | "add_items" | "move_item" | "check_item" | "delete_item" if rights.write => {
             let note = need_id(args, "note")?;
             let args = args.clone();
             let tool = name.to_string();
@@ -421,23 +439,24 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
             Ok(json!({ "changed": item.to_string() }))
         }
         "add_item" => {
-            let parent = arg_id(args, "parent")?.unwrap_or(note);
-            in_note(s, note, parent)?;
-            let pos = match arg_id(args, "after")? {
-                Some(after) => {
-                    in_note(s, note, after)?;
-                    if after == note {
-                        return Err(Error::Invalid("after is an item, not the note".into()));
-                    }
-                    Position::After(after)
-                }
-                None => Position::LastIn(parent),
+            let pos = match place(s, note, args)? {
+                (_, Some(after)) => Position::After(after),
+                (parent, None) => Position::LastIn(parent),
             };
             let id = s.create(pos, arg_text(args, "text")?)?;
             if args.get("task").and_then(Value::as_bool) == Some(true) {
                 s.set_state(id, State::Open)?;
             }
             Ok(json!({ "id": id.to_string() }))
+        }
+        "add_items" => {
+            let lines = outline_lines(arg_text(args, "outline")?)?;
+            if lines.is_empty() {
+                return Err(Error::Invalid("the outline has no lines".into()));
+            }
+            let (parent, after) = place(s, note, args)?;
+            let ids = s.add_outline(parent, after, &lines)?;
+            Ok(json!({ "ids": ids.iter().map(ItemId::to_string).collect::<Vec<_>>() }))
         }
         "move_item" => {
             let item = need_id(args, "item")?;
@@ -477,6 +496,30 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
         }
         _ => Err(Error::Invalid(format!("no tool {tool}"))),
     }
+}
+
+/// The parent and the item to add after, from the arguments `parent` and `after`: both in the
+/// note, and `after` is not the note itself.
+fn place(s: &Store, note: ItemId, args: &Value) -> Result<(ItemId, Option<ItemId>)> {
+    let parent = arg_id(args, "parent")?.unwrap_or(note);
+    in_note(s, note, parent)?;
+    let after = arg_id(args, "after")?;
+    if let Some(a) = after {
+        in_note(s, note, a)?;
+        if a == note {
+            return Err(Error::Invalid("after is an item, not the note".into()));
+        }
+    }
+    Ok((parent, after))
+}
+
+/// The lines of an outline argument, at most MAX_OUTLINE_ITEMS.
+fn outline_lines(text: &str) -> Result<Vec<OutlineLine>> {
+    let lines = parse_outline(text);
+    if lines.len() > MAX_OUTLINE_ITEMS {
+        return Err(Error::Invalid(format!("an outline has at most {MAX_OUTLINE_ITEMS} items")));
+    }
+    Ok(lines)
 }
 
 /// Runs a function in one transaction of the store: if it fails, the store does not change.

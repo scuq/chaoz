@@ -192,6 +192,19 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": untagged }))).await;
     assert_eq!(out["result"]["isError"], false, "{out}");
     assert!(out["result"]["structuredContent"]["text"].as_str().unwrap().ends_with("\n#work"), "{out}");
+    // F061: an outline in one call is one version, and gets the tag of the scope too.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "Sprint", "outline": "- Plan\n  - [ ] Review\n- [x] Demo" }))).await;
+    assert_eq!(out["result"]["structuredContent"]["items"], 3, "{out}");
+    let sprint = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": sprint }))).await;
+    let note = &out["result"]["structuredContent"];
+    assert_eq!(note["text"], "Sprint\n#work", "{out}");
+    assert_eq!((note["items"][1]["depth"].as_u64(), note["items"][1]["state"].as_str()), (Some(2), Some("open")));
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_versions", json!({ "note": sprint }))).await;
+    assert_eq!(out["result"]["structuredContent"]["versions"].as_array().unwrap().len(), 1, "{out}");
+    // add_items on the shared note of Bob: the items are in the store of Bob.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_items", json!({ "note": team.to_string(), "outline": "- agenda\n  - [ ] budget" }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_versions", json!({ "note": plan.to_string() }))).await;
     let v = out["result"]["structuredContent"]["versions"].as_array().unwrap().clone();
     assert_eq!(v.len(), 2, "{v:?}");
@@ -203,6 +216,8 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let batch = Batch::decode(&res.bytes().await?, usize::MAX)?;
     b.import_batch(&batch)?;
     assert_eq!(b.get(team)?.text, "Team #work\n\nAI: agenda added");
+    let agenda = b.children(team)?.into_iter().find(|c| b.get(*c).is_ok_and(|i| i.text == "agenda")).expect("the items of add_items");
+    assert_eq!(b.get(b.children(agenda)?[0])?.state, chaoz_core::State::Open);
     let res = h2.get(url(&server, "/v1/sync/notes?since=0")).bearer_auth(&laptop).send().await?;
     let changed: Value = res.json().await?;
     assert!(changed["notes"].as_array().unwrap().iter().any(|n| n == &json!(created)));
