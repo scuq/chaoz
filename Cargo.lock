@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "chaoz-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chaoz-core",
  "chaoz-mcp",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "chaoz-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "loro",
  "pulldown-cmark",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "chaoz-ffi"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chaoz-core",
  "chaoz-sync",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "chaoz-mcp"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chaoz-core",
  "serde_json",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "chaoz-server"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "argon2",
  "axum",
@@ -705,7 +705,7 @@ dependencies = [
 
 [[package]]
 name = "chaoz-sync"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chaoz-core",
  "chaoz-server",
