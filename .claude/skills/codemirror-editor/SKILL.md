@@ -113,6 +113,12 @@ in the web editor. A change of the Markdown rules (`styler.js`) still needs the 
   `@codemirror/search` through `find(view, action)` of `editor.js`.
 - **The page cannot navigate.** The navigation delegate allows only `index.html`, so a dropped
   link or file does not replace the editor.
+- **The outline (F068, `CHAOZ_OUTLINE_ENGINE=web`).** The page also mounts `OutlineView.svelte`
+  in place of the editor (`chaoz.openOutline(json)`). The rows come from `outline_json` of the
+  FFI, the same JSON as `outline` of web/app/core. Each command goes to the app as the message
+  `outlineEdit` with the steps of `outline_edit`, run in one batch of the store. The app is the
+  `WebOutlineDelegate`. Because the page is Svelte, `build-mac-editor.mjs` builds it with Vite
+  (`publicDir: false`, so `public/index.html` does not replace the page).
 - **Frames.** A page in a window that does not show (`occlusionState`) gets no
   `requestAnimationFrame`. `chaoz.flush()` runs `view.measure()` and the layout at once, and waits
   for a frame only when `document.visibilityState` is `visible`.

@@ -25,6 +25,22 @@ import WebKit
 // Not here: an editor that grows with its text (`scrolls: false`, the rows of the outliner keep
 // TextKit 2).
 
+/// The owner of the outline in the page (F068): the store of the app.
+@MainActor
+public protocol WebOutlineDelegate: AnyObject {
+    /// Runs the steps (JSON, as outline_edit of the core) in one batch; gives the ids of the new
+    /// items, or throws, and then no step stays.
+    func outlineEdit(_ steps: String) throws -> [String]
+    /// The outline of the open note again, as JSON of outline_json.
+    func outlineRows() -> String?
+    /// The outline changed: the list of notes and the status line can show it.
+    func outlineChanged()
+    /// The store refused a command; the page reads the outline again.
+    func outlineFailed(_ message: String)
+    /// Opens an item as a note (g o).
+    func outlineOpen(_ id: String)
+}
+
 @MainActor
 public final class WebEditor: NSObject, NoteEditor {
     public let webView: WKWebView
@@ -56,6 +72,11 @@ public final class WebEditor: NSObject, NoteEditor {
 
     /// The file of an attachment by its hash, for its image.
     public var attachmentFile: ((String) -> URL?)?
+
+    /// The owner of the outline (F068).
+    public weak var outlineDelegate: (any WebOutlineDelegate)?
+    /// True while the page shows an outline in place of the editor.
+    public private(set) var showsOutline = false
 
     /// The page of the editor in the resources of this package.
     public static var pageURL: URL? {
@@ -126,6 +147,21 @@ public final class WebEditor: NSObject, NoteEditor {
     }
 
     public func perform(_ command: EditorCommand) {
+        // In the outline, the commands go to the outline: task and done are states of items,
+        // undo is the undo of the outline.
+        if showsOutline {
+            switch command {
+            case .task: return outlineCommand("task")
+            case .toggleDone: return outlineCommand("toggleDone")
+            case .undo: return outlineCommand("undo")
+            case .bold: return outlineCommand("bold")
+            case .italic: return outlineCommand("italic")
+            case .code: return outlineCommand("code")
+            case .link: return outlineCommand("link")
+            case .strikethrough: return outlineCommand("strikethrough")
+            default: return
+            }
+        }
         let name: String
         switch command {
         case .bold: name = "bold"
@@ -167,6 +203,37 @@ public final class WebEditor: NSObject, NoteEditor {
         case .down: arg = ["key": "down"]
         }
         call("return await chaoz.simulate(input)", ["input": arg])
+    }
+
+    // MARK: The outline (F068)
+
+    /// Shows the outline of the rows (JSON of outline_json of the core) in place of the text.
+    public func openOutline(_ json: String) {
+        showsOutline = true
+        call("return await chaoz.openOutline(json)", ["json": json])
+    }
+
+    /// Shows the text editor again.
+    public func closeOutline() {
+        guard showsOutline else { return }
+        showsOutline = false
+        call("return await chaoz.closeOutline()")
+    }
+
+    /// A new copy of the outline from the store; the outline keeps its state.
+    public func reloadOutline(_ json: String) {
+        call("return await chaoz.reloadOutline(json)", ["json": json])
+    }
+
+    /// A command of a menu in the outline: task, toggleDone, bold, or a command of
+    /// web/app/src/lib/outlinekeys.js such as indent, moveUp, collapseAll, undo.
+    public func outlineCommand(_ name: String) {
+        call("return await chaoz.outlineCommand(name)", ["name": name])
+    }
+
+    /// The outline as the page shows it, for the tests: { lines, mode, selected, ... }.
+    public func outlineSnapshot() -> [String: Any]? {
+        call("return await chaoz.outlineSnapshot()") as? [String: Any]
     }
 
     /// Attachments arrived: each image loads again.
@@ -310,6 +377,24 @@ public final class WebEditor: NSObject, NoteEditor {
         case "attach":
             guard let data = (m["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return reply(nil, nil) }
             reply(delegate?.editor(self, attach: data, name: m["name"] as? String ?? "file"), nil)
+        case "outlineEdit":
+            do {
+                let ids = try outlineDelegate?.outlineEdit(m["steps"] as? String ?? "[]") ?? []
+                reply(["ids": ids], nil)
+            } catch {
+                reply(["error": "\(error)"], nil)
+            }
+        case "outlineRows":
+            reply(outlineDelegate?.outlineRows(), nil)
+        case "outlineChanged":
+            outlineDelegate?.outlineChanged()
+            reply(nil, nil)
+        case "outlineFailed":
+            outlineDelegate?.outlineFailed(m["text"] as? String ?? "")
+            reply(nil, nil)
+        case "openNote":
+            if let id = m["id"] as? String { outlineDelegate?.outlineOpen(id) }
+            reply(nil, nil)
         case "leave":
             let edge: EditorEdge = m["edge"] as? String == "top" ? .top : .bottom
             let x = (m["x"] as? NSNumber)?.doubleValue ?? 0
@@ -345,7 +430,8 @@ public final class WebEditor: NSObject, NoteEditor {
             "--reading-height": "\(r.lineHeight)",
             "--reading-width": r.lineWidth.map { "\(Double($0) / 2)em" } ?? "none",
         ]
-        call("return await chaoz.setLook(values, hide)", ["values": values, "hide": r.hidesMarkdown])
+        let numbers: [String: Any] = ["fontSize": r.fontSize, "lineHeight": r.lineHeight, "lineWidth": r.lineWidth.map { $0 as Any } ?? NSNull()]
+        call("return await chaoz.setLook(values, hide, reading)", ["values": values, "hide": r.hidesMarkdown, "reading": numbers])
     }
 }
 

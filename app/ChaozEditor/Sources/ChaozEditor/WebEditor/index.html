@@ -13,12 +13,14 @@
   @font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans-BoldItalic.otf"); font-weight: 700; font-style: italic; }
   @font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-Regular.otf"); font-weight: 400; font-style: normal; }
   @font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-Bold.otf"); font-weight: 700; font-style: normal; }
-  html, body, #app { height: 100%; margin: 0; background: transparent; }
+  html, body, #app, #editor, #outline { height: 100%; margin: 0; background: transparent; }
+  #app { background: var(--background); color: var(--text); font-family: var(--sans); }
+  [hidden] { display: none !important; }
   #app .cm-editor { background: var(--background); }
 </style>
 </head>
 <body>
-<div id="app"></div>
+<div id="app"><div id="editor"></div><div id="outline" hidden></div></div>
 <script src="editor.js"></script>
 </body>
 </html>

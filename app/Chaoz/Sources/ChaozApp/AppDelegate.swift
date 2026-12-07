@@ -36,6 +36,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var lastMode = KeyMode.note
     private var statusObservers: [Any] = []
     private var current: String?
+    /// The note whose outline the web view shows (F068), or nil.
+    private var webOutlineNote: String?
+    /// CHAOZ_OUTLINE_ENGINE=web shows outlines with the outline of the web client in the web view
+    /// of the editor (spike F068).
+    private var usesWebOutline: Bool {
+        editor is WebEditor && ProcessInfo.processInfo.environment["CHAOZ_OUTLINE_ENGINE"] == "web"
+    }
     private var idle: Timer?
     private var listRefresh: Timer?
     private var seenVersion: UInt64 = 0
@@ -310,6 +317,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         reloadList(query: list.query)
         if let outline = visibleOutliner {
             outline.reload()
+        } else if let id = webOutlineNote, id == current, let rows = try? store.outlineJson(id: id) {
+            (editor as? WebEditor)?.reloadOutline(rows)
         } else if let id = current, let item = try? store.get(id: id) {
             let sel = editor.selection
             if hasOutline(id) {
@@ -370,6 +379,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
+        if usesWebOutline, let web = editor as? WebEditor, let rows = try? store.outlineJson(id: id) {
+            web.outlineDelegate = self
+            web.openOutline(rows)
+            webOutlineNote = id
+            outliner?.view.isHidden = true
+            editor.view.isHidden = false
+            editor.focus()
+            updateOutlineKeys()
+            return
+        }
         let o: Outliner
         if let existing = visibleOutliner, existing.note.id == id {
             o = existing
@@ -403,6 +422,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
 
     private func hideOutline() {
+        if webOutlineNote != nil {
+            webOutlineNote = nil
+            (editor as? WebEditor)?.closeOutline()
+        }
         outliner?.view.isHidden = true
         editor.view.isHidden = false
         updateOutlineKeys()
@@ -1220,4 +1243,30 @@ extension AppDelegate: SyncHost {
     }
 
     func syncStatusChanged() { updateStatus() }
+}
+
+// MARK: The outline of the web client (F068)
+
+extension AppDelegate: WebOutlineDelegate {
+    func outlineEdit(_ steps: String) throws -> [String] {
+        let ids = try store.outlineEdit(steps: steps)
+        scheduleListRefresh()
+        return ids
+    }
+
+    func outlineRows() -> String? {
+        webOutlineNote.flatMap { try? store.outlineJson(id: $0) }
+    }
+
+    func outlineChanged() {
+        updateStatus()
+    }
+
+    func outlineFailed(_ message: String) {
+        NSLog("chaoz: the store refused a command of the outline: \(message)")
+    }
+
+    func outlineOpen(_ id: String) {
+        openAsNote(id)
+    }
 }

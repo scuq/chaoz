@@ -1,5 +1,6 @@
-// The editor of the web client in the Mac app (F065): the page of the engine WebEditor of
-// app/ChaozEditor. scripts/build-mac-editor.mjs builds it into one classic script.
+// The editor of the web client in the Mac app (F065, ADR-041): the page of the engine WebEditor
+// of app/ChaozEditor. scripts/build-mac-editor.mjs builds it into one classic script. The page
+// also shows the outline of the web client (OutlineView.svelte) in place of the editor (F068).
 //
 // - The page owns the text. Each change goes to the app as splices in UTF-16 units, the same as
 //   TextSplice of the app, with the selection and the number of the open text (`gen`), so that
@@ -15,6 +16,9 @@ import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { cursorLineDown, cursorLineUp, insertNewlineAndIndent, redo, undo } from "@codemirror/commands";
 import { createEditor, runCommand, continueList, fenceStarts, setImageAddress, find } from "../lib/editor.js";
 import { runs, inFence } from "../lib/styler.js";
+import { mount, unmount } from "svelte";
+import OutlineView from "../OutlineView.svelte";
+import { Outline } from "../lib/outline.js";
 
 const native = window.webkit?.messageHandlers?.chaoz;
 const send = (message) => (native ? native.postMessage(message) : Promise.resolve(false));
@@ -104,8 +108,11 @@ const bridge = EditorView.updateListener.of((u) => {
   if (u.selectionSet && !u.docChanged) notify();
 });
 
+const editorBox = document.getElementById("editor");
+const outlineBox = document.getElementById("outline");
+
 const editor = createEditor({
-  parent: document.getElementById("app"),
+  parent: editorBox,
   text: "",
   keys,
   label: "Note",
@@ -137,7 +144,74 @@ const frame = () => new Promise((ok) => {
 const KEYS = { returnKey: "Enter", backspace: "Backspace", tab: "Tab", shiftTab: "Tab", escape: "Escape", up: "ArrowUp", down: "ArrowDown" };
 const NORMAL = { tab: insert("\t") };
 
+// The outline (F068): the rows come from the store of the app, and each command goes to the app
+// as its steps (outline_edit of the core), which gives the ids of the new items.
+let outlineView = null;
+// The model that the outline shows: its commands change it before the store has them.
+let shown = null;
+let look = { hide: false, reading: { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly: false };
+async function outlineEdit(steps) {
+  const r = await send({ type: "outlineEdit", steps: JSON.stringify(steps) });
+  if (!r || r.error) throw new Error(r?.error ?? "the app did not answer");
+  return r.ids;
+}
+const model = (json) => (shown = new Outline(JSON.parse(json), outlineEdit));
+function closeOutline() {
+  if (outlineView) unmount(outlineView);
+  outlineView = null;
+  outlineBox.hidden = true;
+  editorBox.hidden = false;
+}
+
 window.chaoz = {
+  /// Shows the outline of the rows (JSON of outline_json) in place of the editor.
+  async openOutline(json) {
+    closeOutline();
+    editorBox.hidden = true;
+    outlineBox.hidden = false;
+    outlineView = mount(OutlineView, {
+      target: outlineBox,
+      props: {
+        model: model(json),
+        hide: look.hide,
+        reading: look.reading,
+        readOnly: look.readOnly,
+        focus: true,
+        onchange: () => send({ type: "outlineChanged" }),
+        onfail: (e) => send({ type: "outlineFailed", text: String(e?.message ?? e) }),
+        reread: async () => {
+          const json = await send({ type: "outlineRows" });
+          if (json && outlineView) outlineView.reload(model(json));
+        },
+        onopen: (id) => send({ type: "openNote", id }),
+      },
+    });
+    return state();
+  },
+  async closeOutline() {
+    closeOutline();
+    return state();
+  },
+  /// A new copy of the outline from the store: the outline keeps its state.
+  async reloadOutline(json) {
+    // A change of this outline comes back from the store: no new copy.
+    if (!outlineView || shown?.same(JSON.parse(json))) return;
+    outlineView.reload(model(json));
+  },
+  /// A command of the menus: an editor command (bold, task, toggleDone) or a command of the
+  /// outline by its name (outlinekeys.js).
+  async outlineCommand(name) {
+    if (!outlineView) return false;
+    if (["task", "toggleDone", "bold", "italic", "code", "link", "strikethrough"].includes(name)) return !!outlineView.command(name);
+    return !!outlineView.run(name);
+  },
+  /// The outline as indented lines, the mode, and the selection, for the tests.
+  async outlineSnapshot() {
+    return outlineView?.snapshot() ?? null;
+  },
+  async outlineTimes() {
+    return outlineView?.takeTimes() ?? [];
+  },
   async open(text, at, next) {
     gen = next;
     queue = [];
@@ -203,7 +277,8 @@ window.chaoz = {
     return state();
   },
   async focus() {
-    view().focus();
+    if (outlineView) outlineView.focus();
+    else view().focus();
     return state();
   },
   /// Find in the note: "show", "next", "previous", or "close".
@@ -218,11 +293,13 @@ window.chaoz = {
   },
   async setEditable(on) {
     editor.setReadOnly(!on);
+    look.readOnly = !on;
   },
   /// The colors and fonts (EditorTheme) and the reading settings as CSS values.
-  async setLook(values, hide) {
+  async setLook(values, hide, reading) {
     for (const [k, v] of Object.entries(values)) document.documentElement.style.setProperty(k, v);
     editor.setHide(hide);
+    look = { ...look, hide, reading: reading ?? look.reading };
     view().requestMeasure();
   },
 };

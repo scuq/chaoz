@@ -37,6 +37,41 @@ pub enum ChaozError {
     Network { message: String },
 }
 
+fn outline_state_name(s: core::State) -> &'static str {
+    match s {
+        core::State::None => "",
+        core::State::Open => "open",
+        core::State::Done => "done",
+    }
+}
+
+fn outline_state(name: &str) -> core::State {
+    match name {
+        "open" => core::State::Open,
+        "done" => core::State::Done,
+        _ => core::State::None,
+    }
+}
+
+/// An item id, or "$n": the n-th item that the steps of `outline_edit` made.
+fn made_or_id(text: &str, made: &[core::ItemId]) -> Result<core::ItemId> {
+    match text.strip_prefix('$') {
+        Some(n) => n.parse::<usize>().ok().and_then(|n| made.get(n).copied()).ok_or_else(|| ChaozError::Position { message: "no such step".into() }),
+        None => id(text),
+    }
+}
+
+fn outline_position(kind: &str, at: &str, made: &[core::ItemId]) -> Result<core::Position> {
+    let at = made_or_id(at, made)?;
+    Ok(match kind {
+        "first" => core::Position::FirstIn(at),
+        "last" => core::Position::LastIn(at),
+        "after" => core::Position::After(at),
+        "before" => core::Position::Before(at),
+        _ => return Err(ChaozError::Position { message: "not a position".into() }),
+    })
+}
+
 impl From<chaoz_sync::Error> for ChaozError {
     fn from(e: chaoz_sync::Error) -> Self {
         match e {
@@ -428,6 +463,110 @@ impl ChaozStore {
         self.lock().set_state(self::id(&id)?, state.into())?;
         self.notify(vec![id]);
         Ok(())
+    }
+
+    /// The outline of a note in one call, as the outline of the web client reads it (F068,
+    /// web/app/core `outline`): JSON `[[id, parent, text, state], ...]`, the note first with the
+    /// parent "", the state "", "open", or "done".
+    pub fn outline_json(&self, id: String) -> Result<String> {
+        let s = self.lock();
+        let note = self::id(&id)?;
+        let item = s.get(note)?;
+        let items = s.subtree(note)?;
+        // Written by hand: a JSON value for each row costs more than the rest of the call.
+        let mut out = String::with_capacity(96 * (items.len() + 1) + item.text.len());
+        let row = |out: &mut String, id: &str, parent: &str, text: &str, state: core::State| {
+            out.push_str("[\"");
+            out.push_str(id);
+            out.push_str("\",\"");
+            out.push_str(parent);
+            out.push_str("\",");
+            out.push_str(&serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()));
+            out.push_str(",\"");
+            out.push_str(outline_state_name(state));
+            out.push_str("\"]");
+        };
+        out.push('[');
+        row(&mut out, &note.to_string(), "", &item.text, item.state);
+        for (i, p, text, state) in &items {
+            out.push(',');
+            row(&mut out, &i.to_string(), &p.to_string(), text, *state);
+        }
+        out.push(']');
+        Ok(out)
+    }
+
+    /// The steps of one command of the outline in one batch, as `outline_edit` of web/app/core
+    /// (F068): `steps` is JSON. Gives the ids of the items that the steps made, in their order;
+    /// a step refers to the n-th of them as "$n". If a step fails, no step stays.
+    /// - ["create", position, at, text, state]: position is first, last, after, or before
+    /// - ["move", item, position, at], ["trash", item], ["restore", item], ["state", item, state]
+    /// - ["splice", item, at, delete, insert] in UTF-16 units, ["text", item, text]
+    pub fn outline_edit(&self, steps: String) -> Result<Vec<String>> {
+        let steps: Vec<Vec<serde_json::Value>> =
+            serde_json::from_str(&steps).map_err(|e| ChaozError::Position { message: e.to_string() })?;
+        let mut made: Vec<core::ItemId> = Vec::new();
+        let mut touched: Vec<String> = Vec::new();
+        let mut failed: Option<ChaozError> = None;
+        let done = {
+            let mut s = self.lock();
+            s.batch(|s| {
+                for step in &steps {
+                    let text = |i: usize| step.get(i).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                    let num = |i: usize| step.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+                    let r: Result<()> = (|| {
+                        let item = |i: usize| made_or_id(&text(i), &made);
+                        match text(0).as_str() {
+                            "create" => {
+                                let pos = outline_position(&text(1), &text(2), &made)?;
+                                let new = s.create(pos, &text(3))?;
+                                let state = outline_state(&text(4));
+                                if state != core::State::None {
+                                    s.set_state(new, state)?;
+                                }
+                                made.push(new);
+                                touched.push(new.to_string());
+                            }
+                            "move" => {
+                                let it = item(1)?;
+                                s.move_to(it, outline_position(&text(2), &text(3), &made)?)?;
+                                touched.push(it.to_string());
+                            }
+                            "trash" => s.delete(item(1)?)?,
+                            "restore" => s.restore(item(1)?)?,
+                            "state" => s.set_state(item(1)?, outline_state(&text(2)))?,
+                            "splice" => {
+                                let it = item(1)?;
+                                s.save_text(it, core::TextChange::Splice { at: num(2), delete: num(3), insert: &text(4) })?;
+                                touched.push(it.to_string());
+                            }
+                            "text" => {
+                                let it = item(1)?;
+                                s.save_text(it, core::TextChange::Replace(&text(2)))?;
+                                touched.push(it.to_string());
+                            }
+                            _ => return Err(ChaozError::Position { message: "not a step".into() }),
+                        }
+                        if let Some(id) = step.get(1).and_then(|v| v.as_str()).filter(|t| !t.starts_with('$')) {
+                            touched.push(id.to_string());
+                        }
+                        Ok(())
+                    })();
+                    if let Err(e) = r {
+                        failed = Some(e);
+                        // The batch rolls back.
+                        return Err(core::Error::Position("a step of the outline failed"));
+                    }
+                }
+                Ok(())
+            })
+        };
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        done?;
+        self.notify(touched);
+        Ok(made.into_iter().map(|i| i.to_string()).collect())
     }
 
     /// The items that contain each word of the query, see Search::search of the core.
