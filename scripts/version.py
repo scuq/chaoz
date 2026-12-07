@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE_CRATES = ["core", "ffi", "sync", "mcp", "cli"]
+# web/app/core is the core of the web client: its own workspace, with its own Cargo.lock.
+CORE_CRATES = ["core", "ffi", "sync", "mcp", "cli", "web/app/core"]
 FILES = {
     "server": [ROOT / "server" / "Cargo.toml"],
     "core": [ROOT / c / "Cargo.toml" for c in CORE_CRATES],
@@ -72,6 +73,9 @@ def write(part, version):
     if part in ("server", "core"):
         # Cargo.lock holds the versions of the workspace crates, and the builds use --locked.
         subprocess.run(["cargo", "update", "--workspace", "--offline", "--quiet"], cwd=ROOT, check=True)
+    if part == "core":
+        # The web core is a workspace of its own: the image builds it with --locked too.
+        subprocess.run(["cargo", "update", "--workspace", "--offline", "--quiet"], cwd=ROOT / "web" / "app" / "core", check=True)
 
 
 def bump(part, level):
