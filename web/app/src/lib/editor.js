@@ -11,6 +11,7 @@
 import { Annotation, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
+import { search, openSearchPanel, closeSearchPanel, findNext, findPrevious } from "@codemirror/search";
 import { style, fences, inFence, isFence, runs } from "./styler.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
@@ -134,6 +135,15 @@ const verticalKeys = keymap.of([
 
 const hideExtensions = (hide) => (hide ? [styler(true), verticalKeys] : [styler(false)]);
 
+// The address of the bytes of an attachment for an image: the files of the browser, or what a
+// host gives (the Mac app, F066).
+let imageSource = address;
+/// Sets how an image gets the address of its bytes: `fn(hash)` gives a promise of an address,
+/// which rejects if there is no file.
+export function setImageAddress(fn) {
+  imageSource = fn;
+}
+
 // The image of an attachment, under the line that names it.
 class ImageWidget extends WidgetType {
   constructor(hash) {
@@ -151,7 +161,7 @@ class ImageWidget extends WidgetType {
     // The height of the line changes when the image comes.
     img.onload = () => view.requestMeasure();
     const show = () =>
-      address(this.hash).then(
+      imageSource(this.hash).then(
         (src) => {
           img.src = src;
           box.classList.remove("cz-image-missing");
@@ -159,8 +169,9 @@ class ImageWidget extends WidgetType {
         () => box.classList.add("cz-image-missing"),
       );
     show();
-    // A file that comes later, for example a large one when the note opens (F057).
-    const came = (e) => (e.detail === this.hash ? show() : !box.isConnected && removeEventListener("chaoz-attachment", came));
+    // A file that comes later, for example a large one when the note opens (F057). The detail
+    // "*" shows each image again.
+    const came = (e) => (e.detail === this.hash || e.detail === "*" ? show() : !box.isConnected && removeEventListener("chaoz-attachment", came));
     addEventListener("chaoz-attachment", came);
     box.append(img);
     return box;
@@ -206,6 +217,15 @@ export function runCommand(view, command) {
   view.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert }, selection: { anchor: e.anchor, head: e.head }, scrollIntoView: true, userEvent: "input.format", annotations: isolateHistory.of("full") });
   view.focus();
   return true;
+}
+
+/// Find in the note: "show" opens the panel with the selection as the text to find, "next" and
+/// "previous" go to the next match, "close" closes the panel.
+export function find(view, action) {
+  if (action === "next") return findNext(view);
+  if (action === "previous") return findPrevious(view);
+  if (action === "close") return closeSearchPanel(view);
+  return openSearchPanel(view);
 }
 
 /// Return in a list or a quote continues it, as in the app. Else the normal Return.
@@ -381,7 +401,8 @@ const tableDecorations = EditorView.decorations.compute([tableField, "selection"
 /// - `hide`: hide the Markdown characters outside the lines of the selection.
 /// - `readOnly`: the user cannot change the text.
 /// - `onchange(changes)`: the changes of the user, [{ at, delete, insert }], to apply in order.
-/// - `attach(bytes)`: keeps a pasted or dropped file and gives { hash, mime }.
+/// - `attach(bytes, file)`: keeps a pasted or dropped file and gives { hash, mime }, or
+///   { markdown } with the text that refers to it, or null to refuse it.
 /// - `keys`: key bindings of CodeMirror before all others, such as the keys of a row of the
 ///   outline (F058). `label`: the name of the text for a screen reader.
 /// - `extensions`: more extensions of CodeMirror, for example the bridge of the Mac app (F065).
@@ -396,9 +417,10 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
   /// Keeps the files and puts their addresses into the text at `pos`.
   async function insertFiles(view, files, pos) {
     for (const file of files) {
-      const a = await attach(new Uint8Array(await file.arrayBuffer()));
+      const a = await attach(new Uint8Array(await file.arrayBuffer()), file);
+      if (!a) continue;
       const name = (file.name || "file").replace(/[\[\]\n]/g, " ");
-      const address = `${a.mime.startsWith("image/") ? "!" : ""}[${name}](att:${a.hash})`;
+      const address = a.markdown ?? `${a.mime.startsWith("image/") ? "!" : ""}[${name}](att:${a.hash})`;
       const at = Math.min(pos, view.state.doc.length);
       view.dispatch({ changes: { from: at, insert: address }, selection: { anchor: at + address.length }, userEvent: "input.paste" });
       pos = at + address.length;
@@ -432,6 +454,8 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     tableField,
     tableDecorations,
     history(),
+    // Find in the note (F066): the panel opens with `find`, not with a key of its own.
+    search({ top: true }),
     Prec.highest(keymap.of(keys)),
     commandKeys,
     hideCompartment.of(hideExtensions(hidden)),

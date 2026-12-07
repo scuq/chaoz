@@ -140,4 +140,95 @@ import Testing
             print("native: accessibility\n" + out.joined(separator: "\n"))
         }
     }
+
+    /// Runs JavaScript in the page and waits for the result.
+    func js(_ e: WebEditor, _ body: String) -> Any? {
+        var out: Any?
+        var done = false
+        e.webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { r in
+            out = try? r.get()
+            done = true
+        }
+        _ = until { done }
+        return out
+    }
+
+    @Test func anImageLoadsFromTheFileOfItsAttachment() async {
+        await onRunLoop {
+            // A PNG of 3 x 2 pixels.
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("chaoz-att-test")
+            try? rep.representation(using: .png, properties: [:])!.write(to: file)
+            let hash = String(repeating: "ab", count: 32)
+            let h = Host(makeEditor(), size: NSSize(width: 700, height: 500))
+            defer { h.close() }
+            let e = h.editor as! WebEditor
+            var asked: [String] = []
+            e.attachmentFile = { asked.append($0); return $0 == hash ? file : nil }
+            e.open("an image\n![shot](att:\(hash))\nand a missing one\n![gone](att:\(String(repeating: "cd", count: 32)))", at: 0)
+            let loaded = until { (js(e, "return [...document.querySelectorAll('.cz-image img')].map(i => i.naturalWidth).join(',')") as? String) == "3,0" }
+            print("native: images", js(e, "return [...document.querySelectorAll('.cz-image img')].map(i => i.naturalWidth).join(',')") ?? "", asked.count)
+            #expect(loaded, "the image of the file loads, the missing one does not")
+            // A file that arrives later: the image loads again.
+            let late = String(repeating: "cd", count: 32)
+            e.attachmentFile = { $0 == hash || $0 == late ? file : nil }
+            e.refreshImages()
+            #expect(until { (js(e, "return [...document.querySelectorAll('.cz-image img')].map(i => i.naturalWidth).join(',')") as? String) == "3,3" })
+        }
+    }
+
+    @Test func aPastedFileGoesToTheOwner() async {
+        await onRunLoop {
+            final class Keeper: NoteEditorDelegate {
+                var got: [(Int, String)] = []
+                func editor(_ editor: any NoteEditor, attach data: Data, name: String) -> String? {
+                    got.append((data.count, name))
+                    return "![\(name)](att:\(String(repeating: "ef", count: 32)))"
+                }
+            }
+            let (h, e) = host("start ", at: 6)
+            defer { h.close() }
+            let keeper = Keeper()
+            e.delegate = keeper
+            _ = js(e, """
+                const dt = new DataTransfer();
+                dt.items.add(new File([new Uint8Array([1, 2, 3, 4, 5])], "shot.png", { type: "image/png" }));
+                const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+                document.querySelector(".cm-content").dispatchEvent(ev);
+                return ev.defaultPrevented;
+                """)
+            let pasted = until { e.text.contains("att:") }
+            print("native: paste ->", e.text.debugDescription, keeper.got)
+            #expect(pasted)
+            #expect(keeper.got.first?.0 == 5 && keeper.got.first?.1 == "shot.png")
+            #expect(e.text == "start ![shot.png](att:\(String(repeating: "ef", count: 32)))")
+        }
+    }
+
+    @Test func findInNoteOpensThePanelOfTheEditor() async {
+        await onRunLoop {
+            let (h, e) = host("one two\nthree two", at: 4)
+            defer { h.close() }
+            let item = NSMenuItem(title: "Find in Note", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "f")
+            item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+            _ = h.window.firstResponder?.tryToPerform(#selector(NSTextView.performFindPanelAction(_:)), with: item)
+            let open = until { (js(e, "return !!document.querySelector('.cm-search')") as? Bool) == true }
+            #expect(open)
+        }
+    }
+
+    @Test func thePageStaysWhenALinkOrFileWouldOpen() async {
+        await onRunLoop {
+            let (h, e) = host("text", at: 0)
+            defer { h.close() }
+            let page = e.webView.url
+            e.webView.load(URLRequest(url: URL(string: "https://example.com/")!))
+            e.webView.load(URLRequest(url: URL(fileURLWithPath: "/etc/hosts")))
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.5))
+            #expect(e.webView.url == page)
+            e.simulate(.type("!"))
+            #expect(e.text == "!text", "the editor still works")
+        }
+    }
 }

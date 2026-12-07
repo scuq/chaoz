@@ -92,6 +92,22 @@
 .cz-image { padding: 0.3em 0 0.6em; }
 .cz-image img { display: block; max-width: 100%; max-height: 60vh; border-radius: 4px; }
 
+/* The panel of Find in Note (F066), in the colors of the editor. */
+#app .cm-editor .cm-panels {
+  background: var(--background);
+  color: var(--text);
+  border-color: var(--editor-pill);
+}
+#app .cm-editor .cm-panels input, #app .cm-editor .cm-panels button {
+  font: 13px var(--sans);
+  color: var(--text);
+  background: var(--editor-pill);
+  border: 1px solid var(--editor-syntax);
+  border-radius: 4px;
+}
+#app .cm-editor .cm-searchMatch { background: var(--editor-selection); }
+#app .cm-editor .cm-searchMatch-selected { outline: 1px solid var(--blood-red); }
+
 /* A table outside the line of the cursor (F025). */
 .cz-table {
   border-collapse: collapse;

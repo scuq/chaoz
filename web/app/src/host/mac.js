@@ -13,7 +13,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { cursorLineDown, cursorLineUp, insertNewlineAndIndent, redo, undo } from "@codemirror/commands";
-import { createEditor, runCommand, continueList, fenceStarts } from "../lib/editor.js";
+import { createEditor, runCommand, continueList, fenceStarts, setImageAddress, find } from "../lib/editor.js";
 import { runs, inFence } from "../lib/styler.js";
 
 const native = window.webkit?.messageHandlers?.chaoz;
@@ -88,6 +88,18 @@ const keys = [
   { key: "ArrowDown", run: owned(leave("bottom"), (v) => atEdge(v, true), cursorLineDown) },
 ];
 
+// The bytes of an image come from the app over the scheme chaoz-att (WebEditor.swift). `version`
+// changes when attachments arrive, so that an image that was missing loads again.
+let version = 0;
+setImageAddress((hash) => Promise.resolve(`chaoz-att://file/${hash}?v=${version}`));
+
+/// The bytes in base64, for a message to the app.
+function base64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 const bridge = EditorView.updateListener.of((u) => {
   if (u.selectionSet && !u.docChanged) notify();
 });
@@ -98,6 +110,11 @@ const editor = createEditor({
   keys,
   label: "Note",
   extensions: [bridge],
+  // A pasted or dropped file goes to the app, which keeps it and gives the Markdown for it.
+  async attach(bytes, file) {
+    const markdown = await send({ type: "attach", name: file?.name || "file", data: base64(bytes) });
+    return markdown ? { markdown } : null;
+  },
   onchange(changes) {
     queue.push(...changes);
     notify();
@@ -188,6 +205,16 @@ window.chaoz = {
   async focus() {
     view().focus();
     return state();
+  },
+  /// Find in the note: "show", "next", "previous", or "close".
+  async find(action) {
+    find(view(), action);
+    return state();
+  },
+  /// Attachments arrived: each image loads again.
+  async refreshImages() {
+    version++;
+    dispatchEvent(new CustomEvent("chaoz-attachment", { detail: "*" }));
   },
   async setEditable(on) {
     editor.setReadOnly(!on);

@@ -59,15 +59,22 @@ You need Rust 1.90 or later. For the Swift package, you need Xcode 27 on a Mac w
 cargo test --workspace
 scripts/build-swift-core.sh
 swift test --package-path app/ChaozCore
+node web/app/scripts/build-mac-editor.mjs   # the page of the note editor; needs web/app/node_modules
 swift test -c release --package-path app/ChaozEditor
+CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor \
+    --filter "ContractTests|WebEditorNativeTests"
 ```
 
 `scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
 Run it again after each change in `core/` or `ffi/`.
 
-`app/ChaozEditor` is the Markdown editor (ADR-006). Its tests include the editor benchmarks of
+`app/ChaozEditor` is the Markdown editor, with two engines behind one protocol. Text notes use
+`WebEditor`, the editor of the web client in a WKWebView (ADR-041), so a feature of a text note is
+built once for both clients. The rows of the outline use `TextKit2Editor`. The tests take the
+engine from `CHAOZ_EDITOR_ENGINE` (`web`, else TextKit 2). They include the editor benchmarks of
 principle 1, so run them in release on the reference Mac. To see that a broken budget fails the
-tests, set `CHAOZ_BENCH_SCALE=0.01`.
+tests, set `CHAOZ_BENCH_SCALE=0.01`. The skill `.claude/skills/codemirror-editor` describes the
+editor and its bridge to the app.
 
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.
 For the tests you also need Google Chrome and the browsers of Playwright.
@@ -89,8 +96,12 @@ For a quick run with no bundle and no signature:
 
 ```sh
 scripts/build-swift-core.sh
+node web/app/scripts/build-mac-editor.mjs
 swift run -c release --package-path app/Chaoz
 ```
+
+Without the page of the editor, the app uses TextKit 2 for text notes too.
+`CHAOZ_EDITOR_ENGINE=textkit` does the same with the page.
 
 `scripts/build-app.sh` builds `target/app/chaoz.app` with the fonts and the command-line tool in
 `Contents/Helpers/chaoz`, signed with the Developer ID of the team and the hardened runtime.

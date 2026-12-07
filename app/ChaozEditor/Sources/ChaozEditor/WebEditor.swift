@@ -1,9 +1,10 @@
 import AppKit
 import WebKit
 
-// A second engine behind `NoteEditor` (ADR-006), for the spike F065: the editor of the web client
-// (CodeMirror 6, web/app/src/lib/editor.js) in a WKWebView. The page is web/app/src/host/mac.js;
-// `node web/app/scripts/build-mac-editor.mjs` builds it into WebEditor/ of this package.
+// The engine of text notes (ADR-041, F065, F066): the editor of the web client (CodeMirror 6,
+// web/app/src/lib/editor.js) in a WKWebView, behind `NoteEditor`. The page is
+// web/app/src/host/mac.js; `node web/app/scripts/build-mac-editor.mjs` builds it into WebEditor/
+// of this package.
 //
 // - The page owns the text. This class keeps a copy: the page sends each change as splices in
 //   UTF-16 units, the same as `TextSplice`, and the copy applies them. So `text`, `selection`,
@@ -16,8 +17,13 @@ import WebKit
 // - The keys of `EditorKey` and the cursor at an edge ask the owner over a message with a reply.
 //   If the owner does not take them, the page does the normal thing.
 //
-// Not in the spike: attachments (paste of files and images), an editor that grows with its text
-// (`scrolls: false`, the rows of the outliner), and the text and theme of the Writing Tools.
+// - An image of an attachment loads over the scheme chaoz-att from the file that
+//   `attachmentFile` gives. A pasted or dropped file goes to the delegate (`attach`).
+// - Find in Note (performFindPanelAction:) opens the find panel of the editor.
+// - The page cannot go to a different address: a dropped link or file does not replace it.
+//
+// Not here: an editor that grows with its text (`scrolls: false`, the rows of the outliner keep
+// TextKit 2).
 
 @MainActor
 public final class WebEditor: NSObject, NoteEditor {
@@ -48,9 +54,18 @@ public final class WebEditor: NSObject, NoteEditor {
         didSet { if isEditable != oldValue { call("return await chaoz.setEditable(on)", ["on": isEditable]) } }
     }
 
+    /// The file of an attachment by its hash, for its image.
+    public var attachmentFile: ((String) -> URL?)?
+
     /// The page of the editor in the resources of this package.
     public static var pageURL: URL? {
         Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "WebEditor")
+    }
+
+    /// True if the page is built: its script is next to it.
+    public static var isAvailable: Bool {
+        guard let url = pageURL else { return false }
+        return FileManager.default.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("editor.js").path)
     }
 
     public init(theme: EditorTheme = .light, reading: ReadingSettings = ReadingSettings()) {
@@ -59,9 +74,14 @@ public final class WebEditor: NSObject, NoteEditor {
         let config = WKWebViewConfiguration()
         // The editor draws each frame also when the app is not active.
         config.preferences.inactiveSchedulingPolicy = .none
+        let images = AttachmentScheme()
+        config.setURLSchemeHandler(images, forURLScheme: "chaoz-att")
         config.userContentController = WKUserContentController()
-        webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: config)
+        let web = EditorWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: config)
+        webView = web
         super.init()
+        web.editor = self
+        images.editor = self
         config.userContentController.addScriptMessageHandler(Relay(self), contentWorld: .page, name: "chaoz")
         // The errors of the page go to the log of the app.
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -147,6 +167,16 @@ public final class WebEditor: NSObject, NoteEditor {
         case .down: arg = ["key": "down"]
         }
         call("return await chaoz.simulate(input)", ["input": arg])
+    }
+
+    /// Attachments arrived: each image loads again.
+    public func refreshImages() {
+        call("return await chaoz.refreshImages()")
+    }
+
+    /// Find in Note: "show", "next", "previous", or "close".
+    func find(_ action: String) {
+        call("return await chaoz.find(action)", ["action": action])
     }
 
     public func flush() {
@@ -277,6 +307,9 @@ public final class WebEditor: NSObject, NoteEditor {
             default: nil
             }
             reply(key.map { delegate?.editor(self, didPress: $0) ?? false } ?? false, nil)
+        case "attach":
+            guard let data = (m["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return reply(nil, nil) }
+            reply(delegate?.editor(self, attach: data, name: m["name"] as? String ?? "file"), nil)
         case "leave":
             let edge: EditorEdge = m["edge"] as? String == "top" ? .top : .bottom
             let x = (m["x"] as? NSNumber)?.doubleValue ?? 0
@@ -313,8 +346,68 @@ public final class WebEditor: NSObject, NoteEditor {
     }
 }
 
-/// Logs a page that does not load.
+/// The web view of the editor: Find in Note goes to the find panel of the editor.
+private final class EditorWebView: WKWebView {
+    weak var editor: WebEditor?
+
+    @objc func performFindPanelAction(_ sender: Any?) {
+        let tag = (sender as? NSValidatedUserInterfaceItem)?.tag ?? Int(NSFindPanelAction.showFindPanel.rawValue)
+        switch NSFindPanelAction(rawValue: UInt(tag)) {
+        case .next: editor?.find("next")
+        case .previous: editor?.find("previous")
+        default: editor?.find("show")
+        }
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(performFindPanelAction(_:)) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+}
+
+/// The bytes of an attachment for an image of the page: chaoz-att://file/HASH.
+private final class AttachmentScheme: NSObject, WKURLSchemeHandler {
+    weak var editor: WebEditor?
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        MainActor.assumeIsolated {
+            let hash = task.request.url?.lastPathComponent ?? ""
+            guard let url = task.request.url, let file = editor?.attachmentFile?(hash),
+                  let data = try? Data(contentsOf: file) else {
+                task.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            task.didReceive(URLResponse(url: url, mimeType: Self.mime(data), expectedContentLength: data.count, textEncodingName: nil))
+            task.didReceive(data)
+            task.didFinish()
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+
+    /// The type of an image by its first bytes. An attachment file has no extension.
+    static func mime(_ d: Data) -> String {
+        let b = [UInt8](d.prefix(12))
+        func starts(_ p: [UInt8], at i: Int = 0) -> Bool { b.count >= i + p.count && Array(b[i..<(i + p.count)]) == p }
+        if starts([0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
+        if starts([0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
+        if starts([0x47, 0x49, 0x46, 0x38]) { return "image/gif" }
+        if starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], at: 8) { return "image/webp" }
+        if starts([0x66, 0x74, 0x79, 0x70], at: 4) { return "image/heic" }
+        if starts([0x3C]) { return "image/svg+xml" }
+        return "application/octet-stream"
+    }
+}
+
+/// Logs a page that does not load, and keeps the page: a dropped link or file does not open.
 private final class Navigation: NSObject, WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        let page = WebEditor.pageURL?.standardizedFileURL.path
+        let ok = action.request.url?.isFileURL == true && action.request.url?.standardizedFileURL.path == page
+        decisionHandler(ok ? .allow : .cancel)
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         NSLog("WebEditor: the page did not load: \(error)")
     }

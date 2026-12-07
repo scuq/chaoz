@@ -10,16 +10,16 @@ One editor, two hosts:
 | Host | Entry | How it gets the editor |
 |---|---|---|
 | Web client | `web/app/src/NoteView.svelte` and `OutlineView.svelte` | `createEditor()` from `web/app/src/lib/editor.js`, bundled by Vite |
-| Mac app, engine `WebEditor` (spike F065) | `web/app/src/host/mac.js` | the same `createEditor()`, bundled by `web/app/scripts/build-mac-editor.mjs` into one classic script in a WKWebView |
+| Mac app, engine `WebEditor` (ADR-041) | `web/app/src/host/mac.js` | the same `createEditor()`, bundled by `web/app/scripts/build-mac-editor.mjs` into one classic script in a WKWebView |
 
 A change in `editor.js`, `styler.js`, `commands.js` or `editor.css` changes both hosts. Make a
 change of the look or the behaviour of a text note there, not in a host.
 
-The Mac app also has a native engine, `TextKit2Editor` (ADR-006). Both engines sit behind the protocol `NoteEditor`
-in `app/ChaozEditor/Sources/ChaozEditor/NoteEditor.swift`. Until a decision replaces TextKit 2,
-a change of behaviour in the web editor needs the same change in `TextKit2Editor.swift`,
-`MarkdownStyler.swift` or `MarkdownCommands.swift`, or a note in the record that the Mac app
-does not have it.
+Text notes of the Mac app use `WebEditor` (ADR-041). The rows of the outline keep the native
+engine `TextKit2Editor`. Both sit behind the protocol `NoteEditor` in
+`app/ChaozEditor/Sources/ChaozEditor/NoteEditor.swift`. A feature of a text note is built once,
+in the web editor. A change of the Markdown rules (`styler.js`) still needs the same change in
+`MarkdownStyler.swift`, because the outline rows use it.
 
 ## Files
 
@@ -98,6 +98,15 @@ does not have it.
 - **The page is one classic script** (`format: "iife"`). A module script does not load from a file
   address in WKWebView. The fonts are copied next to it and loaded with `@font-face`, because the
   fonts of the app bundle do not reach the web content process.
+- **Images** load over the scheme `chaoz-att://file/HASH`: `AttachmentScheme` in `WebEditor.swift`
+  reads the file that `attachmentFile` gives. `setImageAddress` in `editor.js` lets a host choose
+  the address; `refreshImages()` loads each image again.
+- **A pasted or dropped file** goes to the app as the message `attach` (bytes in base64). The
+  delegate keeps it and gives the Markdown; `attach` of `createEditor` may return `{ markdown }`.
+- **Find in Note** (the menu sends `performFindPanelAction:`) opens the panel of
+  `@codemirror/search` through `find(view, action)` of `editor.js`.
+- **The page cannot navigate.** The navigation delegate allows only `index.html`, so a dropped
+  link or file does not replace the editor.
 - **Frames.** A page in a window that does not show (`occlusionState`) gets no
   `requestAnimationFrame`. `chaoz.flush()` runs `view.measure()` and the layout at once, and waits
   for a frame only when `document.visibilityState` is `visible`.
@@ -117,13 +126,13 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swift test -c release --package-path app/ChaozEditor --filter "ContractTests|BenchmarkTests"
 CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor \
     --filter "ContractTests|BenchmarkTests|WebEditorNativeTests"
-# WebEditorNativeTests: key events, an input method, Edit › Undo, and a picture of the editor
-# (it prints the path of the PNG), through AppKit and not through the page
+# WebEditorNativeTests: through AppKit, not through the page: key events, an input method,
+# Edit › Undo, images, paste of a file, Find in Note, and a picture of the editor (it prints the
+# path of the PNG)
 
-# The app with the web engine for the note editor (the outline rows keep TextKit 2). Quit the
-# installed app first: both use the same store. The sandbox keeps the defaults of the installed
-# app from the Terminal, so the variable is the way.
-CHAOZ_EDITOR_ENGINE=web swift run -c release --package-path app/Chaoz
+# The app from the package (quit the installed app first: both use the same store). It uses the
+# web engine for notes if the page is built; CHAOZ_EDITOR_ENGINE=textkit takes TextKit 2.
+swift run -c release --package-path app/Chaoz
 ```
 
 Use the toolchain of Xcode (`DEVELOPER_DIR`). With the Command Line Tools, `swift test` cannot find
@@ -139,5 +148,5 @@ the macro plugin of Swift Testing. Run the web engine with `--no-parallel`.
    - something you click or see: `e2e.mjs`.
 3. If you added or renamed a style name, map it in `WebEditor.style(_:)` and `StyleName`.
 4. Run `web/app/test.sh` and the `swift test` commands above with `CHAOZ_EDITOR_ENGINE=web`.
-5. While TextKit 2 is still the default engine of the Mac app, make the same change in the Swift
-   editor, or record in the feature that the Mac app does not have it yet.
+5. If you changed the Markdown rules of `styler.js`, make the same change in
+   `MarkdownStyler.swift` for the outline rows; `AgreementTests` compares the styler with the core.

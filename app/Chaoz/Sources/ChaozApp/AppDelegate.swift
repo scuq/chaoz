@@ -2,13 +2,13 @@ import AppKit
 import ChaozCore
 import ChaozEditor
 
-/// The engine of the note editor. CHAOZ_EDITOR_ENGINE=web (or the default editorEngine=web)
-/// tries the editor of the web client (spike F065); the rows of the
-/// outline keep TextKit 2.
+/// The engine of the note editor: the editor of the web client (ADR-041, F066). The rows of the
+/// outline keep TextKit 2. CHAOZ_EDITOR_ENGINE=textkit (or the default editorEngine=textkit)
+/// takes TextKit 2 for notes too, and so does a build with no page of the editor.
 @MainActor
 private func makeNoteEditor() -> any NoteEditor {
     let choice = ProcessInfo.processInfo.environment["CHAOZ_EDITOR_ENGINE"] ?? UserDefaults.standard.string(forKey: "editorEngine")
-    guard choice == "web" else { return TextKit2Editor() }
+    guard choice != "textkit", WebEditor.isAvailable else { return TextKit2Editor() }
     let editor = WebEditor()
     editor.waits = false
     return editor
@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         list.onSelect = { [weak self] id in self?.show(id) }
         list.thumbnail = { [weak self] hash in self?.attachmentImage(hash) }
         (editor as? TextKit2Editor)?.imageProvider = { [weak self] hash in self?.attachmentImage(hash) }
+        (editor as? WebEditor)?.attachmentFile = { [weak self] hash in
+            self?.store?.attachmentPath(hash: hash).map { URL(fileURLWithPath: $0) }
+        }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
         sidebar.onSelect = { [weak self] _ in
             guard let self else { return }
@@ -1000,6 +1003,7 @@ extension AppDelegate {
 
     func attachmentsArrived() {
         (editor as? TextKit2Editor)?.refreshImages()
+        (editor as? WebEditor)?.refreshImages()
         reloadList(query: list.query)
     }
 }

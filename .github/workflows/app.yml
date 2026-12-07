@@ -37,13 +37,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
+      # The page of the note editor is the editor of the web client (ADR-041).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/app/package-lock.json
       - name: Versions
         run: scripts/version.py check
       - name: Tests
         # The same command as "test" in .project/config. The log goes to a file for the next step.
         run: |
           set -o pipefail
-          (cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && swift test -c release --package-path app/ChaozEditor && swift test --package-path app/Chaoz) 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          (cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && (cd web/app && { [ -d node_modules ] || npm ci; } && node scripts/build-mac-editor.mjs) && swift test -c release --package-path app/ChaozEditor && CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor --filter "ContractTests|WebEditorNativeTests" && swift test --package-path app/Chaoz) 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - name: Failed tests as annotations
         # An annotation shows without a sign-in to GitHub, the log of a step does not.
         if: failure()

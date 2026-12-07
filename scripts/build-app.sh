@@ -16,6 +16,8 @@ VERSION="${VERSION:-$(cat app/Chaoz/VERSION)}"
 BUILD="$(git rev-list --count HEAD)"
 
 scripts/build-swift-core.sh
+# The page of the note editor (ADR-041): the editor of the web client for the WebEditor.
+(cd web/app && { [ -d node_modules ] || npm ci; } && node scripts/build-mac-editor.mjs)
 swift build -c release --package-path app/Chaoz --product Chaoz
 cargo build --release -p chaoz-cli --target aarch64-apple-darwin
 
@@ -26,7 +28,7 @@ cp app/Chaoz/.build/release/Chaoz "$APP/Contents/MacOS/Chaoz"
 cp target/aarch64-apple-darwin/release/chaoz "$APP/Contents/Helpers/chaoz"
 cp app/Chaoz/Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
 cp app/Chaoz/Resources/Chaoz.icns "$APP/Contents/Resources/"
-# The page of the WebEditor of the spike F065: web/app/scripts/build-mac-editor.mjs fills it.
+# The resources of the editor: the page of the WebEditor.
 cp -R app/Chaoz/.build/release/ChaozEditor_ChaozEditor.bundle "$APP/Contents/Resources/"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" app/Chaoz/Bundle/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" > /dev/null
