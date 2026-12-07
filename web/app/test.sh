@@ -12,10 +12,11 @@ if [ "${1:-}" = "--bench" ]; then
 else
     ./build.sh
 fi
-node --test test/gate.test.mjs test/styler.test.mjs test/commands.test.mjs
+node --test test/gate.test.mjs test/styler.test.mjs test/commands.test.mjs test/outline.test.mjs
 node test/e2e.mjs
-# The editor benchmarks of principle 1: a budget that breaks fails the tests.
+# The editor and outline benchmarks of principle 1: a budget that breaks fails the tests.
 node test/bench-editor.mjs
+node test/bench-outline.mjs
 # The sign-in and the sync against a real server, with the command-line tool as a second device.
 # The test builds the server and the command-line tool.
 node test/sync.mjs

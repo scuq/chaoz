@@ -4,7 +4,7 @@
 //! system (OPFS) through a pool of synchronous access handles, so the page thread never touches
 //! the store. One worker of the origin can hold the pool.
 
-use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Search, SearchOptions, Store, TextChange};
+use chaoz_core::{AttachmentFiles, ItemId, NoteFilter, Options, Position, Search, SearchOptions, State, Store, TextChange};
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::collections::HashSet;
 use rsqlite_vfs::VfsFilesManager;
@@ -351,4 +351,164 @@ pub fn maintain() -> Result<(), JsValue> {
 pub fn trash(item: &str) -> Result<(), JsValue> {
     let item = id(item)?;
     with_store(|s| s.delete(item))
+}
+
+fn state_name(s: State) -> &'static str {
+    match s {
+        State::None => "",
+        State::Open => "open",
+        State::Done => "done",
+    }
+}
+
+fn state_of(name: &str) -> State {
+    match name {
+        "open" => State::Open,
+        "done" => State::Done,
+        _ => State::None,
+    }
+}
+
+/// The outline of a note in one call (F058, ADR-038): the note first, then each item below it
+/// depth first in the order of the outline. Each entry is [id, parent, text, state], with the
+/// state "", "open", or "done". The parent of the note is "".
+///
+/// The answer is one JSON text, not an array of arrays: an outline of 10,000 items crosses from
+/// the core to the page as one string, which is about three times faster in a browser.
+#[wasm_bindgen]
+pub fn outline(note: &str) -> Result<String, JsValue> {
+    let note = id(note)?;
+    with_store(|s| {
+        let item = s.get(note)?;
+        let items = s.subtree(note)?;
+        let mut out = String::with_capacity(64 * (items.len() + 1) + item.text.len());
+        out.push('[');
+        entry(&mut out, &note.to_string(), "", &item.text, item.state);
+        for (i, p, text, state) in &items {
+            out.push(',');
+            entry(&mut out, &i.to_string(), &p.to_string(), text, *state);
+        }
+        out.push(']');
+        Ok(out)
+    })
+}
+
+fn entry(out: &mut String, id: &str, parent: &str, text: &str, state: State) {
+    out.push_str("[\"");
+    out.push_str(id);
+    out.push_str("\",\"");
+    out.push_str(parent);
+    out.push_str("\",");
+    json_string(out, text);
+    out.push_str(",\"");
+    out.push_str(state_name(state));
+    out.push_str("\"]");
+}
+
+/// A JSON string with the quotes.
+fn json_string(out: &mut String, s: &str) {
+    use std::fmt::Write;
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// The position of a step of `outline_edit`: "first", "last", "after", or "before" the item
+/// `at`. `at` is an id, or "$n" for the item that the step n made.
+fn position(kind: &str, at: &str, made: &[ItemId]) -> Result<Position, JsValue> {
+    let at = made_or_id(at, made)?;
+    Ok(match kind {
+        "first" => Position::FirstIn(at),
+        "last" => Position::LastIn(at),
+        "after" => Position::After(at),
+        "before" => Position::Before(at),
+        _ => return Err(err("not a position")),
+    })
+}
+
+fn made_or_id(text: &str, made: &[ItemId]) -> Result<ItemId, JsValue> {
+    match text.strip_prefix('$') {
+        Some(n) => n.parse::<usize>().ok().and_then(|n| made.get(n).copied()).ok_or_else(|| err("no such step")),
+        None => id(text),
+    }
+}
+
+fn arg(step: &Array, i: u32) -> String {
+    step.get(i).as_string().unwrap_or_default()
+}
+
+/// Changes an outline with a list of steps in one batch of the store (F058, ADR-038), so that
+/// one command of the outline is one call. Gives the ids of the items that the steps made, in
+/// their order; a step refers to the n-th of them as "$n". The steps:
+/// - ["create", position, at, text, state]
+/// - ["move", item, position, at]
+/// - ["trash", item], ["restore", item]
+/// - ["state", item, state]
+/// - ["splice", item, at, delete, insert] in UTF-16 units, ["text", item, text]
+///
+/// If a step fails, no step stays.
+#[wasm_bindgen]
+pub fn outline_edit(steps: Array) -> Result<Array, JsValue> {
+    let store = store()?;
+    let mut s = store.lock().unwrap_or_else(|e| e.into_inner());
+    let mut made: Vec<ItemId> = Vec::new();
+    let mut failed: Option<JsValue> = None;
+    let done = s.batch(|s| {
+        for step in steps.iter() {
+            let step: Array = step.into();
+            let r: Result<(), JsValue> = (|| {
+                match arg(&step, 0).as_str() {
+                    "create" => {
+                        let pos = position(&arg(&step, 1), &arg(&step, 2), &made)?;
+                        let new = s.create(pos, &arg(&step, 3)).map_err(err)?;
+                        let state = state_of(&arg(&step, 4));
+                        if state != State::None {
+                            s.set_state(new, state).map_err(err)?;
+                        }
+                        made.push(new);
+                    }
+                    "move" => {
+                        let item = made_or_id(&arg(&step, 1), &made)?;
+                        let pos = position(&arg(&step, 2), &arg(&step, 3), &made)?;
+                        s.move_to(item, pos).map_err(err)?;
+                    }
+                    "trash" => s.delete(made_or_id(&arg(&step, 1), &made)?).map_err(err)?,
+                    "restore" => s.restore(made_or_id(&arg(&step, 1), &made)?).map_err(err)?,
+                    "state" => s.set_state(made_or_id(&arg(&step, 1), &made)?, state_of(&arg(&step, 2))).map_err(err)?,
+                    "splice" => {
+                        let item = made_or_id(&arg(&step, 1), &made)?;
+                        let at = step.get(2).as_f64().unwrap_or(0.0) as usize;
+                        let delete = step.get(3).as_f64().unwrap_or(0.0) as usize;
+                        s.save_text(item, TextChange::Splice { at, delete, insert: &arg(&step, 4) }).map_err(err)?;
+                    }
+                    "text" => s.save_text(made_or_id(&arg(&step, 1), &made)?, TextChange::Replace(&arg(&step, 2))).map_err(err)?,
+                    _ => return Err(err("not a step")),
+                }
+                Ok(())
+            })();
+            if let Err(e) = r {
+                failed = Some(e);
+                // The batch rolls back.
+                return Err(chaoz_core::Error::Position("a step of the outline failed"));
+            }
+        }
+        Ok(())
+    });
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    done.map_err(err)?;
+    Ok(made.into_iter().map(|i| JsValue::from(i.to_string())).collect())
 }

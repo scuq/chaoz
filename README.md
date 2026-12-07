@@ -6,7 +6,7 @@
 
 chaoz is a notepad and an outliner for macOS on one fast store, with a command-line tool, a server, and a web client.
 The notepad, the outliner, the command-line tool, and the server (sync, sharing, versions, and MCP endpoints for AI agents) work.
-The web client under `/app` has the note list and the editor on its own store, and syncs with the server.
+The web client under `/app` has the note list, the editor, and the outline on its own store, and syncs with the server.
 Build the core and the app as Build and test says, then run the app.
 
 ## Description

@@ -2,12 +2,14 @@
   // One note in the editor (F053), with the font and the line width of the editor of the app.
   import { untrack } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
+  import OutlineView from "./OutlineView.svelte";
 
-  /// `note` is { id, text, at } or null. `remote` is { text } when the store got a different
+  /// `note` is { id, text, at }, { id, outline } for a note with items (F058), or null. `remote` is { text } when the store got a different
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
   /// user and a function for the full text.
   /// `meta` is { readOnly, share } of the note: who shares it and the role of the user (F057).
-  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, saved, onedit, attach, onhide, onshare, onhistory, onback } = $props();
+  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {} } = $props();
+  let outlineView = $state(null);
 
   /// The line of the header for a note that users share.
   let shareLine = $derived.by(() => {
@@ -21,7 +23,7 @@
 
   // A new editor for each note. Only the id and the place start it, not each change.
   $effect(() => {
-    const opened = note && { id: note.id, text: note.text, at: note.at, length: note.length, focus: note.focus };
+    const opened = note && !note.outline && { id: note.id, text: note.text, at: note.at, length: note.length, focus: note.focus };
     if (!host || !opened) return;
     const mine = createEditor({
       parent: host,
@@ -61,11 +63,15 @@
   });
 
   /// The text of the editor now, and the editor for the tests.
-  export const text = () => editor?.text() ?? "";
-  export const focus = () => editor?.focus();
-  export const view = () => editor?.view;
-  /// Runs a command of the editor on the note that is open.
-  export const command = (name) => editor && runCommand(editor.view, name);
+  export const text = () => (note?.outline ? note.outline.noteText : (editor?.text() ?? ""));
+  export const focus = () => (note?.outline ? outlineView?.focus() : editor?.focus());
+  export const view = () => (note?.outline ? outlineView?.editorView() : editor?.view);
+  /// Runs a command of the editor on the note that is open, or on the row in the edit.
+  export const command = (name) => (note?.outline ? outlineView?.command(name) : editor && runCommand(editor.view, name));
+  /// A new copy of the outline from the store: the outline keeps its state (F058).
+  export const reloadOutline = (next) => outlineView?.reload(next);
+  /// The outline that shows, or null.
+  export const outline = () => (note?.outline ? outlineView : null);
 </script>
 
 <article class="note">
@@ -82,6 +88,11 @@
         <button class="option" onclick={onshare}>Share</button>
         <button class="option" onclick={onhistory}>History</button>
       {/if}
+      {#if !meta.readOnly}
+        <button class="option" title="Make the note {note.outline ? 'a text note' : 'an outline'} (Alt+O)" onclick={onconvert}>
+          {note.outline ? "Outline" : "Text"}
+        </button>
+      {/if}
       {#if saved === "not saved"}
         <span class="unsaved" role="alert">Not saved</span>
       {/if}
@@ -90,7 +101,11 @@
       </button>
     {/if}
   </header>
-  {#if note}
+  {#if note?.outline}
+    {#key note.id}
+      <OutlineView bind:this={outlineView} model={note.outline} {hide} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} />
+    {/key}
+  {:else if note}
     <div class="editor" bind:this={host}></div>
   {:else}
     <p class="none">No note selected</p>

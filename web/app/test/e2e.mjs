@@ -360,9 +360,9 @@ for (const name of names) {
     assert.equal(await page.evaluate(() => chaoz.text()), typed);
     await page.reload();
     await ready(page);
-    assert.equal(await page.locator(".note .option").textContent().then((t) => t.trim()), "Markdown hidden");
+    assert.equal(await page.locator(".note .option[aria-pressed]").textContent().then((t) => t.trim()), "Markdown hidden");
     await page.keyboard.press("Alt+h");
-    await page.waitForFunction(() => document.querySelector(".note .option")?.textContent.trim() === "Markdown shown");
+    await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() === "Markdown shown");
     step("Alt+H hides the Markdown characters outside the line of the cursor, the text stays the same, and the option stays after a reload");
 
     // A pasted image becomes an attachment, and its address goes into the text.
@@ -508,6 +508,118 @@ for (const name of names) {
     await page.waitForFunction((n) => chaoz.count() === n, before);
     step("a new note that stays empty is used again for the next new note, and goes to the trash when the user leaves it");
 
+    // The outline (F058): Alt+O makes a note an outline, and the keys of the app (ADR-020).
+    const packing = await page.evaluate(async () => {
+      const id = await chaoz.call("create", "Packing\n- shirts\n- socks\n  - wool");
+      await chaoz.refresh();
+      await chaoz.select(id);
+      return id;
+    });
+    const outline = () => page.evaluate(() => chaoz.outline());
+    const lines = async () => (await outline())?.lines;
+    const settle = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0))));
+    const keys = async (...list) => {
+      for (const k of list) {
+        await page.keyboard.press(k);
+        await settle();
+      }
+    };
+    await page.keyboard.press("Alt+o");
+    await page.waitForFunction(() => chaoz.outline()?.lines.length === 3);
+    assert.deepEqual(await outline(), { title: "Packing", lines: ["shirts", "socks", "  wool"], selected: ["shirts"], editing: null, drawn: 4, rows: 4 });
+    assert.equal(await page.locator(".outline [role=treeitem]").count(), 4);
+    assert.equal((await page.locator('.outline [aria-level="3"]').textContent()).trim(), "wool");
+    // Return adds an item below and edits it, Return in it adds the next one, Escape ends.
+    await keys("Enter");
+    await page.keyboard.type("shoes");
+    await keys("Enter");
+    await page.keyboard.type("hat");
+    await keys("Escape");
+    assert.deepEqual(await outline().then((o) => [o.lines, o.selected, o.editing]), [["shirts", "shoes", "hat", "socks", "  wool"], ["hat"], null]);
+    // Tab indents, Cmd+Shift+Up moves one step into the end of the item above, Space marks done.
+    await keys("Tab");
+    assert.deepEqual(await lines(), ["shirts", "shoes", "  hat", "socks", "  wool"]);
+    await keys("ControlOrMeta+Shift+ArrowUp");
+    assert.deepEqual(await lines(), ["shirts", "  hat", "shoes", "socks", "  wool"]);
+    await keys("Space");
+    assert.deepEqual(await lines(), ["shirts", "  [done] hat", "shoes", "socks", "  wool"]);
+    assert.equal(await page.locator(".outline .orow.done").count(), 1);
+    // Alt+Return splits the text in the edit, Backspace at the start merges it again.
+    await keys("ArrowDown", "F2", "ArrowLeft", "ArrowLeft", "Alt+Enter");
+    assert.deepEqual(await outline().then((o) => [o.lines, o.editing]), [["shirts", "  [done] hat", "sho", "es", "socks", "  wool"], "es"]);
+    await keys("Backspace");
+    assert.deepEqual(await outline().then((o) => [o.lines, o.editing]), [["shirts", "  [done] hat", "shoes", "socks", "  wool"], "shoes"]);
+    // Up at the first line of the text goes into the row above; Shift+Tab outdents in the edit.
+    await keys("ArrowUp");
+    assert.equal((await outline()).editing, "hat");
+    await keys("Shift+Tab", "Escape");
+    assert.deepEqual(await outline().then((o) => [o.lines, o.selected]), [["shirts", "[done] hat", "shoes", "socks", "  wool"], ["hat"]]);
+    // Return or Escape in an empty added item removes it. Delete moves the item to the trash.
+    await keys("Shift+Enter", "Escape");
+    assert.deepEqual(await outline().then((o) => [o.lines, o.selected]), [["shirts", "[done] hat", "shoes", "socks", "  wool"], ["hat"]]);
+    await keys("Delete");
+    assert.deepEqual(await outline().then((o) => [o.lines, o.selected]), [["shirts", "shoes", "socks", "  wool"], ["shoes"]]);
+    // Left collapses a branch, Right expands it; a click on the triangle too.
+    await keys("ArrowDown", "ArrowLeft");
+    assert.equal((await outline()).rows, 4);
+    await keys("ArrowRight");
+    await page.locator(".outline .fold").click();
+    assert.equal((await outline()).rows, 4);
+    await page.locator(".outline .fold").click();
+    // A double-click edits the item at the place of the click.
+    await page.locator(".outline .orow", { hasText: "wool" }).dblclick();
+    await page.waitForFunction(() => chaoz.outline().editing === "wool");
+    await page.keyboard.press("End");
+    await page.keyboard.type(" socks");
+    await keys("Escape");
+    // The title row: its text is the first line of the note.
+    await keys("Home", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "F2");
+    assert.equal((await outline()).editing, "title");
+    await page.keyboard.type(" list");
+    await keys("Escape");
+    await page.evaluate(() => chaoz.idle());
+    const expected = ["shirts", "shoes", "socks", "  wool socks"];
+    const storedOutline = async (p, id) =>
+      p.evaluate(async (id) => {
+        const rows = JSON.parse(await chaoz.call("outline", id));
+        const kids = new Map();
+        for (const r of rows.slice(1)) kids.set(r[1], [...(kids.get(r[1]) ?? []), r]);
+        const out = [];
+        const walk = (p, d) => (kids.get(p) ?? []).forEach((r) => (out.push(`${"  ".repeat(d)}${r[3] ? `[${r[3]}] ` : ""}${r[2]}`), walk(r[0], d + 1)));
+        walk(id, 0);
+        return { title: rows[0][2], lines: out };
+      }, id);
+    await page.waitForFunction(() => document.querySelector(".outline .orow.title")?.textContent.trim() === "Packing list");
+    assert.deepEqual(await storedOutline(page, packing), { title: "Packing list", lines: expected });
+    // The list shows the new title soon after the change.
+    await page.waitForFunction(() => document.querySelector(".list li strong")?.textContent === "Packing list");
+    step("an outline: Alt+O makes it, Return adds items, Tab and Shift+Tab, a move, done, split and merge, Up across rows, delete, collapse, a double-click edits, and the store has each change");
+
+    // A second tab shows the outline and hears of its changes; the edit of the first tab stays.
+    const outlineTab = await open();
+    await outlineTab.evaluate((id) => chaoz.select(id), packing);
+    await outlineTab.waitForFunction(() => chaoz.outline()?.lines.length === 4);
+    await keys("ArrowDown", "F2");
+    await outlineTab.keyboard.press("ArrowDown");
+    await outlineTab.keyboard.press("Tab");
+    await outlineTab.evaluate(() => chaoz.idle());
+    await page.waitForFunction(() => chaoz.outline().lines[1] === "  shoes");
+    assert.equal((await outline()).editing, "shirts");
+    await page.keyboard.type("!");
+    await keys("Escape");
+    await page.evaluate(() => chaoz.idle());
+    await outlineTab.waitForFunction(() => chaoz.outline().lines[0] === "shirts!");
+    await outlineTab.close();
+    // Alt+O makes the outline a text note again, with the items as a Markdown list.
+    await keys("Alt+o");
+    await page.waitForFunction(() => !chaoz.outline() && chaoz.text().includes("- shirts!"));
+    assert.equal(await page.evaluate(() => chaoz.text()), "Packing list\n\n- shirts!\n  - shoes\n- socks\n  - wool socks\n");
+    await keys("Alt+o");
+    await page.waitForFunction(() => chaoz.outline()?.lines.length === 4);
+    assert.deepEqual(await storedOutline(page, packing), { title: "Packing list", lines: ["shirts!", "  shoes", "socks", "  wool socks"] });
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    step("a second tab shows the changes of the outline, the edit of the first tab stays, and Alt+O makes the outline a text note and back");
+
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
     assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".note").isVisible()));
@@ -524,7 +636,7 @@ for (const name of names) {
 
     await page.reload();
     const again = await ready(page);
-    const all = ["Shopping", "Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
+    const all = ["Packing list", "Shopping", "Fresh note", "A note with an image", "After the change of the owner", "From the second tab", "Trip to Lisbon", "Groceries", "Reading list"];
     assert.deepEqual(await titles(page), all);
     step(`the notes are there after a reload, page ready after ${again.page_ms.toFixed(0)} ms`);
 
@@ -548,7 +660,7 @@ for (const name of names) {
     step("no error and no file that the content security policy refuses");
   } catch (e) {
     failed++;
-    console.log(`  FAILED  ${e.message.split("\n").slice(0, 6).join("\n          ")}`);
+    console.log(`  FAILED  ${e.message.split("\n").slice(0, 30).join("\n          ")}`);
     for (const p of problems) console.log(`          ${p}`);
     // What the page shows, to find the step that failed.
     for (const p of ctx.pages()) console.log(`          page: ${JSON.stringify(await p.evaluate(() => document.body?.innerText.slice(0, 200)).catch(() => ""))}`);

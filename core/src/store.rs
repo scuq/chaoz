@@ -622,30 +622,50 @@ impl Store {
     }
 
     /// Each item below `id`, depth first in the order of the outline, with its parent and its text.
-    /// One call for the outline of a note (F018); one indexed query for each item.
+    /// One call for the outline of a note (F018). One recursive query gives the items with the
+    /// children of each parent in their order; the walk puts each branch after its item. An
+    /// outline of 10,000 items takes about 15 ms in a browser, against 120 ms with one query for
+    /// each item (F058).
     pub fn subtree(&self, id: ItemId) -> Result<Vec<(ItemId, ItemId, String, State)>> {
         let mut st = self.db.prepare_cached(
-            "SELECT id, (SELECT group_concat(text, '' ORDER BY ord) FROM chunks WHERE item=items.rowid), state
-             FROM items WHERE parent=?1 ORDER BY key, id",
+            "WITH RECURSIVE t(id) AS (
+                 SELECT id FROM items WHERE parent=?1
+                 UNION ALL SELECT i.id FROM items i JOIN t ON i.parent=t.id
+             )
+             SELECT i.id, i.parent, (SELECT group_concat(text, '' ORDER BY ord) FROM chunks WHERE item=i.rowid), i.state
+             FROM t JOIN items i ON i.id=t.id ORDER BY i.parent, i.key, i.id",
         )?;
-        let mut out = Vec::new();
-        let mut stack = vec![id];
-        // The children of each item come right after it: walk with a stack in reverse order.
-        let mut pending: Vec<(ItemId, ItemId, String, State)> = Vec::new();
-        while let Some(parent) = stack.pop() {
-            if parent != id {
-                let entry = pending.pop().expect("an entry for each item on the stack");
-                debug_assert_eq!(entry.0, parent);
-                out.push(entry);
+        let all = st
+            .query_map([id], |r| {
+                Ok((
+                    r.get::<_, ItemId>(0)?,
+                    r.get::<_, ItemId>(1)?,
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    State::from_i64(r.get(3)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // The children of each parent are one run of `all`, in their order.
+        let mut runs: HashMap<ItemId, (usize, usize)> = HashMap::new();
+        for (i, e) in all.iter().enumerate() {
+            runs.entry(e.1).and_modify(|r| r.1 = i + 1).or_insert((i, i + 1));
+        }
+        let mut slots: Vec<Option<(ItemId, ItemId, String, State)>> = all.into_iter().map(Some).collect();
+        let mut out = Vec::with_capacity(slots.len());
+        // A stack of the runs that the walk is in, with the next index of each.
+        let mut stack: Vec<(usize, usize)> = runs.get(&id).copied().into_iter().collect();
+        while let Some(top) = stack.last_mut() {
+            if top.0 == top.1 {
+                stack.pop();
+                continue;
             }
-            let kids = st
-                .query_map([parent], |r| {
-                    Ok((r.get::<_, ItemId>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default(), State::from_i64(r.get(2)?)))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (k, t, state) in kids.into_iter().rev() {
-                stack.push(k);
-                pending.push((k, parent, t, state));
+            let i = top.0;
+            top.0 += 1;
+            let e = slots[i].take().expect("each item once");
+            let kids = runs.get(&e.0).copied();
+            out.push(e);
+            if let Some(r) = kids {
+                stack.push(r);
             }
         }
         Ok(out)

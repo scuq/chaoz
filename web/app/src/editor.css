@@ -99,3 +99,23 @@
   font-weight: 600;
   background: var(--editor-pill);
 }
+
+/* The editor of a row of the outline (F058): the size of its text, with none of the space and
+   the line width of the note editor. */
+#app .outline .text.editing .cm-editor {
+  height: auto;
+  background: transparent;
+}
+#app .outline .text.editing .cm-editor .cm-scroller {
+  font: inherit;
+  line-height: inherit;
+  overflow: visible;
+}
+#app .outline .text.editing .cm-editor .cm-content {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+#app .outline .text.editing .cm-editor .cm-line {
+  padding: 0;
+}

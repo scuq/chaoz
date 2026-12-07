@@ -335,6 +335,37 @@ for (const name of names) {
       await page.waitForFunction(() => document.querySelector(".note header .shared")?.textContent.trim() === "Shared with 1 user", null, { timeout: 15000 });
       step("the owner shares a note read-only through the dialog: the member sees who shares it and cannot change the text");
 
+      // An outline that alice shares read-only (F058): bob sees it and changes nothing, and the
+      // changes of alice come to him.
+      const trip = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Trip");
+        await chaoz.call("outlineEdit", [["create", "last", id, "tickets", ""], ["create", "last", id, "hotel", ""], ["create", "last", "$1", "two nights", ""]]);
+        await chaoz.refresh();
+        await chaoz.select(id);
+        return id;
+      });
+      // The server has the note after a sync, then alice shares it.
+      await synced(page);
+      await page.evaluate((id) => chaoz.call("share", id, "bob", "read"), trip);
+      await bob.waitForFunction(() => chaoz.rows().includes("Trip"), null, { timeout: 15000 });
+      await bob.locator(".list li", { hasText: "Trip" }).click();
+      await bob.waitForFunction(() => chaoz.outline()?.lines.length === 3 && chaoz.meta().readOnly, null, { timeout: 15000 });
+      for (const k of ["Enter", "Tab", "Delete", "F2", "Space", "Alt+o"]) await bob.keyboard.press(k);
+      await bob.locator(".outline .orow", { hasText: "hotel" }).dblclick();
+      await bob.keyboard.type("x");
+      assert.deepEqual(await bob.evaluate(() => [chaoz.outline().lines, chaoz.outline().editing]), [["tickets", "hotel", "  two nights"], null]);
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("passport");
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => chaoz.idle());
+      await synced(page);
+      await bob.waitForFunction(() => chaoz.outline()?.lines.join("|") === "tickets|passport|hotel|  two nights", null, { timeout: 15000 });
+      // The next steps work on the note Plan.
+      await page.evaluate((id) => chaoz.select(id), plan);
+      await bob.locator(".list li", { hasText: "Plan" }).click();
+      await bob.waitForFunction(() => chaoz.text().startsWith("# Plan"));
+      step("an outline that the owner shares read-only: the member sees it, no key changes it, and a new item of the owner comes to the member");
+
       // Alice saves a version, makes bob an editor, and bob edits.
       await page.locator(".note header button", { hasText: "History" }).click();
       const history = page.locator("dialog.history");

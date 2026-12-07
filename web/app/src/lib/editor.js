@@ -8,7 +8,7 @@
 // - An image of an attachment shows under its line.
 // - Each change of the user goes to `onchange` as splices in UTF-16 units, as the core takes them.
 
-import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { style, fences, inFence, isFence, runs } from "./styler.js";
@@ -378,7 +378,9 @@ const tableDecorations = EditorView.decorations.compute([tableField, "selection"
 /// - `readOnly`: the user cannot change the text.
 /// - `onchange(changes)`: the changes of the user, [{ at, delete, insert }], to apply in order.
 /// - `attach(bytes)`: keeps a pasted or dropped file and gives { hash, mime }.
-export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null }) {
+/// - `keys`: key bindings of CodeMirror before all others, such as the keys of a row of the
+///   outline (F058). `label`: the name of the text for a screen reader.
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note" }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -429,13 +431,14 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
         tableField,
         tableDecorations,
         history(),
+        Prec.highest(keymap.of(keys)),
         commandKeys,
         hideCompartment.of(hideExtensions(hide)),
         // A note that a different user shares read-only: the user reads, selects, and copies.
         readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ "aria-label": "Note", spellcheck: "true", autocapitalize: "sentences" }),
+        EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true", autocapitalize: "sentences" }),
         files,
         listener,
       ],

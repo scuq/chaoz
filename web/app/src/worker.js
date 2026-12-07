@@ -40,6 +40,14 @@ const api = {
   },
   attachment: (hash) => core.attachment(hash),
   trash: (id) => core.trash(id),
+  /// The outline of a note (F058) as JSON: [id, parent, text, state], the note first.
+  outline: (id) => core.outline(id),
+  /// The steps of one command of the outline, in one batch. Gives the ids of the new items.
+  outlineEdit(steps) {
+    const ids = core.outline_edit(steps);
+    rest();
+    return ids;
+  },
   /// The sign-in of the page, and the state of the sync for a tab that starts.
   signIn: (account, access) => sync.signIn(account, access),
   signOut: (removeNotes) => sync.signOut(removeNotes),
@@ -95,7 +103,7 @@ try {
 
 let queue = Promise.resolve();
 // The calls that change the store on this device.
-const LOCAL = new Set(["create", "attach", "save", "setText", "trash"]);
+const LOCAL = new Set(["create", "attach", "save", "setText", "trash", "outlineEdit"]);
 
 // The index work of the core waits until the user pauses for two seconds (ADR-013).
 let resting = 0;

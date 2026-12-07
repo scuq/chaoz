@@ -4,6 +4,7 @@
   import { start, call, stop } from "./lib/store.js";
   import { allowed, guide } from "./lib/gate.js";
   import { saver } from "./lib/saver.js";
+  import { Outline } from "./lib/outline.js";
   import { measureKeys } from "./lib/editor.js";
   import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
   import Account from "./Account.svelte";
@@ -33,6 +34,7 @@
   let palette = $state(false);
   let selected = $state(null);
   // The note in the editor: { id, text, at }. The text is that of the moment the note opened.
+  // A note with items is { id, outline }, with the copy of its outline (F058).
   let note = $state(null);
   // A different text of this note from a different tab.
   let remote = $state(null);
@@ -47,6 +49,11 @@
   // On a narrow screen one part shows at a time.
   let part = $state("list"); // sidebar, list, note
   const save = saver(call, (s) => (saved = s));
+  /// The steps of one command of an outline go to the store in one call.
+  const outlineEdit = (steps) => call("outlineEdit", steps);
+  /// The outline of a note: [id, parent, text, state], the note first. The worker gives it as one
+  /// JSON text, which crosses to the page faster than many arrays.
+  const outlineRows = async (id) => JSON.parse(await call("outline", id));
   // The state of the sync, from the worker.
   let sync = $state({ signedIn: false, user: "", phase: "off", step: "", done: 0, of: 0, pending: false, full: false, waiting: [], usage: null, last: 0, problem: "" });
   let accountProblem = $state("");
@@ -114,7 +121,9 @@
     selected = id;
     remote = null;
     meta = id ? await noteMeta(id) : { readOnly: false, share: null };
-    note = id ? { id, text: await call("text", id), at, length, focus: show } : null;
+    // A note with items is an outline, a note without items a text note (ADR-023).
+    const rows = id ? await outlineRows(id) : null;
+    note = !id ? null : rows.length > 1 ? { id, outline: new Outline(rows, outlineEdit), focus: show } : { id, text: rows[0][2], at, length, focus: show };
     if (show && id) part = "note";
     // The attachments that the device does not have, also those over 16 MB, come now.
     if (id && sync.signedIn) {
@@ -194,9 +203,56 @@
     if (note && selected === note.id) {
       // The note can be gone: the user left it, or its owner ended the share.
       if (!ids.includes(note.id) && !(found ?? []).some((r) => r.id === note.id)) return select(ids[0] ?? null, false);
-      remote = { text: await call("text", note.id) };
       meta = await noteMeta(note.id);
+      if (note.outline) {
+        const m = note.outline;
+        await m.idle();
+        const rows = await outlineRows(note.id);
+        if (note?.outline !== m) return;
+        if (rows.length < 2) return select(note.id, false);
+        if (!m.same(rows)) reloadOutline(rows);
+        return;
+      }
+      const rows = await outlineRows(note.id);
+      // A different device made the note an outline.
+      if (rows.length > 1) return select(note.id, false);
+      remote = { text: rows[0][2] };
     }
+  }
+
+  /// A new copy of the outline from the store, which the view takes with its state.
+  function reloadOutline(rows) {
+    const next = new Outline(rows, outlineEdit);
+    noteView?.reloadOutline(next);
+    note.outline = next;
+  }
+
+  /// The store refused a command of the outline: the outline shows the store again.
+  async function outlineFailed(e) {
+    notice = `The outline did not change: ${e?.message ?? e}`;
+    if (note?.outline) reloadOutline(await outlineRows(note.id));
+  }
+
+  /// A text note becomes an outline, and an outline a text note (ADR-023).
+  async function convert() {
+    if (!note || meta.readOnly) return;
+    const id = note.id;
+    if (note.outline) {
+      const m = note.outline;
+      const text = m.itemsToText();
+      await m.idle();
+      note = { id, text, at: 0, length: 0, focus: true };
+    } else {
+      await save.idle();
+      const m = new Outline(await outlineRows(id), outlineEdit);
+      m.onfail = outlineFailed;
+      const made = m.linesToItems();
+      // A note of one line gets an empty first item to type in.
+      if (!made.length) m.add("child", m.note);
+      note = { id, outline: m, focus: made.length ? true : "edit" };
+    }
+    fresh.delete(id);
+    listSoon();
   }
 
   function toggleHide() {
@@ -222,6 +278,7 @@
     { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },
     { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
     { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
+    ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
     ...(note
       ? [
           format("Bold", "bold", cmd("B"), "KeyB", "cmd"),
@@ -325,10 +382,15 @@
         commands: () => commands.map((c) => ({ title: c.title, key: c.key ?? "" })),
         text: () => noteView?.text() ?? "",
         view: () => noteView?.view(),
-        idle: () => save.idle(),
+        // The saves of the editor and the steps of the outline.
+        idle: () => Promise.all([save.idle(), note?.outline?.idle()]),
         select,
         sync: () => $state.snapshot(sync),
         meta: () => $state.snapshot(meta),
+        /// The outline that shows: its lines, the selection, and the edit; and the times of its
+        /// commands.
+        outline: () => noteView?.outline()?.snapshot() ?? null,
+        outlineTimes: () => noteView?.outline()?.takeTimes() ?? [],
         notice: () => notice,
         measureKeys: () => measureKeys(noteView.view()),
         /// Opens a note at an offset: the time until the editor is there, and until its frame.
@@ -381,6 +443,9 @@
       onedit={edited}
       attach={(bytes) => call("attach", bytes)}
       onhide={toggleHide}
+      onconvert={convert}
+      onoutline={listSoon}
+      onfail={outlineFailed}
       onback={() => (part = "list")}
     />
   </div>
