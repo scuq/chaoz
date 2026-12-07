@@ -2,6 +2,18 @@ import AppKit
 import ChaozCore
 import ChaozEditor
 
+/// The engine of the note editor. `defaults write at.73c.chaoz editorEngine web` or
+/// CHAOZ_EDITOR_ENGINE=web tries the editor of the web client (spike F065); the rows of the
+/// outline keep TextKit 2.
+@MainActor
+private func makeNoteEditor() -> any NoteEditor {
+    let choice = ProcessInfo.processInfo.environment["CHAOZ_EDITOR_ENGINE"] ?? UserDefaults.standard.string(forKey: "editorEngine")
+    guard choice == "web" else { return TextKit2Editor() }
+    let editor = WebEditor()
+    editor.waits = false
+    return editor
+}
+
 /// The window: the sidebar with filters and tags, the list of notes, and the editor. Each change is saved in
 /// the background; there is no save command (principle 2).
 @MainActor
@@ -10,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// Saves and index work run here, in order, never on the main thread.
     private let queue = DispatchQueue(label: "chaoz.store")
     private var window: NSWindow!
-    fileprivate let editor = TextKit2Editor()
+    fileprivate let editor: any NoteEditor = makeNoteEditor()
     private let list = NoteList()
     private let sidebar = Sidebar()
     private var split: NSSplitViewController!
@@ -70,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         }
         list.onSelect = { [weak self] id in self?.show(id) }
         list.thumbnail = { [weak self] hash in self?.attachmentImage(hash) }
-        editor.imageProvider = { [weak self] hash in self?.attachmentImage(hash) }
+        (editor as? TextKit2Editor)?.imageProvider = { [weak self] hash in self?.attachmentImage(hash) }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
         sidebar.onSelect = { [weak self] _ in
             guard let self else { return }
@@ -439,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
 
     /// The editor of the Format commands: the row with the cursor in the outline.
-    private var formatEditor: TextKit2Editor? { visibleOutliner == nil ? editor : visibleOutliner?.focusedEditor }
+    private var formatEditor: (any NoteEditor)? { visibleOutliner == nil ? editor : visibleOutliner?.focusedEditor }
 
     /// The notes of the palette: the newest for an empty query, else the core search.
     private func paletteNotes(_ query: String) -> [PaletteModel.Note] {
@@ -987,7 +999,7 @@ extension AppDelegate {
     }
 
     func attachmentsArrived() {
-        editor.refreshImages()
+        (editor as? TextKit2Editor)?.refreshImages()
         reloadList(query: list.query)
     }
 }

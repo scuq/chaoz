@@ -1,0 +1,36 @@
+---
+id: F065
+title: Spike: the CodeMirror editor of the web client as the editor engine of the Mac app
+status: in_progress
+phase: P01
+tags: [editor, app, spike]
+decisions: [ADR-006, ADR-014, ADR-010]
+files: [app/ChaozEditor/Sources/ChaozEditor/WebEditor.swift, app/ChaozEditor/Sources/ChaozEditor/WebEditor/, app/ChaozEditor/Package.swift, app/ChaozEditor/Tests/ChaozEditorTests/, web/app/src/host/mac.js, web/app/src/lib/editor.js, web/app/scripts/build-mac-editor.mjs, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, scripts/build-app.sh, .claude/skills/codemirror-editor/SKILL.md]
+---
+
+## Goal
+Find out with numbers if the editor of the web client (CodeMirror 6 in a WKWebView) can replace TextKit 2 as the editor engine of text notes in the Mac app, so that a feature of a text note (task boxes, code blocks) is built once for both clients. The engine sits behind the protocol NoteEditor (ADR-006) and must pass its tests and benchmarks.
+
+## Requirements
+- A second engine WebEditor behind NoteEditor, with the page web/app/src/host/mac.js that uses createEditor of web/app/src/lib/editor.js, built by web/app/scripts/build-mac-editor.mjs.
+- The tests of the protocol (ContractTests) and the benchmarks of principle 1 (BenchmarkTests) run on either engine: CHAOZ_EDITOR_ENGINE=web.
+- The app can use it for the note editor: defaults write at.73c.chaoz editorEngine web. The rows of the outline keep TextKit 2.
+- The skill .claude/skills/codemirror-editor describes the setup of the editor and the bridge.
+- The owner checks by hand in the app: input methods (for example Japanese), dictation, the spelling check, Writing Tools, VoiceOver, Services, and Edit › Undo.
+- Not in the spike: attachments and images in WebEditor, an editor for each outline row.
+
+Results on 2026-12-07, reference Mac (macOS 27.2), release build, the note of 100,000 words of BenchmarkTests, through the protocol and the bridge:
+- Open at the start: TextKit 2 median 7.9 ms, p99 27.5 ms; WebEditor median 13.8 ms, p99 19.2 ms (budget 50 ms).
+- Open in the middle: TextKit 2 median 16.4 ms, p99 21.5 ms; WebEditor median 17.5 ms, p99 34.5 ms.
+- A key in a paragraph of 2,000 words: TextKit 2 median 15.1 ms, p99 16.2 to 17.9 ms, which breaks the budget of 16 ms also without this change; WebEditor median 2.7 ms, p99 9.4 ms.
+- WebKit of Playwright (bench-editor.mjs, real key events): open 18 to 25 ms, a key 3 to 4 ms, the same with hidden Markdown.
+- A cold WebEditor (a new WKWebView until the page is ready) costs 100 to 250 ms: the app must make it early and keep it.
+- ContractTests: all 8 pass on WebEditor. manySmallEditorsCanBeOpenAtOnce is off for WebEditor: one WKWebView for each outline row is too heavy.
+
+Findings:
+- WKWebView answers on the main queue. A synchronous call from a block of the main queue (a Task on the main actor) never gets its answer. The tests run their bodies from a run-loop block; the app uses WebEditor with waits = false. A real switch needs a NoteEditor protocol that does not wait.
+- A window that does not show gets no animation frames, so the benchmarks measure the work and the layout before the frame, as the web benchmarks do.
+- The fonts of the app bundle do not reach the web content process: the page loads them with @font-face.
+- The Swift styler and commands go away only if the outline rows also move into the web view; else they stay for the rows.
+
+## Acceptance

@@ -1,10 +1,30 @@
 import AppKit
 import ChaozEditor
 
-/// The engine under test. A new engine must pass each test of the protocol (ADR-006).
+/// The engine under test: CHAOZ_EDITOR_ENGINE=web for the WebEditor of the spike F065, else
+/// TextKit 2. A new engine must pass each test of the protocol (ADR-006).
+let engine = ProcessInfo.processInfo.environment["CHAOZ_EDITOR_ENGINE"] ?? "textkit"
+
 @MainActor
 func makeEditor(scrolls: Bool = true) -> any NoteEditor {
-    TextKit2Editor(scrolls: scrolls)
+    engine == "web" ? WebEditor() : TextKit2Editor(scrolls: scrolls)
+}
+
+/// For the WebEditor of F065: runs `body` from a block of the main run loop, not from the main
+/// queue, where Swift Testing runs a test on the main actor. WKWebView answers on the main queue,
+/// so the WebEditor can wait for it only from the run loop. Run the web engine with
+/// --no-parallel: a test in a block can start inside the run loop of a different test.
+/// TextKit 2 runs `body` at once, as before.
+@MainActor
+func onRunLoop(_ body: @escaping @MainActor () -> Void) async {
+    guard engine == "web" else { return body() }
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+            MainActor.assumeIsolated { body() }
+            done.resume()
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
 }
 
 /// Ends the current event, as the app does between two key presses. Undo groups end with it.
@@ -21,10 +41,15 @@ final class Host {
 
     init(_ editor: (any NoteEditor)? = nil, size: NSSize = NSSize(width: 800, height: 600)) {
         _ = NSApplication.shared
+        // A test runner may show no windows; WKWebView draws no frames in a window that does
+        // not show (F065).
+        if NSApp.activationPolicy() == .prohibited { NSApp.setActivationPolicy(.accessory) }
         let editor = editor ?? makeEditor()
         window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // Over the other windows: WKWebView draws no frames in a window that does not show.
+        window.level = .floating
         editor.view.frame = window.contentView!.bounds
         editor.view.autoresizingMask = [.width, .height]
         window.contentView!.addSubview(editor.view)

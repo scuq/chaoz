@@ -10,7 +10,7 @@
 
 import { Annotation, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { style, fences, inFence, isFence, runs } from "./styler.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
@@ -97,6 +97,9 @@ const styler = (hide) =>
       provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.hides || Decoration.none),
     },
   );
+
+/// The start offsets of the fence lines in the state, for a host that asks for the styles.
+export const fenceStarts = (state) => state.field(fenceField);
 
 // Up and Down with hidden characters: the line that gets the cursor shows its characters, and
 // the text moves to the right below the cursor. A second step puts the cursor back at its x, as
@@ -199,13 +202,14 @@ export function runCommand(view, command) {
   const { from, to } = view.state.selection.main;
   const e = commandEdit(command, view.state.doc.toString(), from, to);
   if (!e) return false;
-  view.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert }, selection: { anchor: e.anchor, head: e.head }, scrollIntoView: true, userEvent: "input.format" });
+  // Each command is one step of undo, as in the app (ADR-006).
+  view.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert }, selection: { anchor: e.anchor, head: e.head }, scrollIntoView: true, userEvent: "input.format", annotations: isolateHistory.of("full") });
   view.focus();
   return true;
 }
 
 /// Return in a list or a quote continues it, as in the app. Else the normal Return.
-function continueList(view) {
+export function continueList(view) {
   if (view.state.readOnly) return false;
   const { from, to } = view.state.selection.main;
   const e = newline(view.state.doc.toString(), from, to);
@@ -380,7 +384,8 @@ const tableDecorations = EditorView.decorations.compute([tableField, "selection"
 /// - `attach(bytes)`: keeps a pasted or dropped file and gives { hash, mime }.
 /// - `keys`: key bindings of CodeMirror before all others, such as the keys of a row of the
 ///   outline (F058). `label`: the name of the text for a screen reader.
-export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note" }) {
+/// - `extensions`: more extensions of CodeMirror, for example the bridge of the Mac app (F065).
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note", extensions = [] }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -416,33 +421,36 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     },
   });
 
+  // The settings now, so that `reset` makes a state with the same ones.
+  let hidden = hide;
+  let locked = readOnly;
+  const all = () => [
+    // The style element of the editor has the value that the policy of the page allows.
+    EditorView.cspNonce.of(document.querySelector('meta[name="csp-nonce"]')?.content ?? ""),
+    fenceField,
+    imageField,
+    tableField,
+    tableDecorations,
+    history(),
+    Prec.highest(keymap.of(keys)),
+    commandKeys,
+    hideCompartment.of(hideExtensions(hidden)),
+    // A note that a different user shares read-only: the user reads, selects, and copies.
+    readOnlyCompartment.of(EditorState.readOnly.of(locked)),
+    keymap.of([...defaultKeymap, ...historyKeymap]),
+    EditorView.lineWrapping,
+    EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true", autocapitalize: "sentences" }),
+    files,
+    listener,
+    ...extensions,
+  ];
+  const stateOf = (doc, from, to) => EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: all() });
+
   const start = Math.min(at, text.length);
   const view = new EditorView({
     parent,
-    state: EditorState.create({
-      doc: text,
-      // A match of a search is selected, so that the user sees it.
-      selection: { anchor: start, head: Math.min(start + length, text.length) },
-      extensions: [
-        // The style element of the editor has the value that the policy of the page allows.
-        EditorView.cspNonce.of(document.querySelector('meta[name="csp-nonce"]')?.content ?? ""),
-        fenceField,
-        imageField,
-        tableField,
-        tableDecorations,
-        history(),
-        Prec.highest(keymap.of(keys)),
-        commandKeys,
-        hideCompartment.of(hideExtensions(hide)),
-        // A note that a different user shares read-only: the user reads, selects, and copies.
-        readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true", autocapitalize: "sentences" }),
-        files,
-        listener,
-      ],
-    }),
+    // A match of a search is selected, so that the user sees it.
+    state: stateOf(text, start, Math.min(start + length, text.length)),
     scrollTo: start ? EditorView.scrollIntoView(start, { y: "center" }) : undefined,
   });
 
@@ -450,8 +458,21 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     view,
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
-    setHide: (on) => view.dispatch({ effects: hideCompartment.reconfigure(hideExtensions(on)) }),
-    setReadOnly: (on) => view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(on)) }),
+    setHide(on) {
+      hidden = on;
+      view.dispatch({ effects: hideCompartment.reconfigure(hideExtensions(on)) });
+    },
+    setReadOnly(on) {
+      locked = on;
+      view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(on)) });
+    },
+    /// Shows a different text with the cursor at `at`, which is on the screen, and `length`
+    /// characters selected. The history of undo starts again, and it is not a change.
+    reset(next, at = 0, length = 0) {
+      const from = Math.min(at, next.length);
+      view.setState(stateOf(next, from, Math.min(from + length, next.length)));
+      view.dispatch({ effects: EditorView.scrollIntoView(from, { y: from ? "center" : "start" }) });
+    },
     /// The store has a different text, from a different tab or device: show it.
     setText(next) {
       const now = view.state.doc.toString();

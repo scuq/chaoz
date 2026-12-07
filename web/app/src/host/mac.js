@@ -1,0 +1,203 @@
+// The editor of the web client in the Mac app (F065): the page of the engine WebEditor of
+// app/ChaozEditor. scripts/build-mac-editor.mjs builds it into one classic script.
+//
+// - The page owns the text. Each change goes to the app as splices in UTF-16 units, the same as
+//   TextSplice of the app, with the selection and the number of the open text (`gen`), so that
+//   the app drops changes of a text that it already replaced.
+// - Each function of `chaoz` returns a promise. The app waits for it, so that the protocol of the
+//   editor (NoteEditor.swift) stays synchronous.
+// - The keys that the owner of the editor can take (EditorKey) and the cursor at the top or the
+//   bottom edge ask the app first, with a reply. If the app does not take them, the page does
+//   the normal thing.
+
+import { EditorSelection } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { cursorLineDown, cursorLineUp, insertNewlineAndIndent, redo, undo } from "@codemirror/commands";
+import { createEditor, runCommand, continueList, fenceStarts } from "../lib/editor.js";
+import { runs, inFence } from "../lib/styler.js";
+
+const native = window.webkit?.messageHandlers?.chaoz;
+const send = (message) => (native ? native.postMessage(message) : Promise.resolve(false));
+
+let gen = 0;
+let queue = [];
+let posted = false;
+// The keys that wait for the answer of the app.
+let pending = Promise.resolve();
+
+const view = () => editor.view;
+const selection = () => {
+  const s = view().state.selection.main;
+  return { location: s.from, length: s.to - s.from };
+};
+/// The changes since the last state, and the selection.
+const state = () => {
+  const changes = queue;
+  queue = [];
+  return { gen, changes, sel: selection() };
+};
+/// Sends the state after the current task, once for all changes of the task.
+function notify() {
+  if (posted) return;
+  posted = true;
+  queueMicrotask(() => {
+    posted = false;
+    send({ type: "state", ...state() });
+  });
+}
+
+// The left edge of the text, for the x of the cursor at an edge.
+function textLeft(v) {
+  const box = v.contentDOM.getBoundingClientRect();
+  return box.left + parseFloat(getComputedStyle(v.contentDOM).paddingLeft || "0");
+}
+
+/// True if the cursor is on the first (or the last) line that shows.
+function atEdge(v, bottom) {
+  const s = v.state.selection.main;
+  if (!s.empty) return false;
+  const line = v.state.doc.lineAt(s.head);
+  if (bottom ? line.number !== v.state.doc.lines : line.number !== 1) return false;
+  const here = v.coordsAtPos(s.head);
+  const end = v.coordsAtPos(bottom ? v.state.doc.length : 0);
+  return !!here && !!end && Math.abs(here.top - end.top) < 2;
+}
+
+/// A key that the app can take: `test` says if it applies, `normal` is what the page does if
+/// the app does not take it.
+const owned = (message, test, normal) => (v) => {
+  if (!test(v)) return false;
+  const m = typeof message === "function" ? message(v) : message;
+  const asked = send(m).then((taken) => {
+    if (!taken) normal(v);
+  });
+  pending = pending.then(() => asked);
+  return true;
+};
+const always = () => true;
+const nothing = () => {};
+const insert = (text) => (v) => v.dispatch(v.state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true });
+const leave = (edge) => (v) => ({ type: "leave", edge, x: v.coordsAtPos(v.state.selection.main.head).left - textLeft(v) });
+const keys = [
+  { key: "Enter", run: owned({ type: "key", key: "returnKey" }, always, (v) => continueList(v) || insertNewlineAndIndent(v)) },
+  { key: "Tab", run: owned({ type: "key", key: "tab" }, always, insert("\t")) },
+  { key: "Shift-Tab", run: owned({ type: "key", key: "shiftTab" }, always, nothing) },
+  { key: "Escape", run: owned({ type: "key", key: "escape" }, always, nothing) },
+  { key: "Backspace", run: owned({ type: "key", key: "backspaceAtStart" }, (v) => v.state.selection.main.empty && v.state.selection.main.head === 0, nothing) },
+  { key: "ArrowUp", run: owned(leave("top"), (v) => atEdge(v, false), cursorLineUp) },
+  { key: "ArrowDown", run: owned(leave("bottom"), (v) => atEdge(v, true), cursorLineDown) },
+];
+
+const bridge = EditorView.updateListener.of((u) => {
+  if (u.selectionSet && !u.docChanged) notify();
+});
+
+const editor = createEditor({
+  parent: document.getElementById("app"),
+  text: "",
+  keys,
+  label: "Note",
+  extensions: [bridge],
+  onchange(changes) {
+    queue.push(...changes);
+    notify();
+  },
+});
+
+/// The next frame, or 100 ms if the page gets no frames, as in a window that does not show.
+let missed = 0;
+const frame = () => new Promise((ok) => {
+  const t = setTimeout(() => {
+    missed++;
+    ok();
+  }, 100);
+  requestAnimationFrame(() => {
+    clearTimeout(t);
+    ok();
+  });
+});
+
+const KEYS = { returnKey: "Enter", backspace: "Backspace", tab: "Tab", shiftTab: "Tab", escape: "Escape", up: "ArrowUp", down: "ArrowDown" };
+const NORMAL = { tab: insert("\t") };
+
+window.chaoz = {
+  async open(text, at, next) {
+    gen = next;
+    queue = [];
+    editor.reset(text, at);
+    return state();
+  },
+  async select(location, length) {
+    const d = view().state.doc.length;
+    const from = Math.min(location, d);
+    view().dispatch({ selection: EditorSelection.single(from, Math.min(from + length, d)), scrollIntoView: true, userEvent: "select" });
+    return state();
+  },
+  async perform(command) {
+    const v = view();
+    if (command === "undo") undo(v);
+    else if (command === "redo") redo(v);
+    else runCommand(v, command);
+    return state();
+  },
+  /// Input as the user gives it (EditorInput): `{ type: "text" }` or `{ key: "returnKey" }`.
+  async simulate(input) {
+    const v = view();
+    if (input.type != null) {
+      for (const ch of input.type) insert(ch)(v);
+    } else {
+      const event = new KeyboardEvent("keydown", { key: KEYS[input.key], shiftKey: input.key === "shiftTab", bubbles: true, cancelable: true });
+      if (!runScopeHandlers(v, event, "editor")) NORMAL[input.key]?.(v);
+    }
+    await pending;
+    return state();
+  },
+  /// The measure of CodeMirror and the layout of the page now, and the next frame if the page
+  /// shows. A page that does not show gets no frames: then this is the work before the frame,
+  /// as `work` of measureKeys in the benchmarks of the web client.
+  async flush() {
+    const v = view();
+    v.measure();
+    v.coordsAtPos(v.state.selection.main.head);
+    v.contentDOM.getBoundingClientRect();
+    if (document.visibilityState === "visible") await frame();
+    return { ...state(), missed, visible: document.visibilityState };
+  },
+  async isVisible(at) {
+    const v = view();
+    const c = v.coordsAtPos(Math.min(at, v.state.doc.length));
+    if (!c) return false;
+    const box = v.scrollDOM.getBoundingClientRect();
+    return c.bottom > box.top && c.top < box.bottom;
+  },
+  /// The style names of the styler at `at`, as StyleName of the app.
+  async styles(at) {
+    const st = view().state;
+    const line = st.doc.lineAt(Math.min(at, st.doc.length));
+    const rel = at - line.from;
+    return runs(line.text, inFence(fenceStarts(st), line.from)).filter(([a, b]) => a <= rel && rel < b).map((r) => r[2]);
+  },
+  async placeCaret(edge, x) {
+    const v = view();
+    const d = v.state.doc;
+    const at = v.coordsAtPos(edge === "top" ? 0 : d.length);
+    const pos = at ? v.posAtCoords({ x: textLeft(v) + x, y: (at.top + at.bottom) / 2 }, false) : edge === "top" ? 0 : d.length;
+    v.dispatch({ selection: { anchor: pos }, scrollIntoView: true, userEvent: "select" });
+    return state();
+  },
+  async focus() {
+    view().focus();
+    return state();
+  },
+  async setEditable(on) {
+    editor.setReadOnly(!on);
+  },
+  /// The colors and fonts (EditorTheme) and the reading settings as CSS values.
+  async setLook(values, hide) {
+    for (const [k, v] of Object.entries(values)) document.documentElement.style.setProperty(k, v);
+    editor.setHide(hide);
+    view().requestMeasure();
+  },
+};
+
+send({ type: "ready" });

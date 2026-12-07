@@ -11,7 +11,8 @@ let package = Package(
     products: [.library(name: "ChaozEditor", targets: ["ChaozEditor"])],
     dependencies: [.package(path: "../ChaozCore")],
     targets: [
-        .target(name: "ChaozEditor", swiftSettings: [.swiftLanguageMode(.v5)]),
+        // WebEditor/ holds the page of the engine WebEditor (F065): web/app/scripts/build-mac-editor.mjs.
+        .target(name: "ChaozEditor", resources: [.copy("WebEditor")], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(
             name: "ChaozEditorTests",
             dependencies: ["ChaozEditor", .product(name: "ChaozCore", package: "ChaozCore")],

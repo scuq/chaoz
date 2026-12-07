@@ -33,54 +33,60 @@ import Testing
         return h
     }
 
-    @Test func openANoteOf100000WordsAtItsStart() {
-        var samples: [Double] = []
-        for _ in 0..<5 {
-            let h = editor()
-            samples.append(ms {
-                h.editor.open(Self.note.0, at: 0)
-                h.editor.flush()
-            })
-            #expect(h.editor.isVisible(0))
-            h.close()
+    @Test func openANoteOf100000WordsAtItsStart() async {
+        await onRunLoop {
+            var samples: [Double] = []
+            for _ in 0..<5 {
+                let h = editor()
+                samples.append(ms {
+                    h.editor.open(Self.note.0, at: 0)
+                    h.editor.flush()
+                })
+                #expect(h.editor.isVisible(0))
+                h.close()
+            }
+            #expect(report("open a note of 100,000 words at its start", samples, budget: 50) <= 50 * Self.scale)
         }
-        #expect(report("open a note of 100,000 words at its start", samples, budget: 50) <= 50 * Self.scale)
     }
 
-    @Test func openANoteOf100000WordsInTheMiddle() {
-        let text = Self.note.0
-        let length = (text as NSString).length
-        var samples: [Double] = []
-        for frac in [0.25, 0.5, 0.75, 0.9, 0.5] {
-            let h = editor()
-            let target = Int(Double(length) * frac)
-            samples.append(ms {
-                h.editor.open(text, at: target)
-                h.editor.flush()
-            })
-            #expect(h.editor.isVisible(target), "the target at \(frac) is on the screen")
-            h.close()
+    @Test func openANoteOf100000WordsInTheMiddle() async {
+        await onRunLoop {
+            let text = Self.note.0
+            let length = (text as NSString).length
+            var samples: [Double] = []
+            for frac in [0.25, 0.5, 0.75, 0.9, 0.5] {
+                let h = editor()
+                let target = Int(Double(length) * frac)
+                samples.append(ms {
+                    h.editor.open(text, at: target)
+                    h.editor.flush()
+                })
+                #expect(h.editor.isVisible(target), "the target at \(frac) is on the screen")
+                h.close()
+            }
+            #expect(report("open a note of 100,000 words in the middle", samples, budget: 50) <= 50 * Self.scale)
         }
-        #expect(report("open a note of 100,000 words in the middle", samples, budget: 50) <= 50 * Self.scale)
     }
 
-    @Test func typeInTheMiddleOfAParagraphOf2000Words() {
-        let (text, longAt) = Self.note
-        let h = editor()
-        defer { h.close() }
-        let e = h.editor
-        // About 1,000 words into the paragraph of 2,000 words.
-        e.open(text, at: longAt + 7_000)
-        e.flush()
-        e.focus()
-        var samples: [Double] = []
-        for ch in "the quick brown fox writes a **bold** and *italic* note with `code` and #tag " {
-            samples.append(ms {
-                e.simulate(.type(String(ch)))
-                e.flush()
-            })
+    @Test func typeInTheMiddleOfAParagraphOf2000Words() async {
+        await onRunLoop {
+            let (text, longAt) = Self.note
+            let h = editor()
+            defer { h.close() }
+            let e = h.editor
+            // About 1,000 words into the paragraph of 2,000 words.
+            e.open(text, at: longAt + 7_000)
+            e.flush()
+            e.focus()
+            var samples: [Double] = []
+            for ch in "the quick brown fox writes a **bold** and *italic* note with `code` and #tag " {
+                samples.append(ms {
+                    e.simulate(.type(String(ch)))
+                    e.flush()
+                })
+            }
+            #expect(apply(e.takeChanges(), to: text) == e.text)
+            #expect(report("key press in a paragraph of 2,000 words", samples, budget: 16) <= 16 * Self.scale)
         }
-        #expect(apply(e.takeChanges(), to: text) == e.text)
-        #expect(report("key press in a paragraph of 2,000 words", samples, budget: 16) <= 16 * Self.scale)
     }
 }

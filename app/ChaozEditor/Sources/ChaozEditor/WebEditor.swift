@@ -1,0 +1,346 @@
+import AppKit
+import WebKit
+
+// A second engine behind `NoteEditor` (ADR-006), for the spike F065: the editor of the web client
+// (CodeMirror 6, web/app/src/lib/editor.js) in a WKWebView. The page is web/app/src/host/mac.js;
+// `node web/app/scripts/build-mac-editor.mjs` builds it into WebEditor/ of this package.
+//
+// - The page owns the text. This class keeps a copy: the page sends each change as splices in
+//   UTF-16 units, the same as `TextSplice`, and the copy applies them. So `text`, `selection`,
+//   and `takeChanges()` answer at once.
+// - With `waits` (the default, for the tests), a call waits for the page: it runs the main run
+//   loop until the page answers, so that the protocol stays synchronous. WKWebView answers on the
+//   main queue, so a call from a block of the main queue (a Task on the main actor,
+//   DispatchQueue.main.async) cannot wait. The app sets `waits` to false: a call goes to the page,
+//   and the answer comes later. The copy of the text and the selection is right at once.
+// - The keys of `EditorKey` and the cursor at an edge ask the owner over a message with a reply.
+//   If the owner does not take them, the page does the normal thing.
+//
+// Not in the spike: attachments (paste of files and images), an editor that grows with its text
+// (`scrolls: false`, the rows of the outliner), and the text and theme of the Writing Tools.
+
+@MainActor
+public final class WebEditor: NSObject, NoteEditor {
+    public let webView: WKWebView
+    public var view: NSView { webView }
+    public weak var delegate: (any NoteEditorDelegate)?
+
+    /// False: calls do not wait for the page. See the header.
+    public var waits = true
+    /// The calls before the page is ready, without `waits`.
+    private var early: [(String, [String: Any])] = []
+
+    /// The time from `init` until the page is ready, in ms: the cost of a cold editor.
+    public private(set) var loadTime: Double?
+
+    private let mirror = NSMutableString()
+    private var changes: [TextSplice] = []
+    private var sel = EditorSelection(location: 0)
+    private var gen = 0
+    private var ready = false
+    /// The page could not load or start: calls return at once.
+    private var broken = false
+    private let started = CACurrentMediaTime()
+
+    public var theme: EditorTheme { didSet { if theme != oldValue { applyLook() } } }
+    public var reading: ReadingSettings { didSet { if reading != oldValue { applyLook() } } }
+    public var isEditable = true {
+        didSet { if isEditable != oldValue { call("return await chaoz.setEditable(on)", ["on": isEditable]) } }
+    }
+
+    /// The page of the editor in the resources of this package.
+    public static var pageURL: URL? {
+        Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "WebEditor")
+    }
+
+    public init(theme: EditorTheme = .light, reading: ReadingSettings = ReadingSettings()) {
+        self.theme = theme
+        self.reading = reading
+        let config = WKWebViewConfiguration()
+        // The editor draws each frame also when the app is not active.
+        config.preferences.inactiveSchedulingPolicy = .none
+        config.userContentController = WKUserContentController()
+        webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: config)
+        super.init()
+        config.userContentController.addScriptMessageHandler(Relay(self), contentWorld: .page, name: "chaoz")
+        // The errors of the page go to the log of the app.
+        config.userContentController.addUserScript(WKUserScript(source: """
+            const report = (text) => webkit.messageHandlers.chaoz.postMessage({ type: "error", text });
+            addEventListener("error", (e) => report(`${e.message} ${e.filename}:${e.lineno}`));
+            addEventListener("unhandledrejection", (e) => report(`${e.reason}`));
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.navigationDelegate = Relay.navigation
+        // The page draws its own background, with the color of the theme.
+        webView.setValue(false, forKey: "drawsBackground")
+        if let url = Self.pageURL {
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            broken = true
+            NSLog("WebEditor: no page; run node web/app/scripts/build-mac-editor.mjs")
+        }
+    }
+
+    // MARK: NoteEditor
+
+    public func open(_ text: String, at location: Int) {
+        gen += 1
+        mirror.setString(text)
+        changes = []
+        sel = EditorSelection(location: min(location, mirror.length))
+        call("return await chaoz.open(text, at, gen)", ["text": text, "at": location, "gen": gen])
+    }
+
+    public var text: String { mirror as String }
+
+    public func takeChanges() -> [TextSplice] {
+        defer { changes = [] }
+        return changes
+    }
+
+    public var selection: EditorSelection {
+        get { sel }
+        set {
+            sel = newValue
+            call("return await chaoz.select(location, length)", ["location": newValue.location, "length": newValue.length])
+        }
+    }
+
+    public func perform(_ command: EditorCommand) {
+        let name: String
+        switch command {
+        case .bold: name = "bold"
+        case .italic: name = "italic"
+        case .code: name = "code"
+        case .strikethrough: name = "strikethrough"
+        case .link: name = "link"
+        case .heading(let n): name = "heading\(n)"
+        case .task: name = "task"
+        case .toggleDone: name = "toggleDone"
+        case .quote: name = "quote"
+        case .bulletList: name = "bulletList"
+        case .table: name = "table"
+        case .undo: name = "undo"
+        case .redo: name = "redo"
+        }
+        call("return await chaoz.perform(name)", ["name": name])
+    }
+
+    public func focus() {
+        webView.window?.makeFirstResponder(webView)
+        call("return await chaoz.focus()")
+    }
+
+    public func placeCaret(at edge: EditorEdge, x: Double) {
+        call("return await chaoz.placeCaret(edge, x)", ["edge": edge == .top ? "top" : "bottom", "x": x])
+    }
+
+    public func simulate(_ input: EditorInput) {
+        let arg: [String: Any]
+        switch input {
+        case .type(let s): arg = ["type": s]
+        case .returnKey: arg = ["key": "returnKey"]
+        case .backspace: arg = ["key": "backspace"]
+        case .tab: arg = ["key": "tab"]
+        case .shiftTab: arg = ["key": "shiftTab"]
+        case .escape: arg = ["key": "escape"]
+        case .up: arg = ["key": "up"]
+        case .down: arg = ["key": "down"]
+        }
+        call("return await chaoz.simulate(input)", ["input": arg])
+    }
+
+    public func flush() {
+        call("return await chaoz.flush()")
+    }
+
+    public func isVisible(_ location: Int) -> Bool {
+        call("return await chaoz.isVisible(at)", ["at": location]) as? Bool ?? false
+    }
+
+    public func styles(at location: Int) -> Set<StyleName> {
+        let names = call("return await chaoz.styles(at)", ["at": location]) as? [String] ?? []
+        return Set(names.compactMap(Self.style))
+    }
+
+    /// The StyleName of a style name of web/app/src/lib/styler.js.
+    static func style(_ name: String) -> StyleName? {
+        switch name {
+        case "strong": return .strong
+        case "emphasis": return .emphasis
+        case "strikethrough": return .strikethrough
+        case "code": return .code
+        case "codeBlock": return .codeBlock
+        case "fence": return .fence
+        case "quote": return .quote
+        case "listMark": return .listMark
+        case "task": return .task(done: false)
+        case "taskDone": return .task(done: true)
+        case "doneText": return .doneText
+        case "link": return .link
+        case "tag": return .tag
+        case "tableRow": return .tableRow
+        case "tableRule": return .tableRule
+        case "syntax": return .syntax
+        default:
+            if name.hasPrefix("heading"), let n = Int(name.dropFirst(7)) { return .heading(n) }
+            return nil
+        }
+    }
+
+    // MARK: The page
+
+    /// Runs `body` as an async function of the page and waits for its result. A state in the
+    /// result (changes and selection) goes into the copy.
+    @discardableResult
+    private func call(_ body: String, _ arguments: [String: Any] = [:]) -> Any? {
+        if !waits {
+            if broken { return nil }
+            guard ready else {
+                early.append((body, arguments))
+                return nil
+            }
+            webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { [weak self] result in
+                switch result {
+                case .success(let v): if let state = v as? [String: Any] { self?.take(state) }
+                case .failure(let e): NSLog("WebEditor: \(e)")
+                }
+            }
+            return nil
+        }
+        wait { self.ready || self.broken }
+        guard ready else { return nil }
+        var done = false
+        var value: Any?
+        webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { result in
+            switch result {
+            case .success(let v): value = v
+            case .failure(let e): NSLog("WebEditor: \(e)")
+            }
+            done = true
+        }
+        wait { done }
+        if let state = value as? [String: Any] { take(state) }
+        return value
+    }
+
+    private func wait(_ condition: () -> Bool, timeout: TimeInterval = 10) {
+        let end = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < end {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.001))
+        }
+    }
+
+    /// The changes and the selection of the page, if they are of the text that shows now.
+    private func take(_ state: [String: Any]) {
+        guard (state["gen"] as? NSNumber)?.intValue == gen else { return }
+        if let list = state["changes"] as? [[String: Any]], !list.isEmpty {
+            for c in list {
+                let s = TextSplice(at: (c["at"] as? NSNumber)?.intValue ?? 0,
+                                   delete: (c["delete"] as? NSNumber)?.intValue ?? 0,
+                                   insert: c["insert"] as? String ?? "")
+                mirror.replaceCharacters(in: NSRange(location: s.at, length: s.delete), with: s.insert)
+                changes.append(s)
+            }
+            delegate?.editorTextDidChange(self)
+        }
+        if let s = state["sel"] as? [String: Any] {
+            sel = EditorSelection(location: (s["location"] as? NSNumber)?.intValue ?? 0,
+                                  length: (s["length"] as? NSNumber)?.intValue ?? 0)
+        }
+    }
+
+    fileprivate func receive(_ body: Any, reply: @escaping (Any?, String?) -> Void) {
+        guard let m = body as? [String: Any], let type = m["type"] as? String else { return reply(nil, nil) }
+        switch type {
+        case "ready":
+            ready = true
+            loadTime = (CACurrentMediaTime() - started) * 1000
+            applyLook()
+            let calls = early
+            early = []
+            for (body, arguments) in calls { call(body, arguments) }
+            reply(nil, nil)
+        case "state":
+            take(m)
+            reply(nil, nil)
+        case "error":
+            NSLog("WebEditor: the page: \(m["text"] ?? "")")
+            if !ready { broken = true }
+            reply(nil, nil)
+        case "key":
+            let key: EditorKey? = switch m["key"] as? String {
+            case "returnKey": .returnKey
+            case "backspaceAtStart": .backspaceAtStart
+            case "tab": .tab
+            case "shiftTab": .shiftTab
+            case "escape": .escape
+            default: nil
+            }
+            reply(key.map { delegate?.editor(self, didPress: $0) ?? false } ?? false, nil)
+        case "leave":
+            let edge: EditorEdge = m["edge"] as? String == "top" ? .top : .bottom
+            let x = (m["x"] as? NSNumber)?.doubleValue ?? 0
+            reply(delegate?.editor(self, leaveAt: edge, x: x) ?? false, nil)
+        default:
+            reply(nil, nil)
+        }
+    }
+
+    /// The theme and the reading settings as the CSS values of web/app/src/editor.css.
+    private func applyLook() {
+        guard ready else { return }
+        func css(_ c: EditorColor) -> String {
+            String(format: "rgba(%d, %d, %d, %.3f)", Int(c.red * 255), Int(c.green * 255), Int(c.blue * 255), c.alpha)
+        }
+        var pill = theme.secondary
+        pill.alpha = 0.22
+        let r = reading
+        let values: [String: String] = [
+            "--background": css(theme.background),
+            "--text": css(theme.text),
+            "--editor-secondary": css(theme.secondary),
+            "--editor-syntax": css(theme.syntax),
+            "--blood-red": css(theme.accent),
+            "--editor-selection": css(theme.selection),
+            "--editor-pill": css(pill),
+            "--sans": "\"\(theme.textFamily)\", -apple-system, sans-serif",
+            "--mono": "\"\(theme.monoFamily)\", ui-monospace, monospace",
+            "--reading-size": "\(r.fontSize)px",
+            "--reading-height": "\(r.lineHeight)",
+            "--reading-width": r.lineWidth.map { "\(Double($0) / 2)em" } ?? "none",
+        ]
+        call("return await chaoz.setLook(values, hide)", ["values": values, "hide": r.hidesMarkdown])
+    }
+}
+
+/// Logs a page that does not load.
+private final class Navigation: NSObject, WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        NSLog("WebEditor: the page did not load: \(error)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        NSLog("WebEditor: the page did not load: \(error)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        NSLog("WebEditor: the web content process ended")
+    }
+}
+
+/// The handler of the messages of the page. It holds the editor weakly, because the content
+/// controller holds the handler.
+private final class Relay: NSObject, WKScriptMessageHandlerWithReply {
+    weak var editor: WebEditor?
+    static let navigation = Navigation()
+
+    init(_ editor: WebEditor) { self.editor = editor }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        MainActor.assumeIsolated {
+            guard let editor else { return replyHandler(nil, nil) }
+            editor.receive(message.body, reply: replyHandler)
+        }
+    }
+}

@@ -26,6 +26,8 @@ cp app/Chaoz/.build/release/Chaoz "$APP/Contents/MacOS/Chaoz"
 cp target/aarch64-apple-darwin/release/chaoz "$APP/Contents/Helpers/chaoz"
 cp app/Chaoz/Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
 cp app/Chaoz/Resources/Chaoz.icns "$APP/Contents/Resources/"
+# The page of the WebEditor of the spike F065: web/app/scripts/build-mac-editor.mjs fills it.
+cp -R app/Chaoz/.build/release/ChaozEditor_ChaozEditor.bundle "$APP/Contents/Resources/"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" app/Chaoz/Bundle/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" > /dev/null
 
