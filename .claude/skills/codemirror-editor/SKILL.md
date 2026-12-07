@@ -118,8 +118,10 @@ swift test -c release --package-path app/ChaozEditor --filter "ContractTests|Ben
 CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor \
     --filter "ContractTests|BenchmarkTests"
 
-# The app with the web engine for the note editor (the outline rows keep TextKit 2)
-defaults write at.73c.chaoz editorEngine web      # back: defaults delete at.73c.chaoz editorEngine
+# The app with the web engine for the note editor (the outline rows keep TextKit 2). Quit the
+# installed app first: both use the same store. The sandbox keeps the defaults of the installed
+# app from the Terminal, so the variable is the way.
+CHAOZ_EDITOR_ENGINE=web swift run -c release --package-path app/Chaoz
 ```
 
 Use the toolchain of Xcode (`DEVELOPER_DIR`). With the Command Line Tools, `swift test` cannot find

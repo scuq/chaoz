@@ -2,8 +2,8 @@ import AppKit
 import ChaozCore
 import ChaozEditor
 
-/// The engine of the note editor. `defaults write at.73c.chaoz editorEngine web` or
-/// CHAOZ_EDITOR_ENGINE=web tries the editor of the web client (spike F065); the rows of the
+/// The engine of the note editor. CHAOZ_EDITOR_ENGINE=web (or the default editorEngine=web)
+/// tries the editor of the web client (spike F065); the rows of the
 /// outline keep TextKit 2.
 @MainActor
 private func makeNoteEditor() -> any NoteEditor {
