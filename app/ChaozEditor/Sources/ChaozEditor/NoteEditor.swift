@@ -224,6 +224,8 @@ public enum StyleName: Hashable, Sendable {
     case tableRow
     /// The delimiter line of a table, such as "|---|:--:|".
     case tableRule
+    /// A horizontal rule, such as "---" or "* * *".
+    case rule
     /// A Markdown character, such as * or #. The editor shows it quieter.
     case syntax
 }

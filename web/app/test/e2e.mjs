@@ -366,7 +366,9 @@ for (const name of names) {
     step("Alt+H hides the Markdown characters outside the line of the cursor, the text stays the same, and the option stays after a reload");
 
     // With hidden Markdown, a task is a box to click, and a code block is a box with its language (F067).
-    const tasks = "Tasks\n\n- [ ] one\n- [x] two\n- three\n\n```js\nlet x = 1\n```\n\nend";
+    // F070: the code has colors, ~~~ and indented code blocks are boxes, ***x*** is bold and
+    // italic, and --- is a rule.
+    const tasks = "Tasks\n\n- [ ] one\n- [x] two\n- three\n\n```js\nlet x = 1 // one\n```\n\n***both***\n\n---\n\n~~~py\ndef f(): return \"s\"\n~~~\n\n    indented code\n\nend";
     const taskId = await page.evaluate((t) => chaoz.call("create", t), tasks);
     await page.evaluate(() => chaoz.refresh());
     await page.evaluate((id) => chaoz.select(id), taskId);
@@ -377,16 +379,32 @@ for (const name of names) {
     const boxes = await page.evaluate(() => ({
       checked: [...document.querySelectorAll(".cm-content .cz-taskbox input")].map((i) => i.checked),
       bullets: document.querySelectorAll(".cm-content .cz-bullet").length,
-      lang: document.querySelector(".cm-content .cz-fence-lang")?.textContent,
+      langs: [...document.querySelectorAll(".cm-content .cz-fence-lang")].map((e) => e.textContent),
+      keywords: [...document.querySelectorAll(".cm-content .cz-tok-keyword")].map((e) => e.textContent),
+      comments: [...document.querySelectorAll(".cm-content .cz-tok-comment")].map((e) => e.textContent),
+      strings: [...document.querySelectorAll(".cm-content .cz-tok-string")].map((e) => e.textContent),
+      both: [...document.querySelectorAll(".cm-content .cz-emphasis")].filter((e) => e.closest(".cz-strong") || e.querySelector(".cz-strong")).map((e) => e.textContent),
+      rules: document.querySelectorAll(".cm-content .cm-line.cz-line-rule").length,
+      indented: [...document.querySelectorAll(".cm-content .cm-line.cz-line-codeBlock")].some((l) => l.textContent === "    indented code"),
     }));
-    assert.deepEqual(boxes, { checked: [false, true], bullets: 1, lang: "js" });
+    assert.deepEqual(boxes, {
+      checked: [false, true],
+      bullets: 1,
+      langs: ["js", "py"],
+      keywords: ["let", "def", "return"],
+      comments: ["// one"],
+      strings: ['"s"'],
+      both: ["both"],
+      rules: 1,
+      indented: true,
+    });
     await page.locator(".cm-content .cz-taskbox input").first().click();
     await page.waitForFunction(() => chaoz.text().includes("- [x] one"));
     await page.evaluate(() => chaoz.idle());
     assert.ok((await page.evaluate((id) => chaoz.call("text", id), taskId)).includes("- [x] one"));
     await page.keyboard.press("Alt+h");
     await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() === "Markdown shown");
-    step("with hidden Markdown, a click on the box of a task marks it done and saves it, and a code block shows its language");
+    step("with hidden Markdown, a click on the box of a task marks it done and saves it, a code block shows its language and the colors of its code, and ~~~ blocks, indented code, ***bold italic*** and rules show");
 
     // A pasted image becomes an attachment, and its address goes into the text.
     await page.evaluate((id) => chaoz.select(id), fresh.id);

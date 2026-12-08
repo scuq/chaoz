@@ -58,7 +58,7 @@ export function preview(text, limit = 240) {
   let out = "";
   let inFence = false;
   for (const l of lines(text).slice(1)) {
-    if (l.startsWith("```")) {
+    if (/^ {0,3}(`{3,}|~{3,})/.test(l)) {
       inFence = !inFence;
       continue;
     }

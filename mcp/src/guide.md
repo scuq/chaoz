@@ -46,9 +46,14 @@ first change.
 
 ## Text and Markdown
 
-- The apps show headings (`#` to `######`), **bold**, *emphasis*, ~~strikethrough~~, `code`,
-  code blocks with three backticks, quotes (`>`), lists, links `[text](address)`, and tables (a
-  header line, then a line such as `|---|---|`).
+- The apps show headings (`#` to `######`), **bold**, *emphasis*, ***both***,
+  ~~strikethrough~~, `code`, quotes (`>`), lists, links `[text](address)`, horizontal rules
+  (`---`, `***`, `___`), and tables (a header line, then a line such as `|---|---|`).
+- **Code blocks**: fences of three backticks or three tildes (`~~~`), or lines indented by four
+  spaces after an empty line. Put the language after the opening fence, such as ```` ```python ````:
+  the apps then color the code. They know JavaScript, TypeScript, JSON, Python, shell, Go, Rust,
+  Swift, C, C++, Java, Kotlin, C#, CSS, SQL, YAML, XML, HTML, Ruby, TOML, diff, Dockerfile, Lua,
+  and more.
 - **Tags**: `#` at the start of a line or after a space, then a letter or a digit, up to the
   next space: `#travel`, `#2027`, `#area/project`. A `/` makes a tag below a tag. The case does
   not count. `# Heading` with a space is a heading, not a tag. A tag in code is not a tag. A tag

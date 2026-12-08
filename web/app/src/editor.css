@@ -6,6 +6,11 @@
   --editor-selection: #f1e5b4;
   --editor-pill: rgba(119, 118, 114, 0.22);
   --editor-code: rgba(119, 118, 114, 0.1);
+  /* The colors of the code in a code block (F070). */
+  --code-string: #4f7a28;
+  --code-number: #a35a00;
+  --code-type: #2f6690;
+  --code-meta: #7a4f9a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -15,6 +20,10 @@
     --editor-selection: rgba(232, 197, 71, 0.35);
     --editor-pill: rgba(128, 128, 128, 0.22);
     --editor-code: rgba(128, 128, 128, 0.12);
+    --code-string: #9cc069;
+    --code-number: #e0a458;
+    --code-type: #79a8d4;
+    --code-meta: #b58fd6;
   }
 }
 
@@ -24,6 +33,10 @@
   --editor-selection: rgba(232, 197, 71, 0.35);
   --editor-pill: rgba(128, 128, 128, 0.22);
   --editor-code: rgba(128, 128, 128, 0.12);
+  --code-string: #9cc069;
+  --code-number: #e0a458;
+  --code-type: #79a8d4;
+  --code-meta: #b58fd6;
 }
 
 #app .cm-editor {
@@ -83,7 +96,23 @@
 .cz-emphasis { font-style: italic; }
 .cz-strikethrough, .cz-doneText { text-decoration: line-through; color: var(--editor-secondary); }
 .cz-code { font-family: var(--mono); font-size: 0.92em; }
-.cz-codeBlock { font-family: var(--mono); font-size: 0.92em; color: var(--editor-secondary); }
+.cz-codeBlock { font-family: var(--mono); font-size: 0.92em; color: var(--text); }
+/* The tokens of the code (F070): the language after the opening fence gives them. */
+.cz-tok-keyword { color: var(--blood-red); }
+.cz-tok-string { color: var(--code-string); }
+.cz-tok-number, .cz-tok-atom { color: var(--code-number); }
+.cz-tok-comment { color: var(--editor-secondary); font-style: italic; }
+.cz-tok-type, .cz-tok-builtin, .cz-tok-tag { color: var(--code-type); }
+.cz-tok-def { font-weight: 600; }
+.cz-tok-property { color: var(--code-type); opacity: 0.85; }
+.cz-tok-meta { color: var(--code-meta); }
+.cz-tok-inserted { color: var(--code-string); }
+.cz-tok-deleted { color: var(--blood-red); }
+/* A horizontal rule: a thin line across the column; the characters are on it, or hidden. */
+#app .cm-editor .cm-line.cz-line-rule {
+  background: linear-gradient(var(--editor-syntax), var(--editor-syntax)) no-repeat center / 100% 1px;
+}
+.cz-rule { color: var(--editor-syntax); }
 .cz-fence { font-family: var(--mono); font-size: 0.92em; color: var(--editor-syntax); }
 .cz-quote { color: var(--editor-secondary); }
 .cz-listMark, .cz-tableRule { color: var(--editor-syntax); }

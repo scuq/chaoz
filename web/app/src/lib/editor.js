@@ -12,7 +12,8 @@ import { Annotation, Compartment, EditorSelection, EditorState, Prec, StateEffec
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { search, openSearchPanel, closeSearchPanel, findNext, findPrevious } from "@codemirror/search";
-import { style, fences, inFence, isFence, runs } from "./styler.js";
+import { style, fences, inFence, isFence, isRule, runs } from "./styler.js";
+import { modeOf, tokens } from "./highlight.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
 import "../editor.css";
@@ -20,25 +21,61 @@ import "../editor.css";
 /// A change that came from the store, not from the user: it is not saved again.
 const fromStore = Annotation.define();
 
-// The start offsets of the fence lines. A line is in a code block if an odd number of them
-// comes before it.
+// The start offsets of the fence lines, in pairs of an opening and a closing fence. A line is in
+// a code block if an odd number of them comes before it. An edit of a line that is or was a
+// fence pairs the fences again, because a ~~~ in a ``` block is text.
 const fenceField = StateField.define({
   create: (state) => fences(state.doc.toString()),
   update(starts, tr) {
     if (!tr.docChanged) return starts;
-    let next = starts.map((p) => tr.changes.mapPos(p, 1));
+    let again = false;
     tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
-      const first = tr.newDoc.lineAt(fromB);
-      const last = tr.newDoc.lineAt(toB);
-      next = next.filter((p) => p < first.from || p > last.to);
-      for (let n = first.number; n <= last.number; n++) {
-        const line = tr.newDoc.line(n);
-        if (isFence(line.text)) next.push(line.from);
-      }
+      if (again) return;
+      const a = tr.startState.doc.lineAt(fromA).from;
+      const b = tr.startState.doc.lineAt(toA).to;
+      if (starts.some((p) => p >= a && p <= b)) again = true;
+      const last = tr.newDoc.lineAt(toB).number;
+      for (let n = tr.newDoc.lineAt(fromB).number; n <= last && !again; n++) if (isFence(tr.newDoc.line(n).text)) again = true;
     });
-    return [...new Set(next)].sort((a, b) => a - b);
+    return again ? fences(tr.newDoc.toString()) : starts.map((p) => tr.changes.mapPos(p, 1));
   },
 });
+
+// Indented code blocks: a line with four spaces or a tab at its start, after an empty line (it
+// cannot continue a paragraph), and not under a list item, where the indentation continues the
+// item. The lines of one block can have empty lines between them.
+const indented = (t) => /^( {4}|\t)/.test(t) && t.trim() !== "";
+const listItem = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
+const afterBlock = /^ {0,3}(?:#{1,6}(?:\s|$)|`{3,}|~{3,})/;
+
+/// True if the line is in an indented code block. `known` keeps the answers of one pass over
+/// the lines, by line number.
+export function indentedCode(doc, line, starts, known = new Map()) {
+  if (!indented(line.text) || inFence(starts, line.from)) return false;
+  let n = line.number - 1;
+  let empty = false;
+  for (let steps = 0; n >= 1 && steps < 1000; steps++, n--) {
+    if (known.has(n) && indented(doc.line(n).text)) return remember(known, line.number, known.get(n));
+    const t = doc.line(n).text;
+    if (t.trim() === "") empty = true;
+    else if (indented(t) && !inFence(starts, doc.line(n).from)) empty = false;
+    else break;
+  }
+  if (n < 1) return remember(known, line.number, true);
+  const above = doc.line(n).text;
+  return remember(known, line.number, (empty || afterBlock.test(above) || isRule(above)) && !listItem.test(above));
+}
+
+function remember(known, n, value) {
+  known.set(n, value);
+  return value;
+}
+
+/// True if the line is code: in a fenced or an indented code block, but not a fence.
+export function inCode(state, line) {
+  const starts = state.field(fenceField);
+  return (inFence(starts, line.from) && !starts.includes(line.from)) || indentedCode(state.doc, line, starts);
+}
 
 const marks = new Map();
 const mark = (name) => marks.get(name) || marks.set(name, Decoration.mark({ class: `cz-${name}` })).get(name);
@@ -46,7 +83,7 @@ const lines = new Map();
 const lineOf = (name) => lines.get(name) || lines.set(name, Decoration.line({ class: `cz-line-${name}` })).get(name);
 const hidden = Decoration.replace({});
 // The styles that change the space or the font of the whole line.
-const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule)$/;
+const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule|rule)$/;
 
 const hideCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
@@ -170,9 +207,33 @@ const fenceOpen = Decoration.line({ class: "cz-line-fenceOpen" });
 const fenceClose = Decoration.line({ class: "cz-line-fenceClose" });
 const quietFence = Decoration.line({ class: "cz-line-quietFence" });
 
+/// The colors of the code of the fenced block that opens at `open`, by the start of each line, for
+/// the lines up to `upTo`. A block of more than 3,000 lines starts its colors at `from`.
+function blockTokens(doc, open, from, upTo, close) {
+  const out = new Map();
+  const mode = modeOf(doc.lineAt(open).text.replace(/^\s*(`{3,}|~{3,})/, ""));
+  if (!mode) return out;
+  let first = doc.lineAt(open).number + 1;
+  if (doc.lineAt(from).number - first > 3000) first = doc.lineAt(from).number;
+  const last = Math.min(doc.lineAt(upTo).number, close === undefined ? doc.lines : doc.lineAt(close).number - 1);
+  if (last < first) return out;
+  const lines = [];
+  for (let n = first; n <= last; n++) lines.push(doc.line(n));
+  tokens(mode, lines.map((l) => l.text), (i, a, b, kind) => {
+    const at = lines[i].from;
+    if (!out.has(at)) out.set(at, []);
+    out.get(at).push([a, b, kind]);
+  });
+  return out;
+}
+
 function styled(view, hide) {
   const { doc, selection } = view.state;
   const starts = view.state.field(fenceField);
+  const known = new Map();
+  // The colors of the code of the blocks in sight, by the opening fence.
+  const colors = new Map();
+  const lastVisible = view.visibleRanges.length ? view.visibleRanges[view.visibleRanges.length - 1].to : 0;
   const shownFrom = doc.lineAt(selection.main.from).from;
   const shownTo = doc.lineAt(selection.main.to).to;
   const out = [];
@@ -203,14 +264,21 @@ function styled(view, hide) {
           continue;
         }
       }
-      const fenced = inFence(starts, line.from);
-      if (quiet && !fenced) {
+      const fenced = inFence(starts, line.from) && k < 0;
+      const code = fenced || indentedCode(doc, line, starts, known);
+      if (fenced) {
+        const at = starts.filter((p) => p < line.from).length - 1;
+        const open = starts[at];
+        if (!colors.has(open)) colors.set(open, blockTokens(doc, open, line.from, lastVisible, starts[at + 1]));
+        for (const [a, b, kind] of colors.get(open).get(line.from) ?? []) out.push(mark(`tok-${kind}`).range(line.from + a, line.from + b));
+      }
+      if (quiet && !code && !isRule(text)) {
         const t = taskLine.exec(text);
         const b = t ? null : bulletLine.exec(text);
         if (t) hideRange(line.from + t[1].length, line.from + t[0].length, new TaskWidget(t[2] !== " "));
         else if (b) hideRange(line.from + b[1].length, line.from + b[1].length + 1, new BulletWidget());
       }
-      style(text, fenced, (from, to, name) => {
+      style(text, code, (from, to, name) => {
         if (from === to) return;
         // A ">" of a quote stays: it is the only sign of the quote.
         if (quiet && name === "syntax" && text.charCodeAt(from) !== 62) {
@@ -219,7 +287,7 @@ function styled(view, hide) {
         }
         out.push(mark(name).range(line.from + from, line.from + to));
         if (lineStyles.test(name)) out.push(lineOf(name).range(line.from));
-      });
+      }, k >= 0);
     }
   }
   return { decorations: Decoration.set(out, true), hides: Decoration.set(hides, true) };

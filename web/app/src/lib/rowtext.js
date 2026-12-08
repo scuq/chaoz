@@ -1,9 +1,9 @@
 // The text of a row of the outline that the user does not edit (ADR-038): HTML with the styles
 // of the editor, from the styler of the app. Only the row in the edit has an editor.
-import { style, isFence } from "./styler.js";
+import { style, fences } from "./styler.js";
 
 // The styles that change the space or the font of the whole line.
-const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule)$/;
+const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule|rule)$/;
 const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 const cache = new Map();
@@ -16,20 +16,24 @@ export function rowHTML(text, hide) {
   let html = cache.get(key);
   if (html !== undefined) return html;
   html = "";
+  const starts = new Set(fences(text));
   let fence = false;
+  let at = 0;
   for (const line of text.split("\n")) {
-    html += lineHTML(line, fence, hide);
-    if (isFence(line)) fence = !fence;
+    const isFence = starts.has(at);
+    html += lineHTML(line, fence, hide, isFence);
+    if (isFence) fence = !fence;
+    at += line.length + 1;
   }
   if (cache.size > 20000) cache.clear();
   cache.set(key, html);
   return html;
 }
 
-function lineHTML(line, inFence, hide) {
+function lineHTML(line, inFence, hide, isFence) {
   if (!line) return '<div class="cz-row-line"><br></div>';
   const list = [];
-  style(line, inFence, (from, to, name) => from < to && list.push([from, to, name]));
+  style(line, inFence, (from, to, name) => from < to && list.push([from, to, name]), isFence);
   const lineClasses = [...new Set(list.filter(([, , n]) => lineStyles.test(n)).map(([, , n]) => `cz-line-${n}`))];
   // The edges of the runs: between two edges each character has the same styles.
   const edges = new Set([0, line.length]);

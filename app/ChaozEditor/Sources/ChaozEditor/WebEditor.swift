@@ -325,6 +325,7 @@ public final class WebEditor: NSObject, NoteEditor {
         case "tag": return .tag
         case "tableRow": return .tableRow
         case "tableRule": return .tableRule
+        case "rule": return .rule
         case "syntax": return .syntax
         default:
             if name.hasPrefix("heading"), let n = Int(name.dropFirst(7)) { return .heading(n) }

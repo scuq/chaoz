@@ -14,8 +14,8 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { cursorLineDown, cursorLineUp, insertNewlineAndIndent, redo, undo } from "@codemirror/commands";
-import { createEditor, runCommand, continueList, fenceStarts, setImageAddress, find } from "../lib/editor.js";
-import { runs, inFence } from "../lib/styler.js";
+import { createEditor, runCommand, continueList, fenceStarts, inCode, setImageAddress, find } from "../lib/editor.js";
+import { runs } from "../lib/styler.js";
 import { mount, unmount } from "svelte";
 import OutlineView from "../OutlineView.svelte";
 import { Outline } from "../lib/outline.js";
@@ -303,7 +303,7 @@ window.chaoz = {
     const st = view().state;
     const line = st.doc.lineAt(Math.min(at, st.doc.length));
     const rel = at - line.from;
-    return runs(line.text, inFence(fenceStarts(st), line.from)).filter(([a, b]) => a <= rel && rel < b).map((r) => r[2]);
+    return runs(line.text, inCode(st, line), fenceStarts(st).includes(line.from)).filter(([a, b]) => a <= rel && rel < b).map((r) => r[2]);
   },
   async placeCaret(edge, x) {
     const v = view();

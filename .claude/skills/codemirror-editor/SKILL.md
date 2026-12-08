@@ -25,7 +25,8 @@ behind the protocol `NoteEditor` in `app/ChaozEditor/Sources/ChaozEditor/NoteEdi
 | File | What it holds |
 |---|---|
 | `web/app/src/lib/editor.js` | `createEditor()`, the extensions, the styler plugin, hidden Markdown, images, tables, the keys, `runCommand`, `continueList`, `fenceStarts`, `measureKeys` |
-| `web/app/src/lib/styler.js` | the Markdown styler: style names for the ranges of one line |
+| `web/app/src/lib/styler.js` | the Markdown styler: style names for the ranges of one line; `fences` pairs the fences |
+| `web/app/src/lib/highlight.js` | the colors of the code in a code block: a mode of `@codemirror/legacy-modes` for each language name (F070) |
 | `web/app/src/lib/outline.js`, `OutlineView.svelte`, `outlinekeys.js` | the outline: the model with its steps for the store, the view with its keys, the command names |
 | `web/app/src/lib/export.js` | Export as Markdown and OPML |
 | `web/app/src/lib/commands.js` | the editor commands as text edits |
@@ -48,7 +49,22 @@ behind the protocol `NoteEditor` in `app/ChaozEditor/Sources/ChaozEditor/NoteEdi
   2. a class in `editor.css`;
   3. the same name in `StyleName` of `NoteEditor.swift`;
   4. its case in `WebEditor.style(_:)`.
-- **Line styles** (headings, code block lines, fences, table lines) must be in
+- **Code blocks (F070).**
+  - `fences` gives the fence lines in pairs: a closing fence has the character of the opening
+    one (``` or ~~~), at least as many of it, and no info text. So a ~~~ in a ``` block is text.
+    `fenceField` pairs them again after an edit of a line that is or was a fence.
+  - An indented code block (`indentedCode` in `editor.js`) is a line with four spaces or a tab,
+    after an empty line, a heading, a fence or a rule, and not under a list item. It needs the
+    lines above it, so it is in `editor.js`, not in the styler of one line.
+  - `inCode(state, line)` is true for both kinds. Pass it to `style()` with the fence flag.
+  - The language after the opening fence picks a mode in `highlight.js` (`modeOf`). `blockTokens`
+    in `editor.js` runs the mode from the top of the block (at most 3,000 lines above the
+    viewport) and adds the marks `cz-tok-KIND`: keyword, string, comment, number, atom, def,
+    type, builtin, property, tag, meta, inserted, deleted. The colors are `--code-*` in
+    `editor.css`. To add a language, import its mode and add its names to `MODES`.
+- **Horizontal rules** (`---`, `***`, `___`) get the line style `rule`, which draws a thin line;
+  their characters are `syntax`. A rule is no bullet.
+- **Line styles** (headings, code block lines, fences, table lines, rules) must be in
   `lineStyles` of `editor.js`, so that the line gets `cz-line-NAME`.
 - **Hidden Markdown (ADR-014).** With `hide`, the ranges with the style `syntax` outside the lines of
   the selection become `Decoration.replace({})`, and they are atomic for the cursor. The marks of

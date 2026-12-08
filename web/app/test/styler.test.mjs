@@ -2,7 +2,8 @@
 // StylerTests.swift (F006), and more.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runs, fences, inFence } from "../src/lib/styler.js";
+import { runs, fences, inFence, isRule } from "../src/lib/styler.js";
+import { modeOf, tokens } from "../src/lib/highlight.js";
 
 const names = (line, name, fence = false) => runs(line, fence).filter((r) => r[2] === name).map((r) => line.slice(r[0], r[1]));
 
@@ -48,4 +49,38 @@ test("the fence index", () => {
   assert.deepEqual(starts, [2, 11]);
   assert.ok(inFence(starts, 6) && !inFence(starts, 15) && !inFence(starts, 0));
   assert.deepEqual(fences("   ```\n    ```\n``"), [0]);
+});
+
+test("bold and italic together, and horizontal rules (F070)", () => {
+  assert.deepEqual(names("a ***b*** c", "strong"), ["***b***"]);
+  assert.deepEqual(names("a ***b*** c", "emphasis"), ["***b***"]);
+  assert.deepEqual(names("a ___b___ c", "strong"), ["___b___"]);
+  assert.deepEqual(names("a ***b*** c", "syntax"), ["***", "***"]);
+  for (const l of ["---", "***", "___", " - - -", "*****", "> ---"]) assert.equal(names(l, "rule").length, 1, l);
+  for (const l of ["--", "- one", "-- -x", "    ---x", "**bold**"]) assert.equal(names(l, "rule").length, 0, l);
+  assert.deepEqual(names("---", "syntax"), ["---"]);
+  assert.deepEqual(names("- - -", "listMark"), []);
+  assert.ok(isRule("_ _ _") && !isRule("_a_"));
+});
+
+test("fences of ~~~ and their pairs (F070)", () => {
+  assert.deepEqual(fences("a\n~~~py\nx\n~~~\nb"), [2, 10]);
+  // A fence of the other character, or a shorter one, is text in the block.
+  assert.deepEqual(fences("````\n```\n~~~\n````"), [0, 13]);
+  assert.deepEqual(fences("~~~\n```js\n~~~"), [0, 10]);
+  // A closing fence has no info text; a ``` fence has no backtick after it.
+  assert.deepEqual(fences("```\n```js\n```"), [0, 10]);
+  assert.deepEqual(fences("``` a`b\n```"), [8]);
+  assert.deepEqual(names("~~~ python", "fence"), ["~~~ python"]);
+  assert.deepEqual(runs("~~~", true, false), [[0, 3, "codeBlock"]]);
+});
+
+test("the colors of code (F070)", () => {
+  const got = [];
+  tokens(modeOf("js"), ["const a = 'b'; // c", "", "f(1)"], (i, a, b, kind) => got.push([i, kind]));
+  assert.deepEqual(got.filter(([, k]) => ["keyword", "string", "comment", "number"].includes(k)), [[0, "keyword"], [0, "string"], [0, "comment"], [2, "number"]]);
+  assert.ok(modeOf("Python title=x") && modeOf("rs") && modeOf("bash") && modeOf("yaml"));
+  assert.equal(modeOf("no-such-language"), null);
+  assert.equal(modeOf("constructor"), null);
+  assert.equal(modeOf(""), null);
 });

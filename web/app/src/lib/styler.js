@@ -1,11 +1,11 @@
 // The Markdown styler of both clients: style names for ranges of one line. The Mac app shows
-// the same editor (ADR-041, ADR-042). It is for the display only. It reads one line and knows only whether the line is in a code
-// block, which the fence index tells it. Positions are in UTF-16 units, as in a JavaScript
-// string.
+// the same editor (ADR-041, ADR-042). It is for the display only. It reads one line and knows
+// only whether the line is in a code block, which the editor tells it (`fences` and
+// `indentedCode` of editor.js). Positions are in UTF-16 units, as in a JavaScript string.
 //
 // The style names: heading1 to heading6, strong, emphasis, strikethrough, code, codeBlock,
-// fence, quote, listMark, task, taskDone, doneText, link, tag, tableRow, tableRule, and syntax
-// for a Markdown character.
+// fence, quote, listMark, task, taskDone, doneText, link, tag, tableRow, tableRule, rule, and
+// syntax for a Markdown character.
 
 const SP = 32, HASH = 35, STAR = 42, PLUS = 43, DASH = 45, DOT = 46, GT = 62, LB = 91;
 const BS = 92, RB = 93, UNDER = 95, BT = 96, LP = 40, RP = 41, TILDE = 126, X = 120, XX = 88;
@@ -33,21 +33,50 @@ function isTableRule(s, i) {
   return dash;
 }
 
-/// True if the line opens or closes a code block: up to three spaces, then ```.
-export function isFence(s) {
+/// The fence of a line: up to three spaces, then three or more ``` or ~~~. Gives `{ ch, len,
+/// rest }` (the character, the length of the run, the text after it), or null. A ``` fence has
+/// no backtick in its info text.
+export function fenceMark(s) {
   let i = 0;
   while (i < 3 && i < s.length && s.charCodeAt(i) === SP) i++;
-  return i + 2 < s.length && s.charCodeAt(i) === BT && s.charCodeAt(i + 1) === BT && s.charCodeAt(i + 2) === BT;
+  const ch = s.charCodeAt(i);
+  if (ch !== BT && ch !== TILDE) return null;
+  let k = i;
+  while (k < s.length && s.charCodeAt(k) === ch) k++;
+  if (k - i < 3) return null;
+  const rest = s.slice(k);
+  if (ch === BT && rest.includes("`")) return null;
+  return { ch, len: k - i, rest };
+}
+
+/// True if the line looks like a fence. Whether it opens or closes a block, or is text in a
+/// block, comes from `fences`.
+export const isFence = (s) => fenceMark(s) !== null;
+
+/// True if the line from `i` is a horizontal rule: three or more "-", "*" or "_" of one kind,
+/// with spaces between them and nothing else.
+export function isRule(s, i = 0) {
+  let k = i;
+  while (k - i < 3 && k < s.length && s.charCodeAt(k) === SP) k++;
+  const ch = s.charCodeAt(k);
+  if (ch !== DASH && ch !== STAR && ch !== UNDER) return false;
+  let count = 0;
+  for (; k < s.length; k++) {
+    const c = s.charCodeAt(k);
+    if (c === ch) count++;
+    else if (!isSpace(c)) return false;
+  }
+  return count >= 3;
 }
 
 /// Calls `emit(from, to, name)` for each styled run of one line, without its line end. Later
 /// runs go over earlier ones: the line styles first, then the inline styles, then the Markdown
 /// characters.
-export function style(s, inFence, emit) {
+export function style(s, inCode, emit, fence = isFence(s)) {
   const n = s.length;
   if (n === 0) return;
-  if (isFence(s)) return emit(0, n, "fence");
-  if (inFence) return emit(0, n, "codeBlock");
+  if (fence) return emit(0, n, "fence");
+  if (inCode) return emit(0, n, "codeBlock");
   const t = tableStart(s);
   if (t >= 0) {
     if (isTableRule(s, t)) {
@@ -93,6 +122,11 @@ export function style(s, inFence, emit) {
     emit(i, e, "syntax");
     p = e;
   }
+  if (isRule(s, p)) {
+    emit(0, n, "rule");
+    emit(p, n, "syntax");
+    return;
+  }
   let i = p;
   while (i < n && s.charCodeAt(i) === SP) i++;
   if (i - p <= 3) {
@@ -131,10 +165,11 @@ export function style(s, inFence, emit) {
   inline(s, start, n, emit);
 }
 
-/// The runs of one line: [from, to, name].
-export function runs(line, inFence = false) {
+/// The runs of one line: [from, to, name]. `fence` is true for a line that opens or closes a
+/// code block; by default each line that looks like a fence.
+export function runs(line, inCode = false, fence = undefined) {
   const out = [];
-  style(line, inFence, (from, to, name) => out.push([from, to, name]));
+  style(line, inCode, (from, to, name) => out.push([from, to, name]), fence);
   return out;
 }
 
@@ -185,7 +220,8 @@ function codeSpan(s, i, to, emit) {
   return k;
 }
 
-/// Strong (** or __), emphasis (* or _), or strikethrough (~~), up to a run of the same length.
+/// Strong (** or __), emphasis (* or _), both (*** or ___), or strikethrough (~~), up to a run of
+/// the same length.
 function delimited(s, i, to, emit) {
   const ch = s.charCodeAt(i);
   let k = i;
@@ -197,6 +233,7 @@ function delimited(s, i, to, emit) {
     name = "strikethrough";
   } else if (len === 1) name = "emphasis";
   else if (len === 2) name = "strong";
+  else if (len === 3) name = "strongEmphasis";
   else return k;
   // The opening run is before text, and "_" does not open inside a word.
   if (!(k < to && !isSpace(s.charCodeAt(k)))) return k;
@@ -213,7 +250,10 @@ function delimited(s, i, to, emit) {
       while (e < to && s.charCodeAt(e) === ch) e++;
       const closes = e - j === len && !isSpace(s.charCodeAt(j - 1)) && !(ch === UNDER && e < to && isAlnum(s.charCodeAt(e)));
       if (closes && j > k) {
-        emit(i, e, name);
+        if (name === "strongEmphasis") {
+          emit(i, e, "strong");
+          emit(i, e, "emphasis");
+        } else emit(i, e, name);
         inline(s, k, j, emit);
         emit(i, k, "syntax");
         emit(j, e, "syntax");
@@ -264,16 +304,26 @@ function link(s, i, to, emit) {
   return k + 1;
 }
 
-/// The start offsets of the fence lines of a text, in order.
+/// The start offsets of the fence lines of a text, in order: an opening fence, then its closing
+/// fence. A closing fence has the character of the opening one, at least as many of it, and no
+/// info text. A block that does not close runs to the end of the text.
 export function fences(text) {
   const out = [];
+  let open = null;
   let at = 0;
   while (at <= text.length) {
     let end = text.indexOf("\n", at);
     if (end < 0) end = text.length;
-    let i = at;
-    while (i - at < 3 && i < end && text.charCodeAt(i) === SP) i++;
-    if (i + 3 <= end && text.charCodeAt(i) === BT && text.charCodeAt(i + 1) === BT && text.charCodeAt(i + 2) === BT) out.push(at);
+    const f = fenceMark(text.slice(at, Math.min(end, at + 3 + 1024)));
+    if (f) {
+      if (!open) {
+        out.push(at);
+        open = f;
+      } else if (f.ch === open.ch && f.len >= open.len && f.rest.trim() === "") {
+        out.push(at);
+        open = null;
+      }
+    }
     at = end + 1;
   }
   return out;
