@@ -1,6 +1,6 @@
 [package]
 name = "chaoz-mcp"
-version = "0.3.2"
+version = "0.3.3"
 edition.workspace = true
 license.workspace = true
 description = "The tools of chaoz for AI agents over the Model Context Protocol, for the server and the client."
