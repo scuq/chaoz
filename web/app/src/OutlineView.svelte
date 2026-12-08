@@ -20,6 +20,8 @@
   // and outdent. In the title row, Tab is a tab.
   import { onMount, tick, untrack } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
+  import { runScopeHandlers } from "@codemirror/view";
+  import { deleteCharBackward } from "@codemirror/commands";
   import { rowHTML } from "./lib/rowtext.js";
   import { selectionMarkdown } from "./lib/outline.js";
   import { LETTERS, isPrefix } from "./lib/outlinekeys.js";
@@ -69,6 +71,12 @@
   /// The item that Return added and that is in the edit: Return adds the next one.
   let adding = null;
   let editor = null;
+  /// The item of `editor`.
+  let editorFor = null;
+  /// The keys that came after a command started an edit, such as Return, and before the editor
+  /// of the row was there: they go into that editor, so that no letter runs a command.
+  let typedAhead = [];
+  let editStarted = 0;
   /// The branch in focus (F014), or null for the whole note.
   let hoist = $state.raw(null);
   /// Done items do not show, in each outline (F016). The setting stays in the browser.
@@ -292,7 +300,18 @@
     selection = [];
     lead = anchor = n;
     reveal(rowOf(n));
+    typedAhead = [];
+    editStarted = performance.now();
     editing = { node: n, ...where };
+  }
+
+  /// The keys typed before the editor of the row was there: letters, Backspace, and Escape.
+  function replay(view, keys) {
+    for (const k of keys) {
+      if (k === "Backspace") deleteCharBackward(view);
+      else if (k === "Escape") return runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Escape", bubbles: true }), "editor");
+      else view.dispatch(view.state.replaceSelection(k), { userEvent: "input.type", scrollIntoView: true });
+    }
   }
   /// The action of the text of the row in the edit: its editor, from its start to its end.
   function rowEditor(host, e) {
@@ -322,7 +341,9 @@
       },
     });
     editor = mine;
+    editorFor = n;
     mine.focus();
+    if (typedAhead.length) replay(mine.view, typedAhead.splice(0));
     // A point of a click, or an edge at x from an arrow key: after the layout of the editor.
     if (e.point || e.edge) {
       mine.view.requestMeasure({
@@ -348,7 +369,7 @@
       },
       destroy() {
         mine.destroy();
-        if (editor === mine) editor = null;
+        if (editor === mine) editor = editorFor = null;
       },
     };
   }
@@ -873,6 +894,15 @@
   /// The keys of the command mode.
   function key(e) {
     if (e.target !== scroller) return;
+    // An edit started and its editor is not there yet: the key waits for it, at most a second.
+    if (editing && editorFor !== editing.node && performance.now() - editStarted < 1000) {
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+      if (plain && (e.key.length === 1 || e.key === "Backspace" || e.key === "Escape")) {
+        e.preventDefault();
+        typedAhead.push(e.key);
+        return;
+      }
+    }
     const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     const n = current() ?? model.note;
     const run = (name, f) => {

@@ -930,8 +930,15 @@ for (const name of names) {
     await page.keyboard.type("salt");
     await keys("Escape");
     assert.deepEqual(await lines(), ["[done] milk", "[open] eggs", "[open] bread", "[open] butter", "[open] salt"]);
+    // Keys right after Return go into the new item, also before its editor is there.
+    await page.evaluate(() => {
+      const el = document.querySelector(".outline");
+      for (const key of ["Enter", "o", "i", "l", "Escape"]) el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(() => chaoz.outline()?.lines.includes("[open] oil") && chaoz.outline()?.editing === null);
+    assert.deepEqual(await lines(), ["[done] milk", "[open] eggs", "[open] bread", "[open] butter", "[open] salt", "[open] oil"]);
     await runCommand("Uncheck all items");
-    assert.deepEqual((await outline()).shown, ["Shop", "milk", "eggs", "bread", "butter", "salt"]);
+    assert.deepEqual((await outline()).shown, ["Shop", "milk", "eggs", "bread", "butter", "salt", "oil"]);
     await page.evaluate(() => chaoz.idle());
     assert.equal(await page.evaluate((id) => chaoz.call("text", id), shop), "Shop\n#list");
     // With hidden Markdown, the title row shows the tag line as badges (F075).
