@@ -225,8 +225,10 @@ import Testing
             let page = e.webView.url
             e.webView.load(URLRequest(url: URL(string: "https://example.com/")!))
             e.webView.load(URLRequest(url: URL(fileURLWithPath: "/etc/hosts")))
+            // The web view shows the address of a load until the policy cancels it: a slow
+            // machine (CI) takes more than half a second for the two loads.
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.5))
-            #expect(e.webView.url == page)
+            #expect(until { e.webView.url == page })
             e.simulate(.type("!"))
             #expect(e.text == "!text", "the editor still works")
         }
