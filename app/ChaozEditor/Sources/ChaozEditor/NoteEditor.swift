@@ -121,7 +121,31 @@ public struct EditorTheme: Equatable, Sendable {
 }
 
 /// The reading settings of principle 6.
+/// The font of the text of notes and outlines (F071).
+public enum ReadingFont: String, CaseIterable, Sendable {
+    case plex, system, serif
+
+    public var title: String {
+        switch self {
+        case .plex: "IBM Plex Sans"
+        case .system: "System"
+        case .serif: "Serif"
+        }
+    }
+
+    /// The CSS font stack, as FONTS of web/app/src/lib/settings.js.
+    public var css: String {
+        switch self {
+        case .plex: #""IBM Plex Sans", system-ui, sans-serif"#
+        case .system: #"-apple-system, system-ui, "Segoe UI", Roboto, sans-serif"#
+        case .serif: #"ui-serif, "New York", "Iowan Old Style", Georgia, serif"#
+        }
+    }
+}
+
 public struct ReadingSettings: Equatable, Sendable {
+    /// The font of the text.
+    public var font: ReadingFont
     /// The size of the text font in points.
     public var fontSize: Double
     /// The line height as a multiple of the font size.
@@ -131,7 +155,8 @@ public struct ReadingSettings: Equatable, Sendable {
     /// Hides the marks of bold, italic, code, links, and headings outside the line of the cursor.
     public var hidesMarkdown: Bool
 
-    public init(fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72, hidesMarkdown: Bool = false) {
+    public init(font: ReadingFont = .plex, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72, hidesMarkdown: Bool = false) {
+        self.font = font
         self.fontSize = fontSize
         self.lineHeight = lineHeight
         self.lineWidth = lineWidth

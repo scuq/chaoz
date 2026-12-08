@@ -257,6 +257,38 @@ import Testing
             #expect((look["bullets"] as? NSNumber)?.intValue == 1)
             #expect(look["lang"] as? String == "swift")
             #expect(look["copy"] as? Bool == true)
+            // The box has the size of the text and its middle on the middle of the text (F071),
+            // and the Font setting gives the font of the text.
+            for font in ReadingFont.allCases {
+                e.reading = ReadingSettings(font: font, hidesMarkdown: true)
+                e.flush()
+                let m = js(e, """
+                    await document.fonts.ready;
+                    const box = document.querySelector(".cz-taskbox input").getBoundingClientRect();
+                    const line = document.querySelector(".cz-taskbox").closest(".cm-line");
+                    const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                    let t;
+                    while ((t = w.nextNode()) && !t.textContent.trim());
+                    const r = document.createRange();
+                    r.setStart(t, 0);
+                    r.setEnd(t, 1);
+                    const g = r.getClientRects()[0];
+                    const cs = getComputedStyle(line);
+                    const ctx = document.createElement("canvas").getContext("2d");
+                    ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
+                    const x = ctx.measureText("x");
+                    const base = g.top + x.fontBoundingBoxAscent;
+                    return { family: getComputedStyle(document.querySelector(".cm-scroller")).fontFamily,
+                             size: box.height / parseFloat(cs.fontSize), above: (base - (box.top + box.bottom) / 2) / parseFloat(cs.fontSize) };
+                    """) as? [String: Any] ?? [:]
+                print("native: font", font, m)
+                #expect((m["family"] as? String)?.hasPrefix(String(font.css.replacingOccurrences(of: "\"", with: "").prefix(8))) == true, "\(font)")
+                #expect(abs(((m["size"] as? NSNumber)?.doubleValue ?? 0) - 0.8) < 0.02, "\(font)")
+                // The middle of the box at about 0.3em over the baseline.
+                #expect(abs(((m["above"] as? NSNumber)?.doubleValue ?? 0) - 0.3) < 0.06, "\(font)")
+            }
+            e.reading = ReadingSettings(font: .system, hidesMarkdown: true)
+            e.flush()
             // A click on the first box marks the task done in the text, as one step of undo.
             _ = js(e, "document.querySelector('.cz-taskbox input').click(); return true")
             #expect(until { e.text.contains("- [x] an open task") })

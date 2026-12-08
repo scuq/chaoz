@@ -10,6 +10,8 @@ struct AppSettings: Equatable {
 
     /// Dark is the default: Midnight, of ADR-018.
     var theme: Theme = .dark
+    /// The font of the text: the system font (SF Pro) by default (F071).
+    var font: ReadingFont = .system
     var fontSize: Double = 14
     var lineHeight: Double = 1.2
     /// Characters; nil uses the full width. A centered column of 80 is the default (F022).
@@ -21,6 +23,7 @@ struct AppSettings: Equatable {
     static func load(_ d: UserDefaults = .standard) -> AppSettings {
         var s = AppSettings()
         s.theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .dark
+        s.font = ReadingFont(rawValue: d.string(forKey: "noteFont") ?? "") ?? .system
         if d.object(forKey: "fontSize") != nil { s.fontSize = d.double(forKey: "fontSize") }
         if d.object(forKey: "lineHeight") != nil { s.lineHeight = d.double(forKey: "lineHeight") }
         if d.object(forKey: "lineWidth") != nil { s.lineWidth = d.integer(forKey: "lineWidth") > 0 ? d.integer(forKey: "lineWidth") : nil }
@@ -34,6 +37,7 @@ struct AppSettings: Equatable {
 
     func save(_ d: UserDefaults = .standard) {
         d.set(theme.rawValue, forKey: "theme")
+        d.set(font.rawValue, forKey: "noteFont")
         d.set(fontSize, forKey: "fontSize")
         d.set(lineHeight, forKey: "lineHeight")
         d.set(lineWidth ?? 0, forKey: "lineWidth")
@@ -42,7 +46,7 @@ struct AppSettings: Equatable {
     }
 
     var reading: ReadingSettings {
-        ReadingSettings(fontSize: fontSize, lineHeight: lineHeight, lineWidth: lineWidth, hidesMarkdown: hidesMarkdown)
+        ReadingSettings(font: font, fontSize: fontSize, lineHeight: lineHeight, lineWidth: lineWidth, hidesMarkdown: hidesMarkdown)
     }
 
     /// The appearance of the whole app; nil follows the system.
@@ -72,6 +76,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     private let captureFields = [ShortcutField(), ShortcutField()]
     private let theme = NSPopUpButton()
+    private let font = NSPopUpButton()
     private let size = NSSlider(value: 16, minValue: 11, maxValue: 28, target: nil, action: nil)
     private let sizeLabel = NSTextField(labelWithString: "")
     private let height = NSSlider(value: 1.4, minValue: 1.0, maxValue: 2.0, target: nil, action: nil)
@@ -89,7 +94,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.title = "Settings"
         window.isReleasedWhenClosed = false
         theme.addItems(withTitles: AppSettings.Theme.allCases.map(\.title))
-        for c in [theme, size, height, width, fullWidth, hide] as [NSControl] {
+        font.addItems(withTitles: ReadingFont.allCases.map(\.title))
+        for c in [theme, font, size, height, width, fullWidth, hide] as [NSControl] {
             c.target = self
             c.action = #selector(changed)
         }
@@ -101,6 +107,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         let grid = NSGridView(views: [
             [label("Theme"), theme, NSGridCell.emptyContentView],
+            [label("Font"), font, NSGridCell.emptyContentView],
             [label("Font size"), size, sizeLabel],
             [label("Line height"), height, heightLabel],
             [label("Line width"), width, widthLabel],
@@ -153,6 +160,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private func refresh() {
         theme.selectItem(at: AppSettings.Theme.allCases.firstIndex(of: settings.theme) ?? 0)
+        font.selectItem(at: ReadingFont.allCases.firstIndex(of: settings.font) ?? 0)
         size.doubleValue = settings.fontSize
         sizeLabel.stringValue = "\(Int(settings.fontSize)) pt"
         height.doubleValue = settings.lineHeight
@@ -172,6 +180,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         var s = settings
         switch sender {
         case theme: s.theme = AppSettings.Theme.allCases[max(0, theme.indexOfSelectedItem)]
+        case font: s.font = ReadingFont.allCases[max(0, font.indexOfSelectedItem)]
         case size: s.fontSize = size.doubleValue.rounded()
         case height: s.lineHeight = (height.doubleValue * 20).rounded() / 20
         case width: s.lineWidth = Int(width.doubleValue.rounded())

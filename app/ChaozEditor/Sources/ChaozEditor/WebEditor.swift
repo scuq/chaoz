@@ -491,6 +491,7 @@ public final class WebEditor: NSObject, NoteEditor {
             "--editor-code": css(code),
             "--sans": "\"\(theme.textFamily)\", -apple-system, sans-serif",
             "--mono": "\"\(theme.monoFamily)\", ui-monospace, monospace",
+            "--note-font": r.font.css,
             "--reading-size": "\(r.fontSize)px",
             "--reading-height": "\(r.lineHeight)",
             "--reading-width": r.lineWidth.map { "\(Double($0) / 2)em" } ?? "none",

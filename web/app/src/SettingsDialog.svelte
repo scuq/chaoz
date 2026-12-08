@@ -2,7 +2,7 @@
   // Settings (F064), as the settings window of the app: the theme and the text, the account,
   // and the AI endpoints of the user on the server (ADR-030). Each change applies at once.
   import { onMount } from "svelte";
-  import { THEMES, LIMITS } from "./lib/settings.js";
+  import { THEMES, FONTS, LIMITS } from "./lib/settings.js";
   import { scopeText, rightsText, endpointSpec, callLine, endOfDay } from "./lib/endpoints.js";
 
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
@@ -124,6 +124,14 @@
       <label for="set-theme">Theme</label>
       <select id="set-theme" value={settings.theme} onchange={(e) => set({ theme: e.currentTarget.value })}>
         {#each THEMES as [value, title] (value)}
+          <option {value}>{title}</option>
+        {/each}
+      </select>
+      <span></span>
+
+      <label for="set-font">Font</label>
+      <select id="set-font" value={settings.font} onchange={(e) => set({ font: e.currentTarget.value })}>
+        {#each FONTS as [value, title] (value)}
           <option {value}>{title}</option>
         {/each}
       </select>

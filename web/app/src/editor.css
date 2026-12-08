@@ -50,7 +50,7 @@
 }
 
 #app .cm-editor .cm-scroller {
-  font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--sans);
+  font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--note-font, var(--sans));
   overflow: auto;
 }
 
@@ -150,10 +150,16 @@
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  width: 1.05em;
-  height: 1.05em;
-  margin: 0 0.5em 0 0;
-  vertical-align: -0.17em;
+  /* An input does not take the font size of its line: without this, the size and the place of
+     the box follow the default font of inputs, and the box sits low. */
+  font-size: inherit;
+  box-sizing: border-box;
+  width: 0.8em;
+  height: 0.8em;
+  margin: 0 0.45em 0 0;
+  /* The middle of the box at 0.3em over the baseline: between the middle of the small letters
+     and the middle of the capitals. */
+  vertical-align: -0.075em;
   border: 1.5px solid var(--blood-red);
   border-radius: 3px;
   background: transparent;
@@ -163,10 +169,10 @@
 .cz-taskbox input:checked::after {
   content: "";
   position: absolute;
-  left: 0.3em;
-  top: 0.08em;
-  width: 0.25em;
-  height: 0.55em;
+  left: 0.22em;
+  top: 0.04em;
+  width: 0.18em;
+  height: 0.4em;
   border: solid var(--background);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);

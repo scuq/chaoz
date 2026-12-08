@@ -135,6 +135,8 @@ The note list shows the title, two lines of the text without Markdown marks, and
 last change. Drag its edge to change its width; the app keeps it.
 
 The editor shows a note as a centered column of 80 characters (change the width in Settings).
+The text is in the system font (SF Pro); Aa › Font or Settings › Font changes it to IBM Plex Sans
+or a serif. The web client uses IBM Plex Sans by default and has the same choice in Settings.
 Headings are larger and in the accent color, and #tags show as pills. A Markdown table (a header
 line, then a line such as `|---|---|`) shows as a grid with aligned columns. The row with the
 cursor shows its Markdown.

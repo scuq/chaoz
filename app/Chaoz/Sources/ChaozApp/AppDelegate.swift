@@ -705,6 +705,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         settingsWindow?.settings = s
     }
 
+    /// Aa › Font (F071).
+    @objc func chooseFont(_ sender: NSMenuItem) {
+        guard let f = (sender.representedObject as? String).flatMap(ReadingFont.init(rawValue:)) else { return }
+        change { $0.font = f }
+    }
+
     @objc func bigger(_ sender: Any?) { change { $0.fontSize = min(28, $0.fontSize + 1) } }
     @objc func smaller(_ sender: Any?) { change { $0.fontSize = max(11, $0.fontSize - 1) } }
 }
@@ -714,6 +720,10 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleHideMarkdown(_:)) {
             item.state = editor.reading.hidesMarkdown ? .on : .off
+        }
+        if item.action == #selector(chooseFont(_:)) {
+            item.state = item.representedObject as? String == settings.font.rawValue ? .on : .off
+            return true
         }
         if item.action == #selector(toggleOutline(_:)) {
             item.title = outlineShowing ? "Convert to Text" : "Convert to Outline"
@@ -828,6 +838,13 @@ extension AppDelegate: NSToolbarDelegate {
             menu.addItem(withTitle: "Italic", action: #selector(italic(_:)), keyEquivalent: "")
             menu.addItem(withTitle: "Code", action: #selector(code(_:)), keyEquivalent: "")
             menu.addItem(withTitle: "Link", action: #selector(link(_:)), keyEquivalent: "")
+            // F071: the font of the text.
+            menu.addItem(.separator())
+            let fonts = NSMenu(title: "Font")
+            for f in ReadingFont.allCases {
+                fonts.addItem(withTitle: f.title, action: #selector(chooseFont(_:)), keyEquivalent: "").representedObject = f.rawValue
+            }
+            menu.addItem(withTitle: "Font", action: nil, keyEquivalent: "").submenu = fonts
             item.menu = menu
             return item
         case .info:

@@ -1143,7 +1143,7 @@
     position: relative;
     outline: none;
     background: var(--background);
-    font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--sans);
+    font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--note-font, var(--sans));
   }
 
   .space {
