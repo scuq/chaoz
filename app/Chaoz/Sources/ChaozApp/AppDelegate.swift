@@ -2,13 +2,10 @@ import AppKit
 import ChaozCore
 import ChaozEditor
 
-/// The engine of the note editor: the editor of the web client (ADR-041, F066). The rows of the
-/// outline keep TextKit 2. CHAOZ_EDITOR_ENGINE=textkit (or the default editorEngine=textkit)
-/// takes TextKit 2 for notes too, and so does a build with no page of the editor.
+/// The editor of text notes and outlines: the editor and the outline of the web client in a web
+/// view (ADR-041, ADR-042). Its calls do not wait for the page.
 @MainActor
-private func makeNoteEditor() -> any NoteEditor {
-    let choice = ProcessInfo.processInfo.environment["CHAOZ_EDITOR_ENGINE"] ?? UserDefaults.standard.string(forKey: "editorEngine")
-    guard choice != "textkit", WebEditor.isAvailable else { return TextKit2Editor() }
+private func makeNoteEditor() -> WebEditor {
     let editor = WebEditor()
     editor.waits = false
     return editor
@@ -22,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// Saves and index work run here, in order, never on the main thread.
     private let queue = DispatchQueue(label: "chaoz.store")
     private var window: NSWindow!
-    fileprivate let editor: any NoteEditor = makeNoteEditor()
+    fileprivate let editor = makeNoteEditor()
     private let list = NoteList()
     private let sidebar = Sidebar()
     private var split: NSSplitViewController!
@@ -36,13 +33,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var lastMode = KeyMode.note
     private var statusObservers: [Any] = []
     private var current: String?
-    /// The note whose outline the web view shows (F068), or nil.
-    private var webOutlineNote: String?
-    /// CHAOZ_OUTLINE_ENGINE=web shows outlines with the outline of the web client in the web view
-    /// of the editor (spike F068).
-    private var usesWebOutline: Bool {
-        editor is WebEditor && ProcessInfo.processInfo.environment["CHAOZ_OUTLINE_ENGINE"] == "web"
-    }
     private var idle: Timer?
     private var listRefresh: Timer?
     private var seenVersion: UInt64 = 0
@@ -61,20 +51,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// A short message in the status line, for example after Save Version.
     private var flash: String?
     private var watcher: StoreWatcher?
-    /// The editor area: the text of the note, or its outline (F018).
+    /// The editor area: the text of the note, or its outline (F018), both in the web view.
     private let area = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 760))
-    /// Made at the first switch to an outline, then used again for each note.
-    private var outliner: Outliner?
     /// The first display is over: a note with items opens as an outline. Before it, the text shows,
     /// so the user can type at once (principle 1).
     private var readyForOutline = false
     private var keyObservers: [Any] = []
     /// The outline of the current note shows, not its text.
-    var outlineShowing: Bool { visibleOutliner != nil }
-    private var visibleOutliner: Outliner? {
-        guard let outliner, !outliner.view.isHidden else { return nil }
-        return outliner
-    }
+    var outlineShowing: Bool { editor.showsOutline }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Measure.lap("launched")
@@ -89,8 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         }
         list.onSelect = { [weak self] id in self?.show(id) }
         list.thumbnail = { [weak self] hash in self?.attachmentImage(hash) }
-        (editor as? TextKit2Editor)?.imageProvider = { [weak self] hash in self?.attachmentImage(hash) }
-        (editor as? WebEditor)?.attachmentFile = { [weak self] hash in
+        editor.attachmentFile = { [weak self] hash in
             self?.store?.attachmentPath(hash: hash).map { URL(fileURLWithPath: $0) }
         }
         list.onSearch = { [weak self] query in self?.reloadList(query: query) }
@@ -100,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             self.reloadList(query: "")
         }
         editor.delegate = self
+        editor.outlineDelegate = self
         apply(settings)
 
         split = NSSplitViewController()
@@ -180,10 +164,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         statusObservers.append(window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.updateStatus() }
         })
-        // Hide Done Items is kept in the user defaults by the outliner.
-        statusObservers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateStatus() }
-        })
         // The columns keep the widths the user gives them; the first start gives the sidebar 200
         // points and the note list 280.
         if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames chaoz.columns") == nil {
@@ -194,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         window.makeKeyAndOrderFront(nil)
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             keyObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateOutlineKeys() }
+                MainActor.assumeIsolated { self?.updateStatus() }
             })
         }
 
@@ -207,7 +187,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             let dark = app.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             MainActor.assumeIsolated {
                 self?.editor.theme = dark ? .dark : .light
-                self?.outliner?.theme = dark ? .dark : .light
             }
         }
         seenVersion = (try? store.dataVersion()) ?? 0
@@ -234,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                     GlobalKeys.shared.register(self.settings.captureKeys)
                 }
                 self.readyForOutline = true
-                if let id = self.current, self.visibleOutliner == nil, self.hasOutline(id) { self.showOutline() }
+                if let id = self.current, !self.outlineShowing, self.hasOutline(id) { self.showOutline() }
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
                 if !snapshot {
@@ -252,7 +231,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private func apply(_ s: AppSettings) {
         NSApp.appearance = s.appearance
         editor.reading = s.reading
-        outliner?.reading = s.reading
         updateStatus()
     }
 
@@ -315,10 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private func refreshFromStore() {
         guard let store else { return }
         reloadList(query: list.query)
-        if let outline = visibleOutliner {
-            outline.reload()
-        } else if let id = webOutlineNote, id == current, let rows = try? store.outlineJson(id: id) {
-            (editor as? WebEditor)?.reloadOutline(rows)
+        if outlineShowing, let id = current, let rows = try? store.outlineJson(id: id) {
+            editor.reloadOutline(rows)
         } else if let id = current, let item = try? store.get(id: id) {
             let sel = editor.selection
             if hasOutline(id) {
@@ -379,83 +355,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
-        if usesWebOutline, let web = editor as? WebEditor, let rows = try? store.outlineJson(id: id) {
-            web.outlineDelegate = self
-            web.openOutline(rows)
-            webOutlineNote = id
-            outliner?.view.isHidden = true
-            editor.view.isHidden = false
-            editor.focus()
-            updateOutlineKeys()
-            return
-        }
-        let o: Outliner
-        if let existing = visibleOutliner, existing.note.id == id {
-            o = existing
-        } else {
-            guard let model = try? OutlineModel(store: store, note: id) else { return }
-            if let outliner {
-                o = outliner
-                o.open(model)
-            } else {
-                o = Outliner(model: model, theme: editor.theme, reading: settings.reading)
-                o.onChange = { [weak self] in self?.scheduleListRefresh() }
-                o.onOpenNote = { [weak self] id in self?.openAsNote(id) }
-                o.onPending = { [weak self] in self?.updateStatus() }
-                o.view.frame = area.bounds
-                o.view.autoresizingMask = [.width, .height]
-                area.addSubview(o.view)
-                outliner = o
-            }
-        }
-        o.view.isHidden = false
-        editor.view.isHidden = true
-        o.list.clipChanged()
-        if let f = focus, let n = o.model.byId[f] {
-            if length > 0 { o.select(n, at: position, length: length) } else { o.navigate(n) }
-        } else if length > 0, position < (o.note.text as NSString).length {
-            o.select(o.note, at: position, length: length)
-        } else {
-            o.focus()
-        }
-        updateOutlineKeys()
+        guard let rows = try? store.outlineJson(id: id) else { return }
+        // A match in the note text shows in the title row.
+        editor.openOutline(rows, item: focus ?? (length > 0 ? id : nil), at: position, length: length)
+        window.makeFirstResponder(editor.webView)
+        updateStatus()
     }
 
     private func hideOutline() {
-        if webOutlineNote != nil {
-            webOutlineNote = nil
-            (editor as? WebEditor)?.closeOutline()
-        }
-        outliner?.view.isHidden = true
-        editor.view.isHidden = false
-        updateOutlineKeys()
-    }
-
-    private func updateOutlineKeys() {
-        MainMenu.setOutlineKeys(visibleOutliner != nil && window.isKeyWindow)
+        editor.closeOutline()
         updateStatus()
     }
 
     /// Shift-Command-O converts the note (ADR-023): in a text note, the lines after the title
     /// become items, or an empty first item comes; in an outline, the items become list lines
-    /// after the text and go to the trash.
+    /// after the text and go to the trash. The page does it, with the code of the web client.
     @objc func toggleOutline(_ sender: Any?) {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
-        guard let model = try? OutlineModel(store: store, note: id) else { return }
-        if outlineShowing {
-            guard let text = try? model.itemsToText() else { return }
-            hideOutline()
-            editor.open(text, at: (text as NSString).length)
-            editor.focus()
-        } else {
-            let made = (try? model.linesToItems()) ?? []
-            if made.isEmpty, model.note.children.isEmpty { _ = try? model.add(.child, to: nil) }
-            showOutline()
-            if made.isEmpty, let o = visibleOutliner, let first = o.note.children.first { o.beginEdit(first) }
+        let done: (Any?) -> Void = { [weak self] _ in
+            self?.scheduleListRefresh()
+            self?.updateStatus()
         }
-        scheduleListRefresh()
+        if outlineShowing {
+            editor.convertToText(done: done)
+        } else if let rows = try? store.outlineJson(id: id) {
+            editor.convertToOutline(rows, done: done)
+            window.makeFirstResponder(editor.webView)
+        }
     }
 
     private func openAsNote(_ id: String) {
@@ -476,8 +404,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         return p
     }
 
-    /// The editor of the Format commands: the row with the cursor in the outline.
-    private var formatEditor: (any NoteEditor)? { visibleOutliner == nil ? editor : visibleOutliner?.focusedEditor }
 
     /// The notes of the palette: the newest for an empty query, else the core search.
     private func paletteNotes(_ query: String) -> [PaletteModel.Note] {
@@ -598,7 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if palette.isOpen { palette.close() }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-        if current != nil, visibleOutliner == nil, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if current != nil, !outlineShowing, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             editor.focus()
         } else {
             newNote(nil)
@@ -612,10 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if palette.isOpen { palette.close() } else { palette.open(over: window) }
     }
 
-    @objc func focusEditor() {
-        guard let outline = visibleOutliner else { editor.focus(); return }
-        outline.focus()
-    }
+    @objc func focusEditor() { editor.focus() }
 
     @objc func deleteNote(_ sender: Any?) {
         guard let id = current else { return }
@@ -646,30 +569,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         reloadList(query: list.query)
     }
 
-    @objc func bold(_ sender: Any?) { formatEditor?.perform(.bold) }
-    @objc func italic(_ sender: Any?) { formatEditor?.perform(.italic) }
-    @objc func code(_ sender: Any?) { formatEditor?.perform(.code) }
-    @objc func link(_ sender: Any?) { formatEditor?.perform(.link) }
-    @objc func heading(_ sender: NSMenuItem) { formatEditor?.perform(.heading(sender.tag)) }
-    @objc func bulletList(_ sender: Any?) { formatEditor?.perform(.bulletList) }
-    @objc func table(_ sender: Any?) { formatEditor?.perform(.table) }
+    @objc func bold(_ sender: Any?) { editor.perform(.bold) }
+    @objc func italic(_ sender: Any?) { editor.perform(.italic) }
+    @objc func code(_ sender: Any?) { editor.perform(.code) }
+    @objc func link(_ sender: Any?) { editor.perform(.link) }
+    @objc func heading(_ sender: NSMenuItem) { editor.perform(.heading(sender.tag)) }
+    @objc func bulletList(_ sender: Any?) { editor.perform(.bulletList) }
+    @objc func table(_ sender: Any?) { editor.perform(.table) }
 
-    @objc func exportMarkdown(_ sender: Any?) { export(ext: "md") { OutlineExport.markdown(text: $0.noteText, items: $0.note.children) } }
-    @objc func exportOPML(_ sender: Any?) { export(ext: "opml") { OutlineExport.opml(text: $0.noteText, items: $0.note.children) } }
+    @objc func exportMarkdown(_ sender: Any?) { export(ext: "md") }
+    @objc func exportOPML(_ sender: Any?) { export(ext: "opml") }
 
-    /// Export (F017): the note with its outline to a file that the user picks.
-    private func export(ext: String, _ make: @escaping (OutlineModel) -> String) {
+    /// Export (F017): the note with its outline to a file that the user picks. The page makes the
+    /// file, with the code of the web client.
+    private func export(ext: String) {
         guard let id = current else { return }
         saveChanges()
         queue.sync {}
-        guard let model = try? OutlineModel(store: store, note: id) else { return }
+        guard let rows = try? store.outlineJson(id: id), let item = try? store.get(id: id) else { return }
         let panel = NSSavePanel()
-        let name = NotePreview.title(model.note.text).replacingOccurrences(of: "/", with: "-")
-        panel.nameFieldStringValue = name + "." + ext
-        panel.beginSheetModal(for: window) { response in
+        panel.nameFieldStringValue = NotePreview.title(item.text).replacingOccurrences(of: "/", with: "-") + "." + ext
+        panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            try? make(model).write(to: url, atomically: true, encoding: .utf8)
+            self?.editor.export(rows, as: ext) { text in try? text?.write(to: url, atomically: true, encoding: .utf8) }
         }
+    }
+
+    /// A command of the Outline menu: its name in web/app/src/lib/outlinekeys.js.
+    @objc func outlineCommand(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        editor.outlineCommand(name)
     }
 
     @objc func goBack(_ sender: Any?) { if let id = history.back(valid: noteExists) { show(id) } }
@@ -684,11 +613,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// The mode from the view with the keys; the last mode, dim, while the keys are elsewhere.
     private func keyMode() -> (KeyMode, Bool) {
         guard let window, let fr = window.firstResponder as? NSView else { return (lastMode, false) }
-        if let o = visibleOutliner, fr.isDescendant(of: o.view) {
-            if fr.superview is RowCell { return (.outlineEdit, true) }
-            return (.outlineCommand, true)
+        if fr.isDescendant(of: editor.view) {
+            guard outlineShowing else { return (.note, true) }
+            return (editor.outlineMode.editing ? .outlineEdit : .outlineCommand, true)
         }
-        if visibleOutliner == nil, fr.isDescendant(of: editor.view) { return (.note, true) }
         return (lastMode, false)
     }
 
@@ -697,8 +625,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         let (mode, active) = keyMode()
         if active { lastMode = mode }
         statusLine.show(mode: mode, active: active && window.isKeyWindow, hidesMarkdown: settings.hidesMarkdown,
-                        hidesDone: UserDefaults.standard.bool(forKey: "outlineHidesDone"), outline: visibleOutliner != nil,
-                        pending: visibleOutliner?.pendingKeys ?? "", note: statusNote)
+                        hidesDone: editor.outlineMode.hidesDone, outline: outlineShowing,
+                        pending: editor.outlineMode.pending, note: statusNote)
         updateHelpBar()
     }
 
@@ -720,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if let p = infoPopover, p.isShown { p.close(); return }
         guard let id = current, let item = try? store.get(id: id) else { return }
         saveChanges()
-        let text = visibleOutliner == nil ? editor.text : item.text
+        let text = outlineShowing ? item.text : editor.text
         let p = NSPopover()
         p.behavior = .transient
         p.contentViewController = NoteInfo(text: text,
@@ -735,10 +663,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     }
     /// In the outline, Task and Done / Open change the task state of the items (F016).
     @objc func task(_ sender: Any?) {
-        if let o = visibleOutliner { o.toggleTask(o.commandNodes) } else { formatEditor?.perform(.task) }
+        editor.perform(.task)
     }
     @objc func toggleDone(_ sender: Any?) {
-        if let o = visibleOutliner { o.toggleDone(o.commandNodes) } else { formatEditor?.perform(.toggleDone) }
+        editor.perform(.toggleDone)
     }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
         change { $0.hidesMarkdown.toggle() }
@@ -824,6 +752,10 @@ extension AppDelegate: NSMenuItemValidation {
         if item.action == #selector(goForward(_:)) { return history.canGoForward }
         if item.action == #selector(putBack(_:)) {
             return current.flatMap { try? store.inTrash(id: $0) } == true
+        }
+        if item.action == #selector(outlineCommand(_:)) {
+            if item.representedObject as? String == "hideDone" { item.state = editor.outlineMode.hidesDone ? .on : .off }
+            return outlineShowing
         }
         if item.action == #selector(backToOutline(_:)) {
             return current.flatMap { parentNote(of: $0) } != nil
@@ -1025,8 +957,7 @@ extension AppDelegate {
     }
 
     func attachmentsArrived() {
-        (editor as? TextKit2Editor)?.refreshImages()
-        (editor as? WebEditor)?.refreshImages()
+        editor.refreshImages()
         reloadList(query: list.query)
     }
 }
@@ -1233,7 +1164,7 @@ extension AppDelegate: SyncHost {
         seenVersion = (try? store.dataVersion()) ?? seenVersion
         if changed.isEmpty || changed.contains(where: { $0 == current }) {
             refreshFromStore()
-            if let id = current, visibleOutliner == nil {
+            if let id = current, !outlineShowing {
                 editor.isEditable = !((try? store.isReadOnly(id: id)) ?? false)
             }
         } else {
@@ -1245,7 +1176,7 @@ extension AppDelegate: SyncHost {
     func syncStatusChanged() { updateStatus() }
 }
 
-// MARK: The outline of the web client (F068)
+// MARK: The outline of the web client (ADR-042)
 
 extension AppDelegate: WebOutlineDelegate {
     func outlineEdit(_ steps: String) throws -> [String] {
@@ -1255,10 +1186,15 @@ extension AppDelegate: WebOutlineDelegate {
     }
 
     func outlineRows() -> String? {
-        webOutlineNote.flatMap { try? store.outlineJson(id: $0) }
+        guard outlineShowing else { return nil }
+        return current.flatMap { try? store.outlineJson(id: $0) }
     }
 
     func outlineChanged() {
+        updateStatus()
+    }
+
+    func outlineModeChanged() {
         updateStatus()
     }
 

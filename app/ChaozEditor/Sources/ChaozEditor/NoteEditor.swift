@@ -1,7 +1,7 @@
 import AppKit
 
-// The boundary of the editor (ADR-006). The rest of the app uses only the types in this file.
-// No code outside this package uses NSTextView, TextKit, or NSAttributedString of the editor.
+// The boundary of the editor. The rest of the app uses only the types in this file. The engine
+// is WebEditor: the editor of the web client in a WKWebView (ADR-041).
 // A different engine replaces only the code behind `NoteEditor`, and it must pass the same tests.
 
 /// A change of the text, in UTF-16 units: replace `delete` units at `at` with `insert`.
@@ -35,7 +35,7 @@ public struct EditorSelection: Equatable, Sendable {
 /// The top or the bottom edge of the text.
 public enum EditorEdge: Sendable { case top, bottom }
 
-/// Keys that the owner of the editor can take, for example the outliner of phase 2 (ADR-008).
+/// Keys that the owner of the editor can take.
 public enum EditorKey: Sendable { case returnKey, backspaceAtStart, tab, shiftTab, escape }
 
 /// The editor commands. Each one is one step of undo.
@@ -139,7 +139,7 @@ public struct ReadingSettings: Equatable, Sendable {
     }
 }
 
-/// The owner of an editor: the note window, or a row of the outliner.
+/// The owner of an editor: the note window.
 @MainActor
 public protocol NoteEditorDelegate: AnyObject {
     /// The text changed. Take the changes with `takeChanges()` and save them in the background.
@@ -195,4 +195,35 @@ public protocol NoteEditor: AnyObject {
     func isVisible(_ location: Int) -> Bool
     /// The style names of the styler at the location.
     func styles(at location: Int) -> Set<StyleName>
+}
+
+/// The name of a style of web/app/src/lib/styler.js, for the tests of the editor (`styles(at:)`).
+public enum StyleName: Hashable, Sendable {
+    case heading(Int)
+    case strong, emphasis, strikethrough
+    /// Inline code, with its backticks.
+    case code
+    /// A line in a fenced code block.
+    case codeBlock
+    /// A line that opens or closes a code block.
+    case fence
+    /// Each line of a block quote.
+    case quote
+    /// The mark of a list item, such as "- " or "1. ".
+    case listMark
+    /// The mark "[ ]" or "[x]" of a task.
+    case task(done: Bool)
+    /// The text of a done task.
+    case doneText
+    /// A link, "[text](url)" or "[[name]]".
+    case link
+    /// A tag, such as #idea or #area/project.
+    case tag
+    /// A line of a table: it starts with "|". The pipes are `.syntax`; the cells get inline styles.
+    /// The editor decides from the lines around it whether the line is in a table.
+    case tableRow
+    /// The delimiter line of a table, such as "|---|:--:|".
+    case tableRule
+    /// A Markdown character, such as * or #. The editor shows it quieter.
+    case syntax
 }

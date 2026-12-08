@@ -1,10 +1,10 @@
 ---
 id: ADR-014
 title: Hidden Markdown characters: zero-width marks outside the cursor line, shown on it
-status: accepted
+status: superseded
 date: 2026-12-04
 tags: [editor, app]
-superseded_by:
+superseded_by: ADR-042
 files: [app/ChaozEditor/Sources/ChaozEditor/TextKit2Editor.swift]
 ---
 

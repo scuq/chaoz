@@ -2,7 +2,7 @@ import AppKit
 import ChaozEditor
 import Testing
 
-/// The editor benchmarks of principle 1 (ADR-006), through the protocol. Run them in release
+/// The editor benchmarks of principle 1, through the protocol. Run them in release
 /// on the reference Mac of F005. CHAOZ_BENCH_SCALE multiplies each budget, for example 0.01 to
 /// see that a broken budget fails.
 @MainActor

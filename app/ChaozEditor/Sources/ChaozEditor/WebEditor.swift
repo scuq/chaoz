@@ -21,9 +21,9 @@ import WebKit
 //   `attachmentFile` gives. A pasted or dropped file goes to the delegate (`attach`).
 // - Find in Note (performFindPanelAction:) opens the find panel of the editor.
 // - The page cannot go to a different address: a dropped link or file does not replace it.
-//
-// Not here: an editor that grows with its text (`scrolls: false`, the rows of the outliner keep
-// TextKit 2).
+// - The page also shows the outline of a note (OutlineView.svelte of the web client, ADR-042) in
+//   place of the editor. The rows come from the store, and each command goes back to the store as
+//   the steps of outline_edit, through `outlineDelegate`.
 
 /// The owner of the outline in the page (F068): the store of the app.
 @MainActor
@@ -39,6 +39,23 @@ public protocol WebOutlineDelegate: AnyObject {
     func outlineFailed(_ message: String)
     /// Opens an item as a note (g o).
     func outlineOpen(_ id: String)
+    /// The mode of the outline changed: the command mode or the edit of a row, the letters of a
+    /// command typed so far, and Hide Done. The values are also in `WebEditor.outlineMode`.
+    func outlineModeChanged()
+}
+
+public extension WebOutlineDelegate {
+    func outlineModeChanged() {}
+}
+
+/// The state of the outline in the page, for the status line of the app.
+public struct OutlineMode: Equatable, Sendable {
+    /// True while a row is in the edit, false in the command mode.
+    public var editing = false
+    /// The letters of a command typed so far, such as "d" of "dd".
+    public var pending = ""
+    public var hidesDone = false
+    public init() {}
 }
 
 @MainActor
@@ -50,7 +67,7 @@ public final class WebEditor: NSObject, NoteEditor {
     /// False: calls do not wait for the page. See the header.
     public var waits = true
     /// The calls before the page is ready, without `waits`.
-    private var early: [(String, [String: Any])] = []
+    private var early: [(String, [String: Any], ((Any?) -> Void)?)] = []
 
     /// The time from `init` until the page is ready, in ms: the cost of a cold editor.
     public private(set) var loadTime: Double?
@@ -77,6 +94,8 @@ public final class WebEditor: NSObject, NoteEditor {
     public weak var outlineDelegate: (any WebOutlineDelegate)?
     /// True while the page shows an outline in place of the editor.
     public private(set) var showsOutline = false
+    /// The mode of the outline in the page.
+    public private(set) var outlineMode = OutlineMode()
 
     /// The page of the editor in the resources of this package.
     public static var pageURL: URL? {
@@ -208,16 +227,45 @@ public final class WebEditor: NSObject, NoteEditor {
     // MARK: The outline (F068)
 
     /// Shows the outline of the rows (JSON of outline_json of the core) in place of the text.
-    public func openOutline(_ json: String) {
+    /// With `item`, that item shows, with the text from `at` to `at + length` selected (a match).
+    public func openOutline(_ json: String, item: String? = nil, at: Int = 0, length: Int = 0) {
         showsOutline = true
-        call("return await chaoz.openOutline(json)", ["json": json])
+        let shows: Any = item.map { ["id": $0, "at": at, "length": length] as [String: Any] } ?? NSNull()
+        call("return await chaoz.openOutline(json, item)", ["json": json, "item": shows])
     }
 
     /// Shows the text editor again.
     public func closeOutline() {
         guard showsOutline else { return }
         showsOutline = false
+        outlineMode = OutlineMode()
         call("return await chaoz.closeOutline()")
+    }
+
+    /// Convert to Outline (ADR-023) of the note of the rows: the lines after the first line of its
+    /// text become items, or an empty first item comes. The outline shows. `done` gets the number
+    /// of new items.
+    public func convertToOutline(_ json: String, done: @escaping (Int) -> Void = { _ in }) {
+        showsOutline = true
+        call("return await chaoz.textToOutline(json)", ["json": json]) { done(($0 as? NSNumber)?.intValue ?? 0) }
+    }
+
+    /// Convert to Text (ADR-023) of the outline that shows: the items become list lines after the
+    /// note text and go to the trash. The editor shows the new text; `done` gets it.
+    public func convertToText(done: @escaping (String?) -> Void = { _ in }) {
+        guard showsOutline else { return done(nil) }
+        call("return await chaoz.outlineToText()") { [weak self] value in
+            guard let self, let text = value as? String else { return done(nil) }
+            self.showsOutline = false
+            self.outlineMode = OutlineMode()
+            self.open(text, at: (text as NSString).length)
+            done(text)
+        }
+    }
+
+    /// Export (F017): the note of the rows with its outline as Markdown ("md") or OPML ("opml").
+    public func export(_ json: String, as kind: String, done: @escaping (String?) -> Void) {
+        call("return await chaoz.exportNote(json, kind)", ["json": json, "kind": kind]) { done($0 as? String) }
     }
 
     /// A new copy of the outline from the store; the outline keeps its state.
@@ -288,24 +336,29 @@ public final class WebEditor: NSObject, NoteEditor {
 
     /// Runs `body` as an async function of the page and waits for its result. A state in the
     /// result (changes and selection) goes into the copy.
+    /// `completion` gets the result also without `waits`, when the page answers.
     @discardableResult
-    private func call(_ body: String, _ arguments: [String: Any] = [:]) -> Any? {
+    private func call(_ body: String, _ arguments: [String: Any] = [:], completion: ((Any?) -> Void)? = nil) -> Any? {
         if !waits {
-            if broken { return nil }
+            if broken { completion?(nil); return nil }
             guard ready else {
-                early.append((body, arguments))
+                early.append((body, arguments, completion))
                 return nil
             }
             webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { [weak self] result in
                 switch result {
-                case .success(let v): if let state = v as? [String: Any] { self?.take(state) }
-                case .failure(let e): NSLog("WebEditor: \(e)")
+                case .success(let v):
+                    if let state = v as? [String: Any] { self?.take(state) }
+                    completion?(v)
+                case .failure(let e):
+                    NSLog("WebEditor: \(e)")
+                    completion?(nil)
                 }
             }
             return nil
         }
         wait { self.ready || self.broken }
-        guard ready else { return nil }
+        guard ready else { completion?(nil); return nil }
         var done = false
         var value: Any?
         webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { result in
@@ -317,6 +370,7 @@ public final class WebEditor: NSObject, NoteEditor {
         }
         wait { done }
         if let state = value as? [String: Any] { take(state) }
+        completion?(value)
         return value
     }
 
@@ -355,7 +409,7 @@ public final class WebEditor: NSObject, NoteEditor {
             applyLook()
             let calls = early
             early = []
-            for (body, arguments) in calls { call(body, arguments) }
+            for (body, arguments, completion) in calls { call(body, arguments, completion: completion) }
             reply(nil, nil)
         case "state":
             take(m)
@@ -391,6 +445,16 @@ public final class WebEditor: NSObject, NoteEditor {
             reply(nil, nil)
         case "outlineFailed":
             outlineDelegate?.outlineFailed(m["text"] as? String ?? "")
+            reply(nil, nil)
+        case "outlineMode":
+            var mode = OutlineMode()
+            mode.editing = m["editing"] as? Bool ?? false
+            mode.pending = m["pending"] as? String ?? ""
+            mode.hidesDone = m["hidesDone"] as? Bool ?? false
+            if showsOutline, mode != outlineMode {
+                outlineMode = mode
+                outlineDelegate?.outlineModeChanged()
+            }
             reply(nil, nil)
         case "openNote":
             if let id = m["id"] as? String { outlineDelegate?.outlineOpen(id) }

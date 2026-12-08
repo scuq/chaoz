@@ -5,9 +5,9 @@ import Testing
 
 /// The WebEditor of F065 through the input path of AppKit, not through the page: key events,
 /// the marked text of an input method, Edit › Undo, a picture of the editor, and the
-/// accessibility tree. Run with CHAOZ_EDITOR_ENGINE=web and --no-parallel.
+/// accessibility tree. Run with --no-parallel.
 @MainActor
-@Suite(.enabled(if: engine == "web"), .serialized) struct WebEditorNativeTests {
+@Suite(.serialized) struct WebEditorNativeTests {
     /// Runs the main run loop until `condition` is true or 5 seconds pass.
     func until(_ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(5)

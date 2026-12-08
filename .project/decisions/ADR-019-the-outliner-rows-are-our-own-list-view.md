@@ -1,10 +1,10 @@
 ---
 id: ADR-019
 title: The outliner rows are our own list view, not NSOutlineView
-status: accepted
+status: superseded
 date: 2026-12-05
 tags: [app, outliner, editor]
-superseded_by:
+superseded_by: ADR-042
 files: []
 ---
 

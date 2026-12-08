@@ -5,7 +5,7 @@ status: superseded
 date: 2026-12-05
 tags: [app, outliner, item]
 superseded_by: ADR-023
-files: [app/Chaoz/Sources/ChaozApp/Outliner/NoteParts.swift]
+files: [app/Chaoz/Sources/ChaozApp/NoteParts.swift]
 ---
 
 ## Context

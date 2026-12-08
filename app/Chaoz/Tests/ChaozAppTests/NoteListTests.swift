@@ -115,7 +115,8 @@ import Testing
 @MainActor
 @Suite struct ReadOnlyNoteTests {
     @Test func theEditorOfAReadOnlyNoteTakesNoText() throws {
-        let editor = TextKit2Editor()
+        let editor = WebEditor()
+        editor.waits = false
         editor.open("Plan", at: 0)
         editor.isEditable = false
         #expect(!editor.isEditable)

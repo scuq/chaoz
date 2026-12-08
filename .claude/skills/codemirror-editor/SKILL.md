@@ -1,33 +1,34 @@
 ---
 name: codemirror-editor
-description: The CodeMirror 6 editor of chaoz, as the web client uses it and as the WebEditor engine of the Mac app runs it in a WKWebView (F065). Load before you change how a text note looks or behaves (styles, hidden Markdown, task boxes, code blocks, tables, images, editor commands, keys), before you change the bridge between the page and the Mac app, or before you add a host of the editor.
+description: The CodeMirror 6 editor and the outline of chaoz, as the web client uses them and as the WebEditor of the Mac app runs them in a WKWebView (ADR-041, ADR-042). Load before you change how a text note or an outline looks or behaves (styles, hidden Markdown, task boxes, code blocks, tables, images, editor commands, outline commands, keys), before you change the bridge between the page and the Mac app, or before you add a host of the editor.
 ---
 
 # The CodeMirror editor of chaoz
 
-One editor, two hosts:
+One editor and one outline, two hosts:
 
 | Host | Entry | How it gets the editor |
 |---|---|---|
 | Web client | `web/app/src/NoteView.svelte` and `OutlineView.svelte` | `createEditor()` from `web/app/src/lib/editor.js`, bundled by Vite |
-| Mac app, engine `WebEditor` (ADR-041) | `web/app/src/host/mac.js` | the same `createEditor()`, bundled by `web/app/scripts/build-mac-editor.mjs` into one classic script in a WKWebView |
+| Mac app, `WebEditor` (ADR-041, ADR-042) | `web/app/src/host/mac.js` | the same `createEditor()` and `OutlineView.svelte`, bundled by `web/app/scripts/build-mac-editor.mjs` into one classic script in a WKWebView |
 
-A change in `editor.js`, `styler.js`, `commands.js` or `editor.css` changes both hosts. Make a
-change of the look or the behaviour of a text note there, not in a host.
+A change in `editor.js`, `styler.js`, `commands.js`, `outline.js`, `OutlineView.svelte` or
+`editor.css` changes both hosts. Make a change of the look or the behaviour of a text note or an
+outline there, not in a host.
 
-Text notes of the Mac app use `WebEditor` (ADR-041). The rows of the outline keep the native
-engine `TextKit2Editor`. Both sit behind the protocol `NoteEditor` in
-`app/ChaozEditor/Sources/ChaozEditor/NoteEditor.swift`. A feature of a text note is built once,
-in the web editor. A change of the Markdown rules (`styler.js`) still needs the same change in
-`MarkdownStyler.swift`, because the outline rows use it.
+The Mac app has no native editor and no native outline: TextKit 2, the Swift styler and the
+Swift outliner are gone (ADR-042; they are in the git history before F069). `WebEditor` sits
+behind the protocol `NoteEditor` in `app/ChaozEditor/Sources/ChaozEditor/NoteEditor.swift`.
 
 ## Files
 
 | File | What it holds |
 |---|---|
 | `web/app/src/lib/editor.js` | `createEditor()`, the extensions, the styler plugin, hidden Markdown, images, tables, the keys, `runCommand`, `continueList`, `fenceStarts`, `measureKeys` |
-| `web/app/src/lib/styler.js` | the Markdown styler: style names for the ranges of one line; the same rules as `MarkdownStyler.swift` |
-| `web/app/src/lib/commands.js` | the editor commands as text edits; the same edits as `MarkdownCommands.swift` |
+| `web/app/src/lib/styler.js` | the Markdown styler: style names for the ranges of one line |
+| `web/app/src/lib/outline.js`, `OutlineView.svelte`, `outlinekeys.js` | the outline: the model with its steps for the store, the view with its keys, the command names |
+| `web/app/src/lib/export.js` | Export as Markdown and OPML |
+| `web/app/src/lib/commands.js` | the editor commands as text edits |
 | `web/app/src/editor.css` | the look: one class `cz-NAME` for each style name, `cz-line-NAME` for a line style |
 | `web/app/src/host/mac.js` | the bridge page of the Mac app: `window.chaoz` and the messages to the app |
 | `app/ChaozEditor/Sources/ChaozEditor/WebEditor.swift` | the engine of the Mac app that loads the page |
@@ -45,7 +46,7 @@ in the web editor. A change of the Markdown rules (`styler.js`) still needs the 
   edit. A new style needs:
   1. a name in `styler.js`;
   2. a class in `editor.css`;
-  3. the same name in `StyleName` of `MarkdownStyler.swift`;
+  3. the same name in `StyleName` of `NoteEditor.swift`;
   4. its case in `WebEditor.style(_:)`.
 - **Line styles** (headings, code block lines, fences, table lines) must be in
   `lineStyles` of `editor.js`, so that the line gets `cz-line-NAME`.
@@ -113,12 +114,20 @@ in the web editor. A change of the Markdown rules (`styler.js`) still needs the 
   `@codemirror/search` through `find(view, action)` of `editor.js`.
 - **The page cannot navigate.** The navigation delegate allows only `index.html`, so a dropped
   link or file does not replace the editor.
-- **The outline (F068, `CHAOZ_OUTLINE_ENGINE=web`).** The page also mounts `OutlineView.svelte`
-  in place of the editor (`chaoz.openOutline(json)`). The rows come from `outline_json` of the
-  FFI, the same JSON as `outline` of web/app/core. Each command goes to the app as the message
-  `outlineEdit` with the steps of `outline_edit`, run in one batch of the store. The app is the
-  `WebOutlineDelegate`. Because the page is Svelte, `build-mac-editor.mjs` builds it with Vite
-  (`publicDir: false`, so `public/index.html` does not replace the page).
+- **The outline (F068, ADR-042).** Each outline of the Mac app is `OutlineView.svelte` in the
+  page, in place of the editor.
+  - `chaoz.openOutline(json, item)` shows it, optionally at an item with a match selected.
+  - The rows come from `outline_json` of the FFI, the same JSON as `outline` of web/app/core.
+  - Each command goes to the app as the message `outlineEdit` with the steps of `outline_edit`,
+    run in one batch of the store. The app is the `WebOutlineDelegate`.
+  - The message `outlineMode` gives the mode (command or edit), the letters typed so far, and Hide
+    Done, for the status line (`WebEditor.outlineMode`).
+  - Convert to Outline and back (`textToOutline`, `outlineToText`) and Export (`exportNote`) run in
+    the page, with `outline.js` and `export.js`.
+  - The Outline menu runs a command of `outlinekeys.js` by its name (`outlineCommand`). The
+    outline takes its own keys, so the menu items have no key equivalents.
+  - Because the page is Svelte, `build-mac-editor.mjs` builds it with Vite (`publicDir: false`, so
+    `public/index.html` does not replace the page).
 - **Frames.** A page in a window that does not show (`occlusionState`) gets no
   `requestAnimationFrame`. `chaoz.flush()` runs `view.measure()` and the layout at once, and waits
   for a frame only when `document.visibilityState` is `visible`.
@@ -133,22 +142,21 @@ node web/app/test/bench-editor.mjs --browsers webkit   # only the editor benchma
 # The page of the Mac engine (run after each change in web/app/src)
 node web/app/scripts/build-mac-editor.mjs
 
-# The protocol tests and the benchmarks of principle 1 on either engine
+# The protocol tests, the tests through AppKit, and the outline on a real store
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-swift test -c release --package-path app/ChaozEditor --filter "ContractTests|BenchmarkTests"
-CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor \
-    --filter "ContractTests|BenchmarkTests|WebEditorNativeTests"
+swift test -c release --no-parallel --package-path app/ChaozEditor \
+    --filter "ContractTests|WebEditorNativeTests|WebOutlineTests"
 # WebEditorNativeTests: through AppKit, not through the page: key events, an input method,
 # Edit › Undo, images, paste of a file, Find in Note, and a picture of the editor (it prints the
-# path of the PNG)
+# path of the PNG). WebOutlineTests: keys, convert, export, and a match in an item.
+# BenchmarkTests and the outline benchmarks need a window that shows (the screen on).
 
-# The app from the package (quit the installed app first: both use the same store). It uses the
-# web engine for notes if the page is built; CHAOZ_EDITOR_ENGINE=textkit takes TextKit 2.
+# The app from the package (quit the installed app first: both use the same store)
 swift run -c release --package-path app/Chaoz
 ```
 
 Use the toolchain of Xcode (`DEVELOPER_DIR`). With the Command Line Tools, `swift test` cannot find
-the macro plugin of Swift Testing. Run the web engine with `--no-parallel`.
+the macro plugin of Swift Testing. Run the tests with `--no-parallel`.
 
 ## Add a feature to a text note
 
@@ -157,8 +165,8 @@ the macro plugin of Swift Testing. Run the web engine with `--no-parallel`.
 2. Add a test:
    - a style: `web/app/test/styler.test.mjs`;
    - a command: `commands.test.mjs`;
+   - an outline command: `outline.test.mjs`;
    - something you click or see: `e2e.mjs`.
 3. If you added or renamed a style name, map it in `WebEditor.style(_:)` and `StyleName`.
-4. Run `web/app/test.sh` and the `swift test` commands above with `CHAOZ_EDITOR_ENGINE=web`.
-5. If you changed the Markdown rules of `styler.js`, make the same change in
-   `MarkdownStyler.swift` for the outline rows; `AgreementTests` compares the styler with the core.
+4. Run `node web/app/scripts/build-mac-editor.mjs`, `web/app/test.sh`, and the `swift test`
+   command above.

@@ -19,6 +19,7 @@ import { runs, inFence } from "../lib/styler.js";
 import { mount, unmount } from "svelte";
 import OutlineView from "../OutlineView.svelte";
 import { Outline } from "../lib/outline.js";
+import { markdown, opml } from "../lib/export.js";
 
 const native = window.webkit?.messageHandlers?.chaoz;
 const send = (message) => (native ? native.postMessage(message) : Promise.resolve(false));
@@ -159,34 +160,70 @@ const model = (json) => (shown = new Outline(JSON.parse(json), outlineEdit));
 function closeOutline() {
   if (outlineView) unmount(outlineView);
   outlineView = null;
+  shown = null;
   outlineBox.hidden = true;
   editorBox.hidden = false;
 }
 
-window.chaoz = {
-  /// Shows the outline of the rows (JSON of outline_json) in place of the editor.
-  async openOutline(json) {
-    closeOutline();
-    editorBox.hidden = true;
-    outlineBox.hidden = false;
-    outlineView = mount(OutlineView, {
-      target: outlineBox,
-      props: {
-        model: model(json),
-        hide: look.hide,
-        reading: look.reading,
-        readOnly: look.readOnly,
-        focus: true,
-        onchange: () => send({ type: "outlineChanged" }),
-        onfail: (e) => send({ type: "outlineFailed", text: String(e?.message ?? e) }),
-        reread: async () => {
-          const json = await send({ type: "outlineRows" });
-          if (json && outlineView) outlineView.reload(model(json));
-        },
-        onopen: (id) => send({ type: "openNote", id }),
+/// Shows the outline of the model in place of the editor. `focus` is true (the command mode on
+/// the first item), "edit" (the first item in the edit), or `{ id, at, length }`: that item shows,
+/// with the text from `at` to `at + length` selected.
+function mountOutline(m, focus = true) {
+  closeOutline();
+  shown = m;
+  editorBox.hidden = true;
+  outlineBox.hidden = false;
+  outlineView = mount(OutlineView, {
+    target: outlineBox,
+    props: {
+      model: m,
+      hide: look.hide,
+      reading: look.reading,
+      readOnly: look.readOnly,
+      focus,
+      onchange: () => send({ type: "outlineChanged" }),
+      onfail: (e) => send({ type: "outlineFailed", text: String(e?.message ?? e) }),
+      reread: async () => {
+        const json = await send({ type: "outlineRows" });
+        if (json && outlineView) outlineView.reload(model(json));
       },
-    });
+      onopen: (id) => send({ type: "openNote", id }),
+      onmode: (mode) => send({ type: "outlineMode", ...mode }),
+    },
+  });
+}
+
+window.chaoz = {
+  /// Shows the outline of the rows (JSON of outline_json) in place of the editor; with `item`,
+  /// that item shows, with the text from `at` to `at + length` selected.
+  async openOutline(json, item = null) {
+    mountOutline(model(json), item ?? true);
     return state();
+  },
+  /// Convert to Outline (ADR-023): the lines of the note text after the first become items, or
+  /// an empty first item comes. The outline shows. Gives the number of new items.
+  async textToOutline(json) {
+    const m = model(json);
+    const made = m.linesToItems();
+    if (!made.length) m.add("child", m.note);
+    await m.idle();
+    mountOutline(m, made.length ? true : "edit");
+    return made.length;
+  },
+  /// Convert to Text (ADR-023): the items become list lines after the note text and go to the
+  /// trash. The editor shows again. Gives the new text of the note.
+  async outlineToText() {
+    if (!shown) return null;
+    const m = shown;
+    const text = m.itemsToText();
+    await m.idle();
+    closeOutline();
+    return text;
+  },
+  /// Export (F017): the note of the rows with its outline, as "md" or "opml".
+  async exportNote(json, kind) {
+    const m = new Outline(JSON.parse(json), async () => []);
+    return kind === "opml" ? opml(m.noteText, m.note.children) : markdown(m.noteText, m.note.children);
   },
   async closeOutline() {
     closeOutline();

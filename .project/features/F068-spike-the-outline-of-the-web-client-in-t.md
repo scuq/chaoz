@@ -1,7 +1,7 @@
 ---
 id: F068
 title: Spike: the outline of the web client in the Mac app
-status: in_progress
+status: done
 phase: P02
 tags: [outline, app, spike]
 decisions: [ADR-041, ADR-019, ADR-020, ADR-038]
@@ -26,3 +26,4 @@ Results on 2026-12-08:
 - The commands of the Format menu (task, done, bold, undo) go to the outline while it shows.
 
 ## Acceptance
+Met on 2026-12-08: WebOutlineTests pass on a real store (keys, undo, add with typing), the outline of 10,000 items opens in 33 ms median and takes keys in 1 to 10 ms at p99, and the list of missing features is in ADR-042. The owner accepted the web outline; F069 makes it the only outline (ADR-042).

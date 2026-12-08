@@ -1,5 +1,5 @@
 # pmm settings, one "key: value" per line.
 # test: the command that "pmm done" runs before it commits.
 # read: files that every task must know, comma-separated; brief prints them.
-test: web/app/test.sh && cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && (cd web/app && { [ -d node_modules ] || npm ci; } && node scripts/build-mac-editor.mjs) && swift test -c release --package-path app/ChaozEditor && CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor --filter "ContractTests|WebEditorNativeTests|WebOutlineTests" && swift test --package-path app/Chaoz
+test: web/app/test.sh && cargo test --workspace && export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}" && scripts/build-swift-core.sh && swift test --package-path app/ChaozCore && (cd web/app && { [ -d node_modules ] || npm ci; } && node scripts/build-mac-editor.mjs) && swift test -c release --no-parallel --package-path app/ChaozEditor --filter "ContractTests|WebEditorNativeTests|WebOutlineTests" && swift test --package-path app/Chaoz
 read: 

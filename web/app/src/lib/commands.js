@@ -1,6 +1,5 @@
-// The commands of the editor as text edits: the same edits as MarkdownCommands.swift of the app
-// (F056), so that a command makes the same text in the app and in the web client. Positions are
-// in UTF-16 units, as in a JavaScript string.
+// The commands of the editor as text edits (F056), for both clients: the Mac app shows the same
+// editor (ADR-041). Positions are in UTF-16 units, as in a JavaScript string.
 //
 // An edit is { from, to, insert, anchor, head }: the text from `from` to `to` becomes `insert`,
 // and the selection after it goes from `anchor` to `head`.

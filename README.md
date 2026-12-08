@@ -60,20 +60,19 @@ cargo test --workspace
 scripts/build-swift-core.sh
 swift test --package-path app/ChaozCore
 node web/app/scripts/build-mac-editor.mjs   # the page of the note editor; needs web/app/node_modules
-swift test -c release --package-path app/ChaozEditor
-CHAOZ_EDITOR_ENGINE=web swift test -c release --no-parallel --package-path app/ChaozEditor \
-    --filter "ContractTests|WebEditorNativeTests"
+swift test -c release --no-parallel --package-path app/ChaozEditor \
+    --filter "ContractTests|WebEditorNativeTests|WebOutlineTests"
 ```
 
 `scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
 Run it again after each change in `core/` or `ffi/`.
 
-`app/ChaozEditor` is the Markdown editor, with two engines behind one protocol. Text notes use
-`WebEditor`, the editor of the web client in a WKWebView (ADR-041), so a feature of a text note is
-built once for both clients. The rows of the outline use `TextKit2Editor`. The tests take the
-engine from `CHAOZ_EDITOR_ENGINE` (`web`, else TextKit 2). They include the editor benchmarks of
-principle 1, so run them in release on the reference Mac. To see that a broken budget fails the
-tests, set `CHAOZ_BENCH_SCALE=0.01`. The skill `.claude/skills/codemirror-editor` describes the
+`app/ChaozEditor` is the editor of the app: `WebEditor` shows the editor and the outline of the
+web client in a WKWebView (ADR-041, ADR-042). So a feature of a text note or an outline is built
+once, in `web/app/src`, for both clients. Run the tests with `--no-parallel`. `BenchmarkTests` and
+the benchmarks in `WebOutlineTests` need a window that shows: run them in release on the
+reference Mac with the screen on. To see that a broken budget fails the tests, set
+`CHAOZ_BENCH_SCALE=0.01`. The skill `.claude/skills/codemirror-editor` describes the
 editor and its bridge to the app.
 
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.
@@ -100,8 +99,7 @@ node web/app/scripts/build-mac-editor.mjs
 swift run -c release --package-path app/Chaoz
 ```
 
-Without the page of the editor, the app uses TextKit 2 for text notes too.
-`CHAOZ_EDITOR_ENGINE=textkit` does the same with the page.
+The app needs the page of the editor: without it, the editor area stays empty.
 
 `scripts/build-app.sh` builds `target/app/chaoz.app` with the fonts and the command-line tool in
 `Contents/Helpers/chaoz`, signed with the Developer ID of the team and the hardened runtime.
@@ -148,8 +146,8 @@ View › **Convert to Outline** (⇧⌘O) makes an item of each line after the t
 gives the hierarchy), or adds an empty first item. In an outline, View › **Convert to Text** (⇧⌘O)
 writes the items as a Markdown list after the text and moves them to the trash.
 Click a checkbox to change the task state.
-Right-click an item for its commands.
-Outline › **Add Group** adds a top-level item that can hold child items.
+The Mac app and the web client show the same outline (ADR-042). The Outline menu of the Mac app
+lists its commands with their keys.
 The outline opens in command mode: a click selects a row and keys run commands (ADR-020).
 
 | Command mode | Key |
@@ -160,7 +158,7 @@ The outline opens in command mode: a click selects a row and keys run commands (
 | Collapse, expand; to a depth; all | ← →; 1–9; 0 |
 | Indent, outdent | Tab, ⇧Tab |
 | Move up, down (also into the parent above or below) | ⇧⌘↑, ⇧⌘↓ |
-| Move to the top, the end of the level | ⌥⇧⌘↑, ⌥⇧⌘↓ |
+| Move to the top, the end of the level | m t, m b |
 | Move to the trash | Delete |
 | Select all items | ⌘A |
 | Duplicate the items with their branches | ⌘D, y p |
@@ -169,7 +167,7 @@ The outline opens in command mode: a click selects a row and keys run commands (
 | Make a task, or a plain item again | ⇧⌘T |
 | Mark done, or open again | Space, ⌘↩, a click on the box |
 | Copy as Markdown | ⌘C |
-| Open the item as a note | ⌘O |
+| Open the item as a note | g o |
 
 The command mode also takes the keys of vi and commands of two letters (F013). The status line
 shows the first letter while it waits for the second; Escape drops it.

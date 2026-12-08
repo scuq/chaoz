@@ -29,7 +29,12 @@
   /// `onfail(error)` when the store refused a command: the caller reads the outline again.
   /// `reread()` reads the outline again from the store and gives it to `reload`. `onopen(id)`
   /// opens an item as a note.
-  let { model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {} } = $props();
+  /// `focus` is true (the command mode on the first item), "edit" (the first item in the edit),
+  /// false, or `{ id, at, length }` (that item, with a match selected if `length` is not 0).
+  /// `onmode({ editing, pending, hidesDone })` runs when the mode changes.
+  let { model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
+  // The mode, the letters typed so far, and Hide Done, for the status line of a host (the Mac app).
+  $effect(() => onmode({ editing: !!editing, pending, hidesDone }));
 
   const INDENT = 22;
   const MARGIN = 400; // pixels of rows above and below the screen
@@ -262,15 +267,20 @@
     scroller?.focus({ preventScroll: true });
   }
 
-  /// The cursor goes into the row of the item, which shows: at an offset, at an edge of the text
-  /// at x, or at a point of the screen.
-  function edit(n, where = {}) {
-    if (readOnly) return navigate(n);
+  /// The row of the item shows: its parents expand, and a branch in focus that does not hold it ends.
+  function uncover(n) {
     let opened = false;
     for (let p = n.parent; p && p !== model.container; p = p.parent) if (!p.expanded) (p.expanded = true), (opened = true);
     // An item that does not show: outside the branch in focus, or done while done items hide.
     if (hoist && n !== hoist && !model.within(n, hoist)) (hoist = null), (opened = true);
     if (opened) rebuild();
+  }
+
+  /// The cursor goes into the row of the item, which shows: at an offset, at an edge of the text
+  /// at x, or at a point of the screen.
+  function edit(n, where = {}) {
+    if (readOnly) return navigate(n);
+    uncover(n);
     selection = [];
     lead = anchor = n;
     reveal(rowOf(n));
@@ -284,6 +294,7 @@
       parent: host,
       text: n.text,
       at: Math.min(at, n.text.length),
+      length: Math.max(0, Math.min(e.length ?? 0, n.text.length - Math.min(at, n.text.length))),
       hide,
       label: n === model.note ? "Title of the outline" : "Item",
       keys: editKeys(n),
@@ -895,6 +906,16 @@
     navigate(rows[1] ?? rows[0]);
   }
 
+  /// The item `id` shows and is selected; with `length`, its row is in the edit with the text
+  /// from `at` selected, for a match of a search.
+  export function show(id, at = 0, length = 0) {
+    const n = model.byId.get(id);
+    if (!n) return focus();
+    if (length > 0 && !readOnly) return edit(n, { at, length });
+    uncover(n);
+    navigate(n);
+  }
+
   /// A new copy of the outline from the store, for a change of a different tab or device. The
   /// expanded state, the branch in focus, the selection, and the edit stay.
   export function reload(next) {
@@ -966,7 +987,8 @@
     viewHeight = scroller.clientHeight;
     width = scroller.clientWidth;
     rebuild();
-    if (takeFocus === "edit" && model.note.children[0]) edit(model.note.children[0], { at: 0 });
+    if (takeFocus?.id) show(takeFocus.id, takeFocus.at, takeFocus.length);
+    else if (takeFocus === "edit" && model.note.children[0]) edit(model.note.children[0], { at: 0 });
     else if (takeFocus) focus();
     else pick([rows[1] ?? rows[0]]);
     const up = () => (dragFrom = -1);

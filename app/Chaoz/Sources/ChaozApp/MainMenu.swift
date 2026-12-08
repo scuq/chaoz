@@ -94,42 +94,40 @@ enum MainMenu {
         view.addItem(withTitle: "Smaller Text", action: #selector(AppDelegate.smaller(_:)), keyEquivalent: "-")
         add(view, to: main)
 
-        // F012: the tree commands. Only the outline mode has these actions (OutlineView). A menu
-        // item that is off still takes its key, so the items have their keys only while the outline
-        // shows in the key window (setOutlineKeys); in the text of a note the keys stay with the editor.
+        // F012: the tree commands of the outline (ADR-042). The outline in the web view takes its
+        // own keys; the titles name them. Each item runs the command of web/app/src/lib/outlinekeys.js.
         let outline = NSMenu(title: "Outline")
-        func key(_ title: String, _ action: Selector, _ k: String, _ mods: NSEvent.ModifierFlags) {
-            outline.addItem(withTitle: title, action: action, keyEquivalent: "").representedObject = OutlineKey(key: k, modifiers: mods)
+        func command(_ title: String, _ name: String) {
+            outline.addItem(withTitle: title, action: #selector(AppDelegate.outlineCommand(_:)), keyEquivalent: "").representedObject = name
         }
-        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
-        // The add keys are Return keys of the command mode (ADR-020), not menu keys: while the
-        // user types, Return belongs to the text.
-        outline.addItem(withTitle: "Add Group", action: #selector(OutlineView.addGroup(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Add Item Below (Return)", action: #selector(OutlineView.addItemBelow(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Add Item Above (Option-Return)", action: #selector(OutlineView.addItemAbove(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Add Child (Shift-Return)", action: #selector(OutlineView.addChild(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Edit Item (F2, e e)", action: #selector(OutlineView.editItem(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Delete Item (Delete)", action: #selector(OutlineView.deleteItems(_:)), keyEquivalent: "")
+        command("Add Item Below (Return)", "addBelow")
+        command("Add Item Above (Option-Return)", "addAbove")
+        command("Add Child (Shift-Return)", "addChild")
+        command("Edit Item (F2, e e)", "editEnd")
+        command("Delete Item (Delete, d d)", "trash")
         outline.addItem(.separator())
         // F016: Format › Task (Command-Shift-T) makes the item a task, Format › Done / Open toggles it.
-        outline.addItem(withTitle: "Done or Open (Space)", action: #selector(OutlineView.toggleDoneItems(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Hide Done Items", action: #selector(OutlineView.toggleHideDone(_:)), keyEquivalent: "")
+        command("Done or Open (Space)", "done")
+        command("Hide Done Items (z d)", "hideDone")
         outline.addItem(.separator())
-        // F014: the branch in focus.
-        outline.addItem(withTitle: "Focus on the Branch (Shift-Right, f f)", action: #selector(OutlineView.focusBranch(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Focus on the Parent (Shift-Left, f u)", action: #selector(OutlineView.focusParent(_:)), keyEquivalent: "")
+        // F014: the branch in focus, and the depth.
+        command("Focus on the Branch (Shift-Right, f f)", "focusBranch")
+        command("Focus on the Parent (Shift-Left, f u)", "focusParent")
+        command("Collapse All (1)", "collapseAll")
+        command("Expand All (0)", "expandAll")
         outline.addItem(.separator())
-        outline.addItem(withTitle: "Indent (Tab)", action: #selector(OutlineView.indentItems(_:)), keyEquivalent: "")
-        outline.addItem(withTitle: "Outdent (Shift-Tab)", action: #selector(OutlineView.outdentItems(_:)), keyEquivalent: "")
+        command("Indent (Tab)", "indent")
+        command("Outdent (Shift-Tab)", "outdent")
         outline.addItem(.separator())
-        key("Move Up", #selector(OutlineView.moveItemUp(_:)), up, [.command, .shift])
-        key("Move Down", #selector(OutlineView.moveItemDown(_:)), down, [.command, .shift])
-        key("Move to the Top of the Level", #selector(OutlineView.moveItemToTop(_:)), up, [.command, .shift, .option])
-        key("Move to the End of the Level", #selector(OutlineView.moveItemToEnd(_:)), down, [.command, .shift, .option])
+        command("Move Up (Shift-Command-Up)", "moveUp")
+        command("Move Down (Shift-Command-Down)", "moveDown")
+        command("Move to the Top of the Level (m t)", "moveToTop")
+        command("Move to the End of the Level (m b)", "moveToEnd")
         outline.addItem(.separator())
-        key("Duplicate", #selector(OutlineView.duplicateItems(_:)), "d", [.command])
-        key("Open as Note", #selector(OutlineView.openAsNote(_:)), "o", [.command])
-        outline.addItem(withTitle: "Lines to Items", action: #selector(OutlineView.linesToItems(_:)), keyEquivalent: "")
+        command("Duplicate (Command-D)", "duplicate")
+        command("Copy as Markdown (y y)", "copy")
+        command("Paste Lines as Items (p)", "paste")
+        command("Open as Note (g o)", "openAsNote")
         add(outline, to: main)
 
         // F034: the versions of a note on the server.
@@ -151,29 +149,9 @@ enum MainMenu {
         return main
     }
 
-    @MainActor
-    /// Gives the items of the Outline menu their keys, or takes the keys away.
-    static func setOutlineKeys(_ on: Bool, in main: NSMenu? = NSApp.mainMenu) {
-        for item in main?.item(withTitle: "Outline")?.submenu?.items ?? [] {
-            guard let k = item.representedObject as? OutlineKey else { continue }
-            item.keyEquivalent = on ? k.key : ""
-            item.keyEquivalentModifierMask = on ? k.modifiers : []
-        }
-    }
-
     private static func add(_ menu: NSMenu, to main: NSMenu) {
         let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
         item.submenu = menu
         main.addItem(item)
-    }
-}
-
-/// The key of an item of the Outline menu while the outline shows in the key window.
-final class OutlineKey: NSObject {
-    let key: String
-    let modifiers: NSEvent.ModifierFlags
-    init(key: String, modifiers: NSEvent.ModifierFlags) {
-        self.key = key
-        self.modifiers = modifiers
     }
 }

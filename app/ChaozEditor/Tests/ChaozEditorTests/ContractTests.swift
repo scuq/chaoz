@@ -2,7 +2,7 @@ import AppKit
 import ChaozEditor
 import Testing
 
-/// The behaviour of each editor engine, through the protocol only (ADR-006).
+/// The behaviour of the editor engine, through the protocol only.
 @MainActor
 @Suite struct ContractTests {
     @Test func theChangesRebuildTheTextAsTheCoreSavesIt() async {
@@ -207,33 +207,6 @@ import Testing
             #expect(e.selection == EditorSelection(location: 2))
             #expect(e.takeChanges().isEmpty)
             #expect(e.styles(at: 3).contains(.heading(1)))
-        }
-    }
-
-    // A web view for each row of the outliner is not in the spike F065.
-    @Test(.disabled(if: engine == "web", "one WKWebView for each row is too heavy"))
-    func manySmallEditorsCanBeOpenAtOnce() async {
-        await onRunLoop {
-            let h = Host(makeEditor())
-            defer { h.close() }
-            let stack = NSStackView()
-            stack.orientation = .vertical
-            let n = 300
-            let t0 = CACurrentMediaTime()
-            var rows: [any NoteEditor] = []
-            for i in 0..<n {
-                let e = makeEditor(scrolls: false)
-                e.open("- item \(i) with **bold** text", at: 0)
-                stack.addArrangedSubview(e.view)
-                rows.append(e)
-            }
-            h.window.contentView!.addSubview(stack)
-            stack.frame = NSRect(x: 0, y: 0, width: 600, height: 20_000)
-            h.window.contentView!.layoutSubtreeIfNeeded()
-            let ms = (CACurrentMediaTime() - t0) * 1000
-            #expect(rows[n - 1].text == "- item \(n - 1) with **bold** text")
-            #expect(ms / Double(n) < 5, "about \(Int(ms / Double(n) * 1000)) µs for each row")
-            stack.removeFromSuperview()
         }
     }
 }

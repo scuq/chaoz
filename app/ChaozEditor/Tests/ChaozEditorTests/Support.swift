@@ -1,23 +1,16 @@
 import AppKit
 import ChaozEditor
 
-/// The engine under test: CHAOZ_EDITOR_ENGINE=web for the WebEditor of the spike F065, else
-/// TextKit 2. A new engine must pass each test of the protocol (ADR-006).
-let engine = ProcessInfo.processInfo.environment["CHAOZ_EDITOR_ENGINE"] ?? "textkit"
-
+/// The editor under test: the WebEditor (ADR-041).
 @MainActor
-func makeEditor(scrolls: Bool = true) -> any NoteEditor {
-    engine == "web" ? WebEditor() : TextKit2Editor(scrolls: scrolls)
-}
+func makeEditor() -> any NoteEditor { WebEditor() }
 
-/// For the WebEditor of F065: runs `body` from a block of the main run loop, not from the main
-/// queue, where Swift Testing runs a test on the main actor. WKWebView answers on the main queue,
-/// so the WebEditor can wait for it only from the run loop. Run the web engine with
-/// --no-parallel: a test in a block can start inside the run loop of a different test.
-/// TextKit 2 runs `body` at once, as before.
+/// Runs `body` from a block of the main run loop, not from the main queue, where Swift Testing
+/// runs a test on the main actor. WKWebView answers on the main queue, so the WebEditor can wait
+/// for it only from the run loop. Run the tests with --no-parallel: a test in a block can start
+/// inside the run loop of a different test.
 @MainActor
 func onRunLoop(_ body: @escaping @MainActor () -> Void) async {
-    guard engine == "web" else { return body() }
     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
             MainActor.assumeIsolated { body() }

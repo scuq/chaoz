@@ -30,7 +30,7 @@ The page thread never touches the store: it sends each request to the worker.
 
 The pages in `src/` are the sidebar with the views and the tags, the note list, and the editor of one note.
 The list shows the title, two lines of the text, and the date of each note.
-The editor is CodeMirror 6 with the Markdown styler of the app (F053): `src/lib/styler.js` gives the styles of one line, as `MarkdownStyler.swift` does, and `src/editor.css` has the type scale and the colors of the app.
+The editor is CodeMirror 6 (F053): `src/lib/styler.js` gives the styles of one line, and `src/editor.css` has the type scale and the colors. The Mac app shows the same editor and outline in a web view (ADR-041, ADR-042), so a change here changes both clients.
 The editor styles each line when it draws it, so the first frame has the styles at each place of a long note.
 Each change saves in the worker as one splice, and the list shows the new title soon after.
 `Alt+N`, or the button with the plus sign, makes a note. `Alt+H`, or the button in the header of the note, hides the Markdown characters outside the line of the cursor (ADR-014), and the option stays in the browser.
@@ -64,7 +64,7 @@ Safari gives persistent storage also to no installed app, so an installed app ru
 The service worker `src/sw.js` keeps the files of the client, so that the client starts with no network.
 `public/manifest.webmanifest` lets the user install the client as a web app.
 
-The commands of the editor make the same text as in the app (F056): `src/lib/commands.js` has the edits of `MarkdownCommands.swift`, and `test/commands.test.mjs` has the cases of the app. Bold and italic are on `Cmd+B` and `Cmd+I` on a Mac and `Ctrl+B` and `Ctrl+I` else, Done or open on `Cmd+Return` or `Ctrl+Enter`. The other commands use `Alt`, because a browser keeps the keys of the app, such as `Cmd+L` and `Cmd+1`: `Alt+1` to `Alt+3` headings, `Alt+0` normal text, `Alt+T` task, `Alt+8` bulleted list, `Alt+Q` quote, `Alt+E` code, `Alt+S` strikethrough, `Alt+L` link, and `Alt+G` table. The palette lists each command with its key.
+The commands of the editor make the same text as in the app (F056): `src/lib/commands.js` has the edits, and `test/commands.test.mjs` has their cases. Bold and italic are on `Cmd+B` and `Cmd+I` on a Mac and `Ctrl+B` and `Ctrl+I` else, Done or open on `Cmd+Return` or `Ctrl+Enter`. The other commands use `Alt`, because a browser keeps the keys of the app, such as `Cmd+L` and `Cmd+1`: `Alt+1` to `Alt+3` headings, `Alt+0` normal text, `Alt+T` task, `Alt+8` bulleted list, `Alt+Q` quote, `Alt+E` code, `Alt+S` strikethrough, `Alt+L` link, and `Alt+G` table. The palette lists each command with its key.
 Return continues a list, a task list, and a quote, and Return in an empty item ends it.
 A table draws as a table when the cursor is not in it. A click on it, or the cursor, shows its text.
 A new note that stays empty is used again for the next new note, and it goes to the trash when the user leaves it.

@@ -4,11 +4,11 @@ import WebKit
 @testable import ChaozEditor
 import Testing
 
-/// The outline of the web client in the page of the WebEditor (F068), on the store of the core:
+/// The outline of the web client in the page of the WebEditor (F068, ADR-042), on the store of the core:
 /// the rows come from outline_json, and each command goes back as the steps of outline_edit.
-/// Real key events, through AppKit. Run with CHAOZ_EDITOR_ENGINE=web and --no-parallel.
+/// Real key events, through AppKit. Run with --no-parallel.
 @MainActor
-@Suite(.enabled(if: engine == "web"), .serialized) struct WebOutlineTests {
+@Suite(.serialized) struct WebOutlineTests {
     static let scale = Double(ProcessInfo.processInfo.environment["CHAOZ_BENCH_SCALE"] ?? "") ?? 1
 
     /// The store side of the outline, as the app has it.
@@ -26,6 +26,8 @@ import Testing
         func outlineChanged() { changed += 1 }
         func outlineFailed(_ message: String) { failed.append(message) }
         func outlineOpen(_ id: String) {}
+        var modes = 0
+        func outlineModeChanged() { modes += 1 }
     }
 
     func until(_ condition: () -> Bool, seconds: Double = 5) -> Bool {
@@ -106,6 +108,72 @@ import Testing
                 e.closeOutline()
                 e.open("text", at: 0)
                 #expect(e.text == "text")
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+
+    /// Convert to Outline and back (ADR-023), Export, a match in an item, the mode for the
+    /// status line, a command of the Outline menu, and Command-Z, all through the page.
+    @Test func aNoteConvertsExportsAndOpensAtAMatch() async throws {
+        await onRunLoop {
+            do {
+                let (store, url) = try store()
+                defer { try? FileManager.default.removeItem(at: url) }
+                let note = try store.create(position: .lastIn(parent: rootId()), text: "Plan\n- one\n  - two\n- three")
+                let h = Host(makeEditor(), size: NSSize(width: 700, height: 500))
+                defer { h.close() }
+                let e = h.editor as! WebEditor
+                let owner = Owner(store, note)
+                e.outlineDelegate = owner
+                h.window.makeKeyAndOrderFront(nil)
+                h.window.makeFirstResponder(e.webView)
+                // Convert to Outline: the lines after the title become items.
+                var made = -1
+                e.convertToOutline(try store.outlineJson(id: note)) { made = $0 }
+                #expect(made == 3)
+                #expect(e.showsOutline)
+                #expect(try store.get(id: note).text == "Plan")
+                #expect(try lines(store, note) == ["one", "  two", "three"])
+                // The command mode, for the status line.
+                e.flush()
+                #expect(until { !e.outlineMode.editing })
+                // Export makes the file of the web client.
+                var md: String?
+                e.export(try store.outlineJson(id: note), as: "md") { md = $0 }
+                print("outline: export", md ?? "nil")
+                #expect(md?.contains("- one\n  - two\n- three") == true)
+                var opml: String?
+                e.export(try store.outlineJson(id: note), as: "opml") { opml = $0 }
+                #expect(opml?.contains("<outline text=\"two\"") == true)
+                // Commands of the Outline menu: down to "three", and indent it under "one".
+                e.outlineCommand("down")
+                e.outlineCommand("down")
+                e.outlineCommand("indent")
+                #expect(until { (try? self.lines(store, note)) == ["one", "  two", "  three"] })
+                // Command-Z undoes the indent.
+                key(e, "z", code: 6, flags: .command)
+                let undone = until { (try? self.lines(store, note)) == ["one", "  two", "three"] }
+                print("outline: after Command-Z", (try? lines(store, note)) ?? [])
+                #expect(undone)
+                // A match in an item: the outline opens with the match selected in the edit of its row.
+                let two = try store.children(parent: try store.children(parent: note)[0])[0]
+                e.openOutline(try store.outlineJson(id: note), item: two, at: 1, length: 2)
+                e.flush()
+                #expect(until { e.outlineMode.editing })
+                #expect(e.outlineSnapshot()?["editing"] as? String == "two")
+                #expect(owner.modes > 0)
+                // Convert to Text: the items become list lines and go to the trash.
+                var text: String?
+                e.convertToText { text = $0 }
+                print("outline: as text", text ?? "nil")
+                #expect(text == "Plan\n\n- one\n  - two\n- three\n")
+                #expect(!e.showsOutline)
+                #expect(e.text == text)
+                #expect(try store.get(id: note).text == text)
+                #expect(try store.children(parent: note).isEmpty)
+                #expect(owner.failed.isEmpty)
             } catch {
                 Issue.record(error)
             }

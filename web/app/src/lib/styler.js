@@ -1,6 +1,5 @@
-// The Markdown styler of the web client: style names for ranges of one line. It is the same
-// styler as MarkdownStyler.swift of the app (F006), so that a note looks the same in both. It
-// is for the display only. It reads one line and knows only whether the line is in a code
+// The Markdown styler of both clients: style names for ranges of one line. The Mac app shows
+// the same editor (ADR-041, ADR-042). It is for the display only. It reads one line and knows only whether the line is in a code
 // block, which the fence index tells it. Positions are in UTF-16 units, as in a JavaScript
 // string.
 //
