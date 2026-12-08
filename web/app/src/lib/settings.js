@@ -22,7 +22,7 @@ export const FONTS = [
 ];
 
 /// The defaults: the look of the client before it had settings.
-export const DEFAULTS = Object.freeze({ theme: "system", font: "plex", fontSize: 16, lineHeight: 1.4, lineWidth: 72 });
+export const DEFAULTS = Object.freeze({ theme: "system", font: "plex", fontSize: 16, lineHeight: 1.5, lineWidth: 72 });
 export const LIMITS = Object.freeze({ fontSize: [11, 28], lineHeight: [1, 2], lineWidth: [40, 120] });
 
 const clamp = (v, [lo, hi], d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);

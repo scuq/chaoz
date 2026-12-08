@@ -139,10 +139,14 @@ import Testing
             e.simulate(.up)
             e.simulate(.down)
             #expect(owner.edges.count == 1, "a line in the middle does not leave")
-            e.selection = EditorSelection(location: 26)
+            // The first line is the title, in a larger font (F072): the x of the bottom edge comes
+            // from the last line.
+            e.selection = EditorSelection(location: 27)
             e.simulate(.down)
             #expect(owner.edges.last?.0 == .bottom)
-            e.placeCaret(at: .bottom, x: x)
+            let bottom = owner.edges.last?.1 ?? 0
+            e.selection = EditorSelection(location: 0)
+            e.placeCaret(at: .bottom, x: bottom)
             #expect(e.selection == EditorSelection(location: 27), "the same x on the last line")
             e.placeCaret(at: .top, x: 0)
             #expect(e.selection == EditorSelection(location: 0))

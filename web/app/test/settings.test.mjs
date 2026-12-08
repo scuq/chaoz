@@ -23,7 +23,7 @@ test("settings: the defaults, the limits, and the full width", () => {
 });
 
 test("settings: the CSS values give the look of the client before settings", () => {
-  assert.deepEqual(cssValues(DEFAULTS), { "--note-font": '"IBM Plex Sans", system-ui, sans-serif', "--reading-size": "16px", "--reading-height": "1.4", "--reading-width": "36em", "--outline-width": "44em" });
+  assert.deepEqual(cssValues(DEFAULTS), { "--note-font": '"IBM Plex Sans", system-ui, sans-serif', "--reading-size": "16px", "--reading-height": "1.5", "--reading-width": "36em", "--outline-width": "44em" });
   assert.equal(cssValues({ ...DEFAULTS, lineWidth: null })["--reading-width"], "none");
 });
 

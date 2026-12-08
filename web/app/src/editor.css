@@ -50,7 +50,7 @@
 }
 
 #app .cm-editor .cm-scroller {
-  font: var(--reading-size, 16px) / var(--reading-height, 1.4) var(--note-font, var(--sans));
+  font: var(--reading-size, 16px) / var(--reading-height, 1.5) var(--note-font, var(--sans));
   overflow: auto;
 }
 
@@ -67,7 +67,14 @@
 }
 
 #app .cm-editor .cm-line {
-  padding: 0 0 0.25em;
+  padding: 0 0 0.5em;
+}
+/* The first line of a note is its title (F072). */
+#app .cm-editor .cm-line.cz-line-title {
+  font-size: 1.4em;
+  font-weight: 700;
+  line-height: 1.25;
+  padding-bottom: 0.45em;
 }
 
 #app .cm-editor ::selection {

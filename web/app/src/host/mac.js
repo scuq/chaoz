@@ -117,6 +117,7 @@ const editor = createEditor({
   text: "",
   keys,
   label: "Note",
+  title: true,
   extensions: [bridge],
   // A pasted or dropped file goes to the app, which keeps it and gives the Markdown for it.
   async attach(bytes, file) {
@@ -150,7 +151,7 @@ const NORMAL = { tab: insert("\t") };
 let outlineView = null;
 // The model that the outline shows: its commands change it before the store has them.
 let shown = null;
-let look = { hide: false, reading: { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly: false };
+let look = { hide: false, reading: { fontSize: 16, lineHeight: 1.5, lineWidth: 72 }, readOnly: false };
 async function outlineEdit(steps) {
   const r = await send({ type: "outlineEdit", steps: JSON.stringify(steps) });
   if (!r || r.error) throw new Error(r?.error ?? "the app did not answer");

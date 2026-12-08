@@ -34,6 +34,7 @@
       hide: untrack(() => hide),
       readOnly: untrack(() => meta.readOnly),
       attach,
+      title: true,
       onchange: (changes) => onedit(opened.id, changes, mine.text),
     });
     editor = mine;

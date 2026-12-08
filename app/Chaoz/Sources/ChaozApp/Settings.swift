@@ -12,10 +12,11 @@ struct AppSettings: Equatable {
     var theme: Theme = .dark
     /// The font of the text: the system font (SF Pro) by default (F071).
     var font: ReadingFont = .system
-    var fontSize: Double = 14
-    var lineHeight: Double = 1.2
-    /// Characters; nil uses the full width. A centered column of 80 is the default (F022).
-    var lineWidth: Int? = 80
+    /// 16 points with a line height of 1.5 in a column of 72 characters (F072).
+    var fontSize: Double = 16
+    var lineHeight: Double = 1.5
+    /// Characters; nil uses the full width. A centered column is the default (F022).
+    var lineWidth: Int? = 72
     var hidesMarkdown = false
     /// The two global keys of quick capture (F010); nil is a removed key.
     var captureKeys: [Shortcut?] = Shortcut.captureDefaults
@@ -85,6 +86,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let widthLabel = NSTextField(labelWithString: "")
     private let fullWidth = NSButton(checkboxWithTitle: "Use the full width", target: nil, action: nil)
     private let hide = NSButton(checkboxWithTitle: "Hide outside the line of the cursor", target: nil, action: nil)
+    private let reset = NSButton(title: "Reset Text to Defaults", target: nil, action: nil)
 
     init(settings: AppSettings, account: NSView? = nil, endpoints: NSView? = nil) {
         self.settings = settings
@@ -95,7 +97,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         theme.addItems(withTitles: AppSettings.Theme.allCases.map(\.title))
         font.addItems(withTitles: ReadingFont.allCases.map(\.title))
-        for c in [theme, font, size, height, width, fullWidth, hide] as [NSControl] {
+        for c in [theme, font, size, height, width, fullWidth, hide, reset] as [NSControl] {
             c.target = self
             c.action = #selector(changed)
         }
@@ -112,6 +114,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             [label("Line height"), height, heightLabel],
             [label("Line width"), width, widthLabel],
             [NSGridCell.emptyContentView, fullWidth, NSGridCell.emptyContentView],
+            [NSGridCell.emptyContentView, reset, NSGridCell.emptyContentView],
             [label("Markdown"), hide, NSGridCell.emptyContentView],
             [label("Quick capture"), captureRow(), NSGridCell.emptyContentView],
         ] + (account.map { [[label("Account"), $0, NSGridCell.emptyContentView]] } ?? [])
@@ -186,6 +189,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         case width: s.lineWidth = Int(width.doubleValue.rounded())
         case fullWidth: s.lineWidth = fullWidth.state == .on ? nil : Int(width.doubleValue.rounded())
         case hide: s.hidesMarkdown = hide.state == .on
+        case reset:
+            // The font, its size, the line height, and the width; the theme and the keys stay.
+            let d = AppSettings()
+            (s.font, s.fontSize, s.lineHeight, s.lineWidth) = (d.font, d.fontSize, d.lineHeight, d.lineWidth)
         default: break
         }
         settings = s

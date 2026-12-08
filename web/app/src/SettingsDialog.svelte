@@ -2,7 +2,7 @@
   // Settings (F064), as the settings window of the app: the theme and the text, the account,
   // and the AI endpoints of the user on the server (ADR-030). Each change applies at once.
   import { onMount } from "svelte";
-  import { THEMES, FONTS, LIMITS } from "./lib/settings.js";
+  import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
   import { scopeText, rightsText, endpointSpec, callLine, endOfDay } from "./lib/endpoints.js";
 
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
@@ -151,6 +151,10 @@
 
       <span></span>
       <label class="check"><input type="checkbox" checked={settings.lineWidth === null} onchange={(e) => set({ lineWidth: e.currentTarget.checked ? null : 72 })} /> Use the full width</label>
+      <span></span>
+
+      <span></span>
+      <button type="button" class="reset" onclick={() => set({ font: DEFAULTS.font, fontSize: DEFAULTS.fontSize, lineHeight: DEFAULTS.lineHeight, lineWidth: DEFAULTS.lineWidth })}>Reset text to defaults</button>
       <span></span>
 
       <span class="label">Markdown</span>
@@ -305,6 +309,10 @@
   .meta {
     color: var(--secondary-text);
     font-size: 12px;
+  }
+
+  .reset {
+    justify-self: start;
   }
 
   .check {

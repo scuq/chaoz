@@ -345,6 +345,18 @@ const verticalKeys = keymap.of([
   { key: "ArrowUp", run: vertical(false) },
 ]);
 
+// The first line of a note is its title (F072): larger and bold, unless it is a heading.
+const titleDecoration = Decoration.line({ class: "cz-line-title" });
+const titleOf = (state) => {
+  const first = state.doc.line(1).text;
+  return !first.trim() || /^ {0,3}#{1,6}(\s|$)/.test(first) ? Decoration.none : Decoration.set([titleDecoration.range(0)]);
+};
+const titleLine = StateField.define({
+  create: titleOf,
+  update: (d, tr) => (tr.docChanged ? titleOf(tr.state) : d),
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const hideExtensions = (hide) => (hide ? [styler(true), verticalKeys] : [styler(false)]);
 
 // The address of the bytes of an attachment for an image: the files of the browser, or what a
@@ -618,7 +630,8 @@ const tableDecorations = EditorView.decorations.compute([tableField, "selection"
 /// - `keys`: key bindings of CodeMirror before all others, such as the keys of a row of the
 ///   outline (F058). `label`: the name of the text for a screen reader.
 /// - `extensions`: more extensions of CodeMirror, for example the bridge of the Mac app (F065).
-export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note", extensions = [] }) {
+/// `title`: the first line shows as the title of the note (F072); not for the rows of an outline.
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note", title = false, extensions = [] }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -662,6 +675,7 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     // The style element of the editor has the value that the policy of the page allows.
     EditorView.cspNonce.of(document.querySelector('meta[name="csp-nonce"]')?.content ?? ""),
     fenceField,
+    title ? titleLine : [],
     imageField,
     tableField,
     tableDecorations,

@@ -134,7 +134,9 @@ takes a note out of the Trash.
 The note list shows the title, two lines of the text without Markdown marks, and the date of the
 last change. Drag its edge to change its width; the app keeps it.
 
-The editor shows a note as a centered column of 80 characters (change the width in Settings).
+The editor shows a note as a centered column of 72 characters, in 16 points with a line height of
+1.5 (change them in Settings; Settings › Reset Text to Defaults goes back). The first line of a note
+is its title: larger and bold, unless it is a heading.
 The text is in the system font (SF Pro); Aa › Font or Settings › Font changes it to IBM Plex Sans
 or a serif. The web client uses IBM Plex Sans by default and has the same choice in Settings.
 Headings are larger and in the accent color, and #tags show as pills. A Markdown table (a header
