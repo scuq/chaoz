@@ -99,7 +99,17 @@ public final class WebEditor: NSObject, NoteEditor {
 
     /// The page of the editor in the resources of this package.
     public static var pageURL: URL? {
-        Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "WebEditor")
+        // In the app, the resource bundle is in Contents/Resources: flat from the build system of
+        // SwiftPM, with Contents/Resources from the build system of Xcode. Bundle.module of the
+        // SwiftPM build system does not look there and stops the app, so the app looks first.
+        if let resources = Bundle.main.resourceURL?.appendingPathComponent("ChaozEditor_ChaozEditor.bundle") {
+            for dir in ["WebEditor", "Contents/Resources/WebEditor"] {
+                let url = resources.appendingPathComponent(dir).appendingPathComponent("index.html")
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+            }
+        }
+        // The tests of the package: the bundle is in the build folder.
+        return Bundle.module.url(forResource: "index", withExtension: "html", subdirectory: "WebEditor")
     }
 
     /// True if the page is built: its script is next to it.

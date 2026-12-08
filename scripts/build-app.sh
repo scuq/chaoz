@@ -30,6 +30,12 @@ cp app/Chaoz/Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
 cp app/Chaoz/Resources/Chaoz.icns "$APP/Contents/Resources/"
 # The resources of the editor: the page of the WebEditor.
 cp -R app/Chaoz/.build/release/ChaozEditor_ChaozEditor.bundle "$APP/Contents/Resources/"
+# WebEditor.pageURL finds the page in one of these two layouts of the bundle.
+EDITOR="$APP/Contents/Resources/ChaozEditor_ChaozEditor.bundle"
+if [ ! -f "$EDITOR/WebEditor/index.html" ] && [ ! -f "$EDITOR/Contents/Resources/WebEditor/index.html" ]; then
+    echo "error: no WebEditor/index.html in $EDITOR" >&2
+    exit 1
+fi
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" app/Chaoz/Bundle/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" > /dev/null
 
