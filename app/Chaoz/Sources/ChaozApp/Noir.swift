@@ -18,7 +18,7 @@ enum Noir {
     /// A selected row.
     static let selectedRow = pair(light: srgb(0xDCDBD6), dark: srgb(0x292929))
     /// Black Ink / Paper.
-    static let text = pair(light: srgb(0x141414), dark: srgb(0xEEEEEE))
+    static let text = pair(light: srgb(0x141414), dark: srgb(0xD4D4D4))
     /// Small secondary text in lists. Ash on dark; on light, Ash has too little contrast, so a mix
     /// of Ash and Black Ink.
     static let secondaryText = pair(light: srgb(0x55544F), dark: srgb(0x808080))

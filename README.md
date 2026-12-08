@@ -137,8 +137,10 @@ last change. Drag its edge to change its width; the app keeps it.
 The editor shows a note as a centered column of 72 characters, in 16 points with a line height of
 1.5 (change them in Settings; Settings › Reset Text to Defaults goes back). The first line of a note
 is its title: larger and bold, unless it is a heading.
-The text is in the system font (SF Pro); Aa › Font or Settings › Font changes it to IBM Plex Sans
-or a serif. The web client uses IBM Plex Sans by default and has the same choice in Settings.
+The text is in Atkinson Hyperlegible Next, a font made so that similar letters differ; Aa › Font
+or Settings › Font changes it to IBM Plex Sans, the system font (SF Pro), or a serif. The web client
+has the same font and the same choice in Settings. The dark theme shows the text in a soft gray
+(#D4D4D4), not in white, so that it does not glow on the black background.
 Headings are larger and in the accent color, and #tags show as pills. A Markdown table (a header
 line, then a line such as `|---|---|`) shows as a grid with aligned columns. The row with the
 cursor shows its Markdown. A line `[[_TOC_]]` shows a table of contents: the headings of the note

@@ -33,6 +33,6 @@ await build({
 });
 fs.mkdirSync(path.join(out, "fonts"), { recursive: true });
 for (const f of fs.readdirSync(path.join(root, "app/Chaoz/Resources/Fonts"))) {
-  if (f.endsWith(".otf")) fs.copyFileSync(path.join(root, "app/Chaoz/Resources/Fonts", f), path.join(out, "fonts", f));
+  if (/\.(otf|ttf)$/.test(f)) fs.copyFileSync(path.join(root, "app/Chaoz/Resources/Fonts", f), path.join(out, "fonts", f));
 }
 console.log(`built ${path.relative(root, out)}`);

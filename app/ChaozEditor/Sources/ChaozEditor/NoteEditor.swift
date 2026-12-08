@@ -111,11 +111,11 @@ public struct EditorTheme: Equatable, Sendable {
         secondary: EditorColor(0.467, 0.463, 0.447), syntax: EditorColor(0.663, 0.659, 0.639),
         accent: EditorColor(0.788, 0.110, 0.169), selection: EditorColor(0.945, 0.898, 0.706))
 
-    /// Midnight (ADR-018): Pitch Black #080808, Paper #EEEEEE text, Ash #808080 secondary text,
+    /// Midnight (ADR-018, ADR-043): Pitch Black #080808, Soft Gray #D4D4D4 text, Ash #808080 secondary text,
     /// #4A4A4A marks, Blood Red #E52232, found text on Noir Yellow #E8C547 at 35%.
     public static let dark = EditorTheme(
         textFamily: "IBM Plex Sans", monoFamily: "IBM Plex Mono",
-        background: EditorColor(gray: 0.031), text: EditorColor(gray: 0.933),
+        background: EditorColor(gray: 0.031), text: EditorColor(gray: 0.831),
         secondary: EditorColor(gray: 0.502), syntax: EditorColor(gray: 0.29),
         accent: EditorColor(0.898, 0.133, 0.196), selection: EditorColor(0.910, 0.773, 0.278, 0.35))
 }
@@ -123,10 +123,11 @@ public struct EditorTheme: Equatable, Sendable {
 /// The reading settings of principle 6.
 /// The font of the text of notes and outlines (F071).
 public enum ReadingFont: String, CaseIterable, Sendable {
-    case plex, system, serif
+    case atkinson, plex, system, serif
 
     public var title: String {
         switch self {
+        case .atkinson: "Atkinson Hyperlegible"
         case .plex: "IBM Plex Sans"
         case .system: "System"
         case .serif: "Serif"
@@ -136,6 +137,7 @@ public enum ReadingFont: String, CaseIterable, Sendable {
     /// The CSS font stack, as FONTS of web/app/src/lib/settings.js.
     public var css: String {
         switch self {
+        case .atkinson: #""Atkinson Hyperlegible Next", system-ui, sans-serif"#
         case .plex: #""IBM Plex Sans", system-ui, sans-serif"#
         case .system: #"-apple-system, system-ui, "Segoe UI", Roboto, sans-serif"#
         case .serif: #"ui-serif, "New York", "Iowan Old Style", Georgia, serif"#
@@ -155,7 +157,7 @@ public struct ReadingSettings: Equatable, Sendable {
     /// Hides the marks of bold, italic, code, links, and headings outside the line of the cursor.
     public var hidesMarkdown: Bool
 
-    public init(font: ReadingFont = .plex, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72, hidesMarkdown: Bool = false) {
+    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72, hidesMarkdown: Bool = false) {
         self.font = font
         self.fontSize = fontSize
         self.lineHeight = lineHeight

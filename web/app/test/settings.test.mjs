@@ -12,18 +12,18 @@ const memory = () => {
 
 test("settings: the defaults, the limits, and the full width", () => {
   assert.deepEqual(clean(undefined), { ...DEFAULTS });
-  assert.deepEqual(clean({ theme: "neon", fontSize: 99, lineHeight: 0.2, lineWidth: 10 }), { theme: "system", font: "plex", fontSize: 28, lineHeight: 1, lineWidth: 40 });
-  assert.deepEqual(clean({ theme: "dark", fontSize: "14", lineHeight: 1.234, lineWidth: null }), { theme: "dark", font: "plex", fontSize: 14, lineHeight: 1.25, lineWidth: null });
+  assert.deepEqual(clean({ theme: "neon", fontSize: 99, lineHeight: 0.2, lineWidth: 10 }), { theme: "system", font: "atkinson", fontSize: 28, lineHeight: 1, lineWidth: 40 });
+  assert.deepEqual(clean({ theme: "dark", fontSize: "14", lineHeight: 1.234, lineWidth: null }), { theme: "dark", font: "atkinson", fontSize: 14, lineHeight: 1.25, lineWidth: null });
   const s = memory();
   assert.deepEqual(load(s), { ...DEFAULTS });
   save({ theme: "light", fontSize: 18, lineHeight: 1.6, lineWidth: null }, s);
-  assert.deepEqual(load(s), { theme: "light", font: "plex", fontSize: 18, lineHeight: 1.6, lineWidth: null });
+  assert.deepEqual(load(s), { theme: "light", font: "atkinson", fontSize: 18, lineHeight: 1.6, lineWidth: null });
   s.setItem("chaoz-settings", "not json");
   assert.deepEqual(load(s), { ...DEFAULTS });
 });
 
 test("settings: the CSS values give the look of the client before settings", () => {
-  assert.deepEqual(cssValues(DEFAULTS), { "--note-font": '"IBM Plex Sans", system-ui, sans-serif', "--reading-size": "16px", "--reading-height": "1.5", "--reading-width": "36em", "--outline-width": "44em" });
+  assert.deepEqual(cssValues(DEFAULTS), { "--note-font": '"Atkinson Hyperlegible Next", system-ui, sans-serif', "--reading-size": "16px", "--reading-height": "1.5", "--reading-width": "36em", "--outline-width": "44em" });
   assert.equal(cssValues({ ...DEFAULTS, lineWidth: null })["--reading-width"], "none");
 });
 
@@ -51,8 +51,10 @@ test("endpoints: a line of the log with the title of the note", () => {
 
 test("the font of the text (F071)", () => {
   assert.equal(clean({ font: "serif" }).font, "serif");
-  assert.equal(clean({ font: "comic" }).font, "plex");
-  assert.match(cssValues({ ...DEFAULTS })["--note-font"], /^"IBM Plex Sans"/);
+  assert.equal(clean({ font: "comic" }).font, "atkinson");
+  assert.equal(clean({ font: "plex" }).font, "plex");
+  assert.match(cssValues({ ...DEFAULTS })["--note-font"], /^"Atkinson Hyperlegible Next"/);
+  assert.match(cssValues({ ...DEFAULTS, font: "plex" })["--note-font"], /^"IBM Plex Sans"/);
   assert.match(cssValues({ ...DEFAULTS, font: "system" })["--note-font"], /^-apple-system/);
   assert.match(cssValues({ ...DEFAULTS, font: "serif" })["--note-font"], /^ui-serif/);
 });

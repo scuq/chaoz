@@ -10,8 +10,8 @@ struct AppSettings: Equatable {
 
     /// Dark is the default: Midnight, of ADR-018.
     var theme: Theme = .dark
-    /// The font of the text: the system font (SF Pro) by default (F071).
-    var font: ReadingFont = .system
+    /// The font of the text: Atkinson Hyperlegible Next by default (F071, ADR-043).
+    var font: ReadingFont = .atkinson
     /// 16 points with a line height of 1.5 in a column of 72 characters (F072).
     var fontSize: Double = 16
     var lineHeight: Double = 1.5
@@ -24,7 +24,7 @@ struct AppSettings: Equatable {
     static func load(_ d: UserDefaults = .standard) -> AppSettings {
         var s = AppSettings()
         s.theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .dark
-        s.font = ReadingFont(rawValue: d.string(forKey: "noteFont") ?? "") ?? .system
+        s.font = ReadingFont(rawValue: d.string(forKey: "noteFont") ?? "") ?? .atkinson
         if d.object(forKey: "fontSize") != nil { s.fontSize = d.double(forKey: "fontSize") }
         if d.object(forKey: "lineHeight") != nil { s.lineHeight = d.double(forKey: "lineHeight") }
         if d.object(forKey: "lineWidth") != nil { s.lineWidth = d.integer(forKey: "lineWidth") > 0 ? d.integer(forKey: "lineWidth") : nil }

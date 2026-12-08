@@ -1,10 +1,10 @@
 ---
 id: ADR-018
 title: Two noir themes: Midnight for dark, the default, and Daylight Noir for light
-status: accepted
+status: superseded
 date: 2026-12-05
 tags: [app, theme, design]
-superseded_by:
+superseded_by: ADR-043
 files: []
 ---
 

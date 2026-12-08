@@ -95,7 +95,7 @@ behind the protocol `NoteEditor` in `app/ChaozEditor/Sources/ChaozEditor/NoteEdi
   colors and fonts are CSS variables:
   - colors: `--background`, `--text`, `--editor-secondary`, `--editor-syntax`, `--blood-red`, `--editor-selection`, `--editor-pill`;
   - fonts: `--sans`, `--mono`, and `--note-font` for the text of notes and outlines (the Font
-    setting, F071: IBM Plex Sans, System or Serif; `FONTS` of `settings.js`, `ReadingFont` of the app);
+    setting, F071: Atkinson Hyperlegible Next by default (ADR-043), IBM Plex Sans, System or Serif; `FONTS` of `settings.js`, `ReadingFont` of the app);
   - reading settings: `--reading-size`, `--reading-height`, `--reading-width`.
 
   The web client sets them in `app.css` and `settings.js`. The Mac app sets them from `EditorTheme` and `ReadingSettings` in `WebEditor.applyLook()`.

@@ -149,6 +149,7 @@ for (const name of names) {
     assert.ok(font.includes("IBM Plex Sans"), `fonts: ${font}`);
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(250, 249, 246)");
     await page.emulateMedia({ colorScheme: "dark" });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).color), "rgb(212, 212, 212)");
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(8, 8, 8)");
     step("the fonts of the app load, and the light and the dark theme have the colors of the app");
 
@@ -332,7 +333,7 @@ for (const name of names) {
         width: one(".cm-line").getBoundingClientRect().width,
       };
     });
-    assert.deepEqual({ ...look, family: look.family.includes("IBM Plex Sans"), width: look.width <= 16 * 36 }, { heading: "# Trip to Lisbon", size: "30.4px", strong: "700", mark: "rgb(74, 74, 74)", done: "line-through", tags: ["#travel", "#2027"], family: true, width: true });
+    assert.deepEqual({ ...look, family: look.family.includes("Atkinson Hyperlegible Next"), width: look.width <= 16 * 36 }, { heading: "# Trip to Lisbon", size: "30.4px", strong: "700", mark: "rgb(74, 74, 74)", done: "line-through", tags: ["#travel", "#2027"], family: true, width: true });
     step("the editor shows a note with the type scale, the fonts, and the colors of the app");
 
     await page.keyboard.press("Alt+n");

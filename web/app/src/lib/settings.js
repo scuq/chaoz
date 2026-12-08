@@ -14,15 +14,16 @@ export const THEMES = [
 ];
 
 /// The fonts of the text of notes and outlines (F071), with their CSS font stacks. The app has the
-/// same choice; its default is System, the default of the web client is IBM Plex Sans.
+/// same choice. Atkinson Hyperlegible Next is the default of both (ADR-043).
 export const FONTS = [
+  ["atkinson", "Atkinson Hyperlegible", '"Atkinson Hyperlegible Next", system-ui, sans-serif'],
   ["plex", "IBM Plex Sans", '"IBM Plex Sans", system-ui, sans-serif'],
   ["system", "System", '-apple-system, system-ui, "Segoe UI", Roboto, sans-serif'],
   ["serif", "Serif", 'ui-serif, "New York", "Iowan Old Style", Georgia, serif'],
 ];
 
 /// The defaults: the look of the client before it had settings.
-export const DEFAULTS = Object.freeze({ theme: "system", font: "plex", fontSize: 16, lineHeight: 1.5, lineWidth: 72 });
+export const DEFAULTS = Object.freeze({ theme: "system", font: "atkinson", fontSize: 16, lineHeight: 1.5, lineWidth: 72 });
 export const LIMITS = Object.freeze({ fontSize: [11, 28], lineHeight: [1, 2], lineWidth: [40, 120] });
 
 const clamp = (v, [lo, hi], d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
