@@ -2,7 +2,7 @@
 // A fake store runs the steps of outline_edit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Outline, markdownList, selectionMarkdown } from "../src/lib/outline.js";
+import { Outline, isList, markdownList, selectionMarkdown } from "../src/lib/outline.js";
 
 /// A store with the steps of outline_edit, and the rows of `outline`.
 function fakeStore(text) {
@@ -152,4 +152,42 @@ test("the copy of a selection is a Markdown list with the levels of the items", 
   assert.deepEqual([m.depth(m.note), m.depth(a), m.depth(b)], [0, 1, 2]);
   assert.equal(selectionMarkdown([a, b, c], (n) => m.depth(n)), "- a\n  - b\n- c");
   assert.equal(selectionMarkdown([b], (n) => m.depth(n)), "- b");
+});
+
+test("a checklist: the tag #list, the done items last, new items as tasks, and the tag on and off (F074)", async () => {
+  assert.ok(isList("Shop #list"));
+  assert.ok(isList("#List/shop today"));
+  assert.ok(!isList("Shop #lists"));
+  assert.ok(!isList("a#list"));
+  const store = fakeStore("Shop");
+  const m = new Outline(store.rows(), store.edit);
+  const [a, b, c] = ["a", "b", "c"].map((t) => {
+    const n = m.add("child", m.note);
+    m.save(n, [{ at: 0, delete: 0, insert: t }], t);
+    return n;
+  });
+  // c, b, a in the store: each was the first child.
+  const k = m.add("child", b, "open");
+  m.save(k, [{ at: 0, delete: 0, insert: "k" }], "k");
+  m.setState([c, k], "done");
+  assert.ok(!m.list);
+  const shown = (o) => m.rows(o).map((n) => n.text);
+  assert.deepEqual(shown(), ["Shop", "c", "b", "k", "a"]);
+  assert.deepEqual(shown({ doneLast: true }), ["Shop", "b", "k", "a", "c"]);
+  assert.deepEqual(shown({ doneLast: true, hidesDone: true }), ["Shop", "b", "a"]);
+  const on = m.setList(true);
+  assert.deepEqual(on, [{ at: 4, delete: 0, insert: " #list" }]);
+  assert.ok(m.list);
+  assert.deepEqual(m.setList(true), []);
+  const s = m.split(a, 1, undefined, "open");
+  assert.equal(s.state, "open");
+  await m.idle();
+  assert.ok(m.same(store.rows()), JSON.stringify(store.rows()));
+  assert.equal(store.rows()[0][2], "Shop #list");
+  assert.deepEqual(m.items().map((n) => n.text), ["c", "b", "k", "a", ""]);
+  m.save(m.note, [{ at: 0, delete: 0, insert: "#list " }], "#list Shop #list");
+  assert.deepEqual(m.setList(false).map((x) => x.removed), [" #list", "#list"]);
+  assert.equal(m.note.text, " Shop");
+  await m.idle();
+  assert.equal(store.rows()[0][2], " Shop");
 });

@@ -204,6 +204,11 @@ search in an item of an outline opens that outline, with the match selected. Out
 Items makes an item of each line of the note text after the first; the indentation gives the
 hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
+A checklist, such as a shopping list, is an outline with the tag `#list` in its title (F074). Each
+new item is an open task, and the done items show under the open ones; the order of the items
+does not change, so an item that you tick again goes back to its place. Outline › Make Checklist or
+Outline adds the tag and makes each plain item a task, or removes the tag. Outline › Uncheck All
+Items opens each item again for the next use. Share the note, and each person ticks the same list.
 A paste in the command mode makes an item of each line: the indentation gives the hierarchy, list
 marks go, and `[ ]` and `[x]` make open and done tasks. File › Export as Markdown and Export as
 OPML write the note with its outline: in Markdown the items follow the text as a list.

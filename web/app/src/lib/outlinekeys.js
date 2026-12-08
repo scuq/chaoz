@@ -72,6 +72,8 @@ export function outlineCommands(mac) {
     ["Focus on the branch", "focusBranch", mac ? "⇧→" : "Shift+Right"],
     ["Focus on the parent", "focusParent", mac ? "⇧←" : "Shift+Left"],
     ["Hide or show the done items", "hideDone", alt("D")],
+    ["Make a checklist or an outline", "checklist", ""],
+    ["Uncheck all items", "uncheckAll", ""],
     ["Open the item as a note", "openAsNote", "g o"],
   ].map(([title, name, key]) => ({ title, name, key }));
 }

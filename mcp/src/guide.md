@@ -60,6 +60,9 @@ first change.
   not count. `# Heading` with a space is a heading, not a tag. A tag in code is not a tag. A tag
   in an item counts for its note.
 - **Tasks in a text note**: `- [ ] text` and `- [x] text`.
+- **Checklists**: an outline with the tag `#list` in its first line, such as `Groceries #list`,
+  is a checklist. The apps show its done items under the open ones. Make each item a task: in
+  `outline`, write each line as `- [ ] text`. To tick an item, use `check_item`; do not move it.
 - **Views**: Todo shows each note with an open task (a `- [ ]` line or an open task item).
   Today shows the notes that changed today. Pinned and Archived are set by the user only.
 - **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.

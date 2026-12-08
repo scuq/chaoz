@@ -72,6 +72,8 @@
   let hoist = $state.raw(null);
   /// Done items do not show, in each outline (F016). The setting stays in the browser.
   let hidesDone = $state(localStorage.getItem(HIDE_DONE) === "1");
+  /// The note is a checklist (F074): its title has the tag #list.
+  let list = $state(false);
   /// The letters of a command of two letters so far (F013), and when the first came.
   let pending = $state("");
   let pendingAt = 0;
@@ -126,7 +128,9 @@
   function rebuild() {
     // A branch in focus that went away: the whole note again.
     if (hoist && (!model.byId.get(hoist.id) || !model.within(hoist, model.note))) hoist = null;
-    const next = model.rows({ hidesDone, hoist });
+    // A checklist (F074): the done items show under the open ones.
+    list = model.list;
+    const next = model.rows({ hidesDone, hoist, doneLast: list });
     const d = new Map([[next[0].parent, -1]]);
     const nd = new Array(next.length);
     for (let i = 0; i < next.length; i++) {
@@ -301,6 +305,8 @@
       onchange: (changes) => {
         model.save(n, changes, mine.text());
         onchange();
+        // The tag #list came or went: the order of the rows changes.
+        if (n === model.note && model.list !== list) rebuild();
         // A row with more lines of text: the rows below move.
         queueMicrotask(() => {
           const h = host.closest(".orow")?.offsetHeight;
@@ -495,7 +501,7 @@
   function add(place, n) {
     if (readOnly) return null;
     if (n && n === hoist) place = "child";
-    const created = model.add(place, n);
+    const created = model.add(place, n, list ? "open" : "");
     const back = created.previous ?? created.parent;
     pushUndo("Add", () => [["trash", created.id]], () => [back.id]);
     editing = null;
@@ -521,7 +527,7 @@
 
   function split(n, caret) {
     if (readOnly) return;
-    const created = model.split(n, caret);
+    const created = model.split(n, caret, undefined, list ? "open" : "");
     editing = null;
     changed();
     edit(created, { at: 0 });
@@ -603,7 +609,11 @@
     // A box changes the width of the text: measure the row again.
     for (const n of nodes) n.height = null;
     const r = rowOf(nodes[0]);
+    const mine = !editing && nodes.includes(current());
     changed();
+    // In a checklist the item moves to the other part of its level: the selection stays at
+    // the place, on the next item to tick.
+    if (list && mine && nodes.length === 1 && rowOf(nodes[0]) >= 0 && rowOf(nodes[0]) !== r) navigate(rows[Math.min(r, rows.length - 1)]);
     // A done item that hides gives its place to the row there.
     if (rowOf(nodes[0]) < 0 && !editing) navigate(rows[Math.min(r, rows.length - 1)] ?? model.note);
   }
@@ -619,6 +629,31 @@
   function toggleTask(nodes) {
     nodes = nodes.filter((n) => n !== model.note);
     setState(nodes, nodes.some((n) => !n.state) ? "open" : "");
+  }
+
+  /// Uncheck All (F074): each done item is open again, for the next use of a checklist.
+  function uncheckAll() {
+    setState(model.items().filter((n) => n.state === "done"), "open");
+  }
+
+  /// Make Checklist (F074): the title gets the tag #list and each plain item becomes an open
+  /// task. On a checklist, the tag goes, and the items stay tasks.
+  function toggleList() {
+    if (readOnly) return;
+    const on = !model.list;
+    const plain = on ? model.items().filter((n) => !n.state) : [];
+    const changes = model.setList(on);
+    if (!changes.length && !plain.length) return;
+    const note = model.note;
+    pushUndo(
+      "Checklist",
+      () => [...[...changes].reverse().map((c) => ["splice", note.id, c.at, c.insert.length, c.removed ?? ""]), ...plain.map((n) => ["state", n.id, ""])],
+      () => [note.id],
+    );
+    if (plain.length) model.setState(plain, "open");
+    for (const n of [note, ...plain]) n.height = null;
+    editing = null;
+    changed();
   }
 
   /// Paste (F017): the lines of the text become items below the selected item, with the
@@ -769,6 +804,8 @@
       depth3: () => collapseTo(3),
       expandAll,
       hideDone: toggleHideDone,
+      checklist: toggleList,
+      uncheckAll,
       focusBranch,
       focusParent: () => focusParent(),
       undo,
@@ -969,6 +1006,7 @@
       hoist: hoist?.text ?? null,
       pending,
       hidesDone,
+      list,
       undo: undoStack.length,
     };
   }

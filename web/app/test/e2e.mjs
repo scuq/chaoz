@@ -854,6 +854,61 @@ for (const name of names) {
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
 
+    // A checklist (F074): an outline with the tag #list shows the done items under the open ones.
+    const shop = await page.evaluate(async () => {
+      const id = await chaoz.call("create", "Shop\n- milk\n- eggs\n- bread\n- butter");
+      await chaoz.refresh();
+      await chaoz.select(id);
+      return id;
+    });
+    await page.keyboard.press("Alt+o");
+    await page.waitForFunction(() => chaoz.outline()?.lines.length === 4);
+    assert.deepEqual((await outline()).shown, ["Shop", "milk", "eggs", "bread", "butter"]);
+    const runCommand = async (title) => {
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.keyboard.type(title);
+      await page.keyboard.press("Enter");
+      await settle();
+    };
+    await runCommand("Make a checklist or an outline");
+    await page.waitForFunction(() => chaoz.outline()?.list === true);
+    assert.deepEqual(await lines(), ["[open] milk", "[open] eggs", "[open] bread", "[open] butter"], "each plain item is a task");
+    await page.locator(".outline .orow", { hasText: "eggs" }).locator(".box").click();
+    await settle();
+    assert.deepEqual((await outline()).shown, ["Shop #list", "milk", "bread", "butter", "eggs"]);
+    assert.deepEqual(await lines(), ["[open] milk", "[done] eggs", "[open] bread", "[open] butter"], "the order of the store stays");
+    // A tick moves the item under the open ones, and the selection stays at the place.
+    await page.locator(".outline .orow", { hasText: "milk" }).click();
+    await keys("Space");
+    assert.deepEqual((await outline()).shown, ["Shop #list", "bread", "butter", "milk", "eggs"]);
+    assert.deepEqual((await outline()).selected, ["bread"]);
+    // A box of a done item opens it again: it is back at its place.
+    await page.locator(".outline .orow", { hasText: "eggs" }).locator(".box").click();
+    await settle();
+    assert.deepEqual((await outline()).shown, ["Shop #list", "eggs", "bread", "butter", "milk"]);
+    // Return adds an open task.
+    await page.locator(".outline .orow", { hasText: "butter" }).click();
+    await keys("Enter");
+    await page.keyboard.type("salt");
+    await keys("Escape");
+    assert.deepEqual(await lines(), ["[done] milk", "[open] eggs", "[open] bread", "[open] butter", "[open] salt"]);
+    await runCommand("Uncheck all items");
+    assert.deepEqual((await outline()).shown, ["Shop #list", "milk", "eggs", "bread", "butter", "salt"]);
+    await page.evaluate(() => chaoz.idle());
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), shop), "Shop #list");
+    // The command again makes it an outline: the tag goes, and the tasks stay.
+    await runCommand("Make a checklist or an outline");
+    await page.waitForFunction(() => chaoz.outline()?.list === false && chaoz.outline()?.title === "Shop");
+    const withShop = await page.evaluate(() => chaoz.count());
+    await page.evaluate(async (id) => {
+      await chaoz.idle();
+      await chaoz.call("trash", id);
+      await chaoz.refresh();
+    }, shop);
+    await page.waitForFunction((n) => chaoz.count() === n - 1, withShop);
+    await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    step("a checklist: the tag #list shows the done items under the open ones in the order of the store, a tick keeps the selection at its place, Return adds a task, and Uncheck All opens each item");
+
     await page.setViewportSize({ width: 390, height: 800 });
     assert.ok(await page.locator(".list").isVisible());
     assert.ok(!(await page.locator(".sidebar").isVisible()) && !(await page.locator(".note").isVisible()));

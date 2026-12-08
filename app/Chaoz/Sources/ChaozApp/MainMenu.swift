@@ -109,6 +109,9 @@ enum MainMenu {
         // F016: Format › Task (Command-Shift-T) makes the item a task, Format › Done / Open toggles it.
         command("Done or Open (Space)", "done")
         command("Hide Done Items (z d)", "hideDone")
+        // F074: a checklist is an outline with the tag #list; its done items show last.
+        command("Make Checklist or Outline", "checklist")
+        command("Uncheck All Items", "uncheckAll")
         outline.addItem(.separator())
         // F014: the branch in focus, and the depth.
         command("Focus on the Branch (Shift-Right, f f)", "focusBranch")

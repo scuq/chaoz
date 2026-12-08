@@ -5,6 +5,12 @@
 
 let keys = 0;
 
+/// The tag that makes an outline a checklist (F074): #list, or a tag below it such as
+/// #list/shop.
+const listTag = /(^|\s)#list(?=$|[\s\/.,;:!?)])/i;
+/// True if the text of a note has the tag of a checklist.
+export const isList = (text) => listTag.test(text);
+
 /// One item of the outline.
 export class Node {
   constructor(id, text, state = "") {
@@ -123,16 +129,24 @@ export class Outline {
     return d;
   }
 
+  /// True if the note is a checklist (F074): its text has the tag #list.
+  get list() {
+    return isList(this.noteText);
+  }
+
   /// The rows that show: the note, then each item whose parents are expanded. With `hidesDone`,
   /// done items and their branches do not show. With `hoist`, the item and its branch only.
-  rows({ hidesDone = false, hoist = null } = {}) {
+  /// With `doneLast`, the done items of each level show after the other items of the level
+  /// (F074): the order in the store does not change.
+  rows({ hidesDone = false, hoist = null, doneLast = false } = {}) {
     const out = [];
+    const show = (c) => {
+      out.push(c);
+      if (c.expanded) walk(c);
+    };
     const walk = (n) => {
-      for (const c of n.children) {
-        if (hidesDone && c.state === "done") continue;
-        out.push(c);
-        if (c.expanded) walk(c);
-      }
+      for (const c of n.children) if (c.state !== "done" || !(hidesDone || doneLast)) show(c);
+      if (doneLast && !hidesDone) for (const c of n.children) if (c.state === "done") show(c);
     };
     const top = hoist ?? this.note;
     out.push(top);
@@ -220,17 +234,17 @@ export class Outline {
 
   /// A new empty item below or above `n`, or as its first child. Below or above the note is its
   /// first child. With no `n`, the last child of the note. The item has its id when the store
-  /// made it.
-  add(place, n) {
+  /// made it. `state` makes it a task: the items of a checklist are open tasks (F074).
+  add(place, n, state = "") {
     if (n === this.note) place = "child";
     let parent, index, pos;
     if (!n) [parent, index, pos, n] = [this.note, this.note.children.length, "last", this.note];
     else if (place === "below") [parent, index, pos] = [n.parent, n.index + 1, "after"];
     else if (place === "above") [parent, index, pos] = [n.parent, n.index, "before"];
     else [parent, index, pos] = [n, 0, "first"];
-    const node = this.insert(new Node(null, ""), parent, index);
+    const node = this.insert(new Node(null, "", state), parent, index);
     const at = n;
-    this.send(() => [["create", pos, at.id, ""]], ([id]) => this.named(node, id));
+    this.send(() => [["create", pos, at.id, "", state]], ([id]) => this.named(node, id));
     return node;
   }
 
@@ -249,15 +263,15 @@ export class Outline {
   }
 
   /// Splits the item at `at` (UTF-16): the text after it becomes a new item, the first child if
-  /// the item shows children, else the next sibling. Gives the new item.
-  split(n, at, intoChildren = n.children.length > 0 && n.expanded) {
+  /// the item shows children, else the next sibling. Gives the new item, with `state`.
+  split(n, at, intoChildren = n.children.length > 0 && n.expanded, state = "") {
     intoChildren = intoChildren || n === this.note;
     const tail = n.text.slice(at);
     n.text = n.text.slice(0, at);
     n.height = null;
-    const node = intoChildren ? this.insert(new Node(null, tail), n, 0) : this.insert(new Node(null, tail), n.parent, n.index + 1);
+    const node = intoChildren ? this.insert(new Node(null, tail, state), n, 0) : this.insert(new Node(null, tail, state), n.parent, n.index + 1);
     this.send(
-      () => [...(tail ? [["splice", n.id, at, tail.length, ""]] : []), ["create", intoChildren ? "first" : "after", n.id, tail]],
+      () => [...(tail ? [["splice", n.id, at, tail.length, ""]] : []), ["create", intoChildren ? "first" : "after", n.id, tail, state]],
       ([id]) => this.named(node, id),
     );
     return node;
@@ -309,6 +323,33 @@ export class Outline {
     nodes = nodes.filter((n) => n !== this.note);
     for (const n of nodes) n.state = state;
     if (nodes.length) this.send(() => nodes.map((n) => ["state", n.id, state]));
+  }
+
+  /// Each item of the note, in the order of the store.
+  items() {
+    const out = [];
+    const walk = (n) => n.children.forEach((c) => (out.push(c), walk(c)));
+    walk(this.note);
+    return out;
+  }
+
+  /// Makes the note a checklist, or an outline again (F074): the tag #list goes to the end of
+  /// the title, or each #list tag leaves the title. Gives the splices of the title, to undo
+  /// them in the reverse order: [{ at, delete, insert, removed }], with the text that went.
+  setList(on) {
+    const title = this.note.text;
+    const changes = [];
+    if (on && !isList(title)) changes.push({ at: title.length, delete: 0, insert: title ? " #list" : "#list" });
+    if (!on) {
+      // From the end, so that each position is one of the text at that time.
+      const all = [...title.matchAll(/\s*#list(?=$|[\s.,;:!?)])/gi)].reverse();
+      for (const m of all) changes.push({ at: m.index, delete: m[0].length, insert: "", removed: m[0] });
+    }
+    if (!changes.length) return [];
+    let text = title;
+    for (const c of changes) text = text.slice(0, c.at) + c.insert + text.slice(c.at + c.delete);
+    this.save(this.note, changes, text);
+    return changes;
   }
 
   /// A change of the text of an item in its editor: [{ at, delete, insert }] in UTF-16 units.
