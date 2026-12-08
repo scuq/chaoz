@@ -3,6 +3,8 @@
 // commands of one outline run one at a time, in order (`run`). The model is OutlineModel.swift
 // of the app.
 
+import { tagLineOf, addTag, removeTag, applyChange } from "./tagline.js";
+
 let keys = 0;
 
 /// The tag that makes an outline a checklist (F074): #list, or a tag below it such as
@@ -333,22 +335,42 @@ export class Outline {
     return out;
   }
 
-  /// Makes the note a checklist, or an outline again (F074): the tag #list goes to the end of
-  /// the title, or each #list tag leaves the title. Gives the splices of the title, to undo
-  /// them in the reverse order: [{ at, delete, insert, removed }], with the text that went.
+  /// The tags of the tag line of the note (F075).
+  tags() {
+    return tagLineOf(this.noteText)?.tags ?? [];
+  }
+
+  /// Changes of the whole text of the note, its title and the text after it, in order:
+  /// [{ at, delete, insert }] in UTF-16 units.
+  changeNote(changes) {
+    let text = this.noteText;
+    for (const c of changes) text = applyChange(text, c);
+    const nl = text.indexOf("\n");
+    this.note.text = nl < 0 ? text : text.slice(0, nl);
+    this.rest = nl < 0 ? "" : text.slice(nl);
+    this.note.height = null;
+    return this.send(() => changes.map((c) => ["splice", this.note.id, c.at, c.delete, c.insert]));
+  }
+
+  /// Makes the note a checklist, or an outline again (F074): the tag #list goes to the tag line
+  /// of the note (F075), or each #list tag leaves the tag line and the title. Gives the changes
+  /// of the text in order, to undo them in the reverse order: [{ at, delete, insert, removed }].
   setList(on) {
-    const title = this.note.text;
     const changes = [];
-    if (on && !isList(title)) changes.push({ at: title.length, delete: 0, insert: title ? " #list" : "#list" });
+    let text = this.noteText;
+    const change = (c) => {
+      if (!c) return;
+      changes.push(c);
+      text = applyChange(text, c);
+    };
+    if (on && !isList(text)) change(addTag(text, "list"));
     if (!on) {
-      // From the end, so that each position is one of the text at that time.
-      const all = [...title.matchAll(/\s*#list(?=$|[\s.,;:!?)])/gi)].reverse();
-      for (const m of all) changes.push({ at: m.index, delete: m[0].length, insert: "", removed: m[0] });
+      change(removeTag(text, "list"));
+      // From the end of the title, so that each position is one of the text at that time.
+      const title = text.split("\n", 1)[0];
+      for (const m of [...title.matchAll(/\s*#list(?=$|[\s.,;:!?)])/gi)].reverse()) change({ at: m.index, delete: m[0].length, insert: "", removed: m[0] });
     }
-    if (!changes.length) return [];
-    let text = title;
-    for (const c of changes) text = text.slice(0, c.at) + c.insert + text.slice(c.at + c.delete);
-    this.save(this.note, changes, text);
+    if (changes.length) this.changeNote(changes);
     return changes;
   }
 

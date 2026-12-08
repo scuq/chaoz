@@ -24,6 +24,7 @@
   import { selectionMarkdown } from "./lib/outline.js";
   import { LETTERS, isPrefix } from "./lib/outlinekeys.js";
   import { title as titleOf } from "./lib/preview.js";
+  import { addTag, removeTag, cleanTag } from "./lib/tagline.js";
 
   /// `model` is an Outline (lib/outline.js). `onchange()` runs after each change of the outline,
   /// `onfail(error)` when the store refused a command: the caller reads the outline again.
@@ -74,6 +75,8 @@
   let hidesDone = $state(localStorage.getItem(HIDE_DONE) === "1");
   /// The note is a checklist (F074): its title has the tag #list.
   let list = $state(false);
+  /// The field of a new tag shows in the title row (F075).
+  let addingTag = $state(false);
   /// The letters of a command of two letters so far (F013), and when the first came.
   let pending = $state("");
   let pendingAt = 0;
@@ -190,9 +193,10 @@
     measure();
   });
 
-  // A change of the reading settings: each row gets a new height.
+  // A change of the reading settings or of the hidden Markdown: each row gets a new height. The
+  // title row shows the tags only with hidden Markdown (F075).
   $effect(() => {
-    reading.fontSize, reading.lineHeight, reading.lineWidth;
+    reading.fontSize, reading.lineHeight, reading.lineWidth, hide;
     untrack(() => {
       for (const n of rows) n.height = undefined;
       if (!scroller) return;
@@ -630,6 +634,33 @@
     nodes = nodes.filter((n) => n !== model.note);
     setState(nodes, nodes.some((n) => !n.state) ? "open" : "");
   }
+
+  /// A change of the tag line of the note (F075), with a step back.
+  function changeTags(change) {
+    if (readOnly || !change) return;
+    const note = model.note;
+    pushUndo("Tag", () => [["splice", note.id, change.at, change.insert.length, change.removed]], () => [note.id]);
+    model.changeNote([change]);
+    changed();
+  }
+
+  /// The tag that the user typed in the field of the title row goes to the tag line.
+  function tagKey(e) {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      addingTag = false;
+      scroller?.focus({ preventScroll: true });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const tag = cleanTag(e.currentTarget.value);
+      addingTag = false;
+      if (tag) changeTags(addTag(model.noteText, tag));
+      scroller?.focus({ preventScroll: true });
+    }
+  }
+
+  const focusNow = (el) => el.focus();
 
   /// Uncheck All (F074): each done item is open again, for the next use of a checklist.
   function uncheckAll() {
@@ -1113,6 +1144,22 @@
           {:else}
             <div class="text">{@html rowHTML(v >= 0 ? n.text : "", hide)}</div>
           {/if}
+          {#if i === 0 && n === model.note && hide && v >= 0}
+            <!-- The tag line of the note as badges (F075). -->
+            {@const tags = v >= 0 ? model.tags() : []}
+            <div class="tagbar" class:empty={!tags.length} onmousedown={(e) => e.stopPropagation()} role="group" aria-label="Tags">
+              {#each tags as tag (tag)}
+                <span class="badge">#{tag}{#if !readOnly}<button class="remove" title="Remove the tag #{tag}" aria-label="Remove the tag #{tag}" onclick={() => changeTags(removeTag(model.noteText, tag))}>×</button>{/if}</span>
+              {/each}
+              {#if !readOnly}
+                {#if addingTag}
+                  <input class="taginput" placeholder="tag" aria-label="New tag" spellcheck="false" use:focusNow onkeydown={tagKey} onblur={() => (addingTag = false)} />
+                {:else}
+                  <button class="add" title="Add a tag to the note" onclick={() => (addingTag = true)}>+ Tag</button>
+                {/if}
+              {/if}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -1203,10 +1250,66 @@
   }
 
   .orow.title {
+    flex-wrap: wrap;
     padding-top: 24px;
     padding-bottom: 10px;
     font-size: 1.5em;
     font-weight: 700;
+  }
+
+  .tagbar {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35em;
+    padding-top: 0.4em;
+    font-size: 0.55em;
+    font-weight: 400;
+  }
+
+  .tagbar .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15em;
+    color: var(--blood-red);
+    background: var(--editor-pill);
+    border-radius: 0.7em;
+    padding: 0.1em 0.3em 0.1em 0.55em;
+  }
+
+  .tagbar button {
+    font: inherit;
+    color: var(--editor-secondary);
+    background: none;
+    border: 0;
+    border-radius: 0.6em;
+    padding: 0 0.3em;
+    cursor: pointer;
+  }
+
+  .tagbar button:hover {
+    color: var(--text);
+  }
+
+  .tagbar.empty .add {
+    opacity: 0.45;
+  }
+
+  .tagbar.empty .add:hover,
+  .tagbar.empty .add:focus-visible {
+    opacity: 1;
+  }
+
+  .taginput {
+    font: inherit;
+    color: var(--text);
+    background: var(--background);
+    border: 1px solid var(--editor-syntax);
+    border-radius: 0.6em;
+    padding: 0.05em 0.5em;
+    width: 9em;
+    outline: none;
   }
 
   .orow.selected {

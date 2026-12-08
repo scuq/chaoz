@@ -12,7 +12,7 @@ if [ "${1:-}" = "--bench" ]; then
 else
     ./build.sh
 fi
-node --test test/gate.test.mjs test/styler.test.mjs test/commands.test.mjs test/outline.test.mjs test/export.test.mjs test/settings.test.mjs test/toc.test.mjs
+node --test test/gate.test.mjs test/styler.test.mjs test/commands.test.mjs test/outline.test.mjs test/export.test.mjs test/settings.test.mjs test/toc.test.mjs test/tagline.test.mjs
 node test/e2e.mjs
 # The editor and outline benchmarks of principle 1: a budget that breaks fails the tests.
 node test/bench-editor.mjs

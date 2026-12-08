@@ -220,6 +220,50 @@
   background: var(--editor-pill);
 }
 
+/* The tag line of a note as badges (F075). */
+.cz-tagbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0 0 0.6em;
+  font-size: 0.85em;
+  cursor: text;
+}
+.cz-tagbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15em;
+  color: var(--blood-red);
+  background: var(--editor-pill);
+  border-radius: 0.7em;
+  padding: 0.1em 0.3em 0.1em 0.55em;
+}
+.cz-tagremove, .cz-tagadd {
+  font: inherit;
+  color: var(--editor-secondary);
+  background: none;
+  border: 0;
+  border-radius: 0.6em;
+  padding: 0 0.3em;
+  cursor: pointer;
+}
+.cz-tagremove:hover { color: var(--text); }
+.cz-tagadd:hover { color: var(--text); background: var(--editor-pill); }
+/* A note with no tags: the button shows a little, and fully with the pointer on it. */
+.cz-tagbar-empty .cz-tagadd { opacity: 0.45; }
+.cz-tagbar-empty .cz-tagadd:hover, .cz-tagbar-empty .cz-tagadd:focus-visible { opacity: 1; }
+.cz-taginput {
+  font: inherit;
+  color: var(--text);
+  background: var(--background);
+  border: 1px solid var(--editor-syntax);
+  border-radius: 0.6em;
+  padding: 0.05em 0.5em;
+  width: 9em;
+  outline: none;
+}
+
 /* A table of contents outside the line of the cursor (F073). */
 .cz-toc {
   margin: 0.2em 0 0.8em;

@@ -15,6 +15,7 @@ import { search, openSearchPanel, closeSearchPanel, findNext, findPrevious } fro
 import { style, fences, inFence, isFence, isRule, runs } from "./styler.js";
 import { modeOf, tokens } from "./highlight.js";
 import { isToc, headings, depths } from "./toc.js";
+import { tagLineOf, addTag, removeTag, cleanTag } from "./tagline.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
 import "../editor.css";
@@ -758,6 +759,118 @@ const tocDecorations = EditorView.decorations.compute([tocField, tocFold, "selec
   return Decoration.set(out);
 });
 
+// The tag line (F075): the second line of a note, when it has only #tags, draws as badges while
+// the Markdown is hidden and the cursor is not on it. A note with no tag line gets the button
+// "+ Tag" under its title. The buttons change the text, so undo and the sync work as for typing.
+function headText(state) {
+  const doc = state.doc;
+  return doc.sliceString(0, doc.lines > 1 ? doc.line(2).to : doc.length);
+}
+
+function changeHead(view, change) {
+  if (!change || view.state.readOnly) return;
+  view.dispatch({ changes: { from: change.at, to: change.at + change.delete, insert: change.insert }, userEvent: "input" });
+}
+
+class TagBarWidget extends WidgetType {
+  constructor(tags, line, readOnly) {
+    super();
+    this.tags = tags;
+    this.line = line;
+    this.readOnly = readOnly;
+  }
+  eq(other) {
+    return other.line === this.line && other.readOnly === this.readOnly && other.tags.join(" ") === this.tags.join(" ");
+  }
+  toDOM(view) {
+    const bar = document.createElement("div");
+    bar.className = "cz-tagbar";
+    if (!this.line) bar.classList.add("cz-tagbar-empty");
+    for (const tag of this.tags) {
+      const badge = document.createElement("span");
+      badge.className = "cz-tagbadge";
+      badge.textContent = `#${tag}`;
+      if (!this.readOnly) {
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "cz-tagremove";
+        x.textContent = "×";
+        x.title = `Remove the tag #${tag}`;
+        x.setAttribute("aria-label", x.title);
+        x.addEventListener("mousedown", (e) => e.preventDefault());
+        x.addEventListener("click", () => changeHead(view, removeTag(headText(view.state), tag)));
+        badge.append(x);
+      }
+      bar.append(badge);
+    }
+    if (!this.readOnly) {
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "cz-tagadd";
+      add.textContent = "+ Tag";
+      add.title = "Add a tag to the note";
+      add.addEventListener("mousedown", (e) => e.preventDefault());
+      add.addEventListener("click", () => {
+        const input = document.createElement("input");
+        input.className = "cz-taginput";
+        input.placeholder = "tag";
+        input.setAttribute("aria-label", "New tag");
+        input.spellcheck = false;
+        let done = false;
+        const close = () => {
+          if (done) return;
+          done = true;
+          input.replaceWith(add);
+        };
+        input.addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            close();
+            view.focus();
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            const tag = cleanTag(input.value);
+            done = true;
+            if (tag) changeHead(view, addTag(headText(view.state), tag));
+            else input.replaceWith(add);
+            view.focus();
+          }
+        });
+        input.addEventListener("blur", close);
+        add.replaceWith(input);
+        input.focus();
+      });
+      bar.append(add);
+    }
+    // A click next to the badges puts the cursor on the tag line: it shows its text.
+    bar.addEventListener("mousedown", (e) => {
+      if (e.target !== bar || !this.line) return;
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: tagLineOf(headText(view.state))?.to ?? 0 } });
+      view.focus();
+    });
+    return bar;
+  }
+  ignoreEvent(e) {
+    return e.target instanceof HTMLElement && /^(INPUT|BUTTON)$/.test(e.target.tagName);
+  }
+}
+
+const tagBar = EditorView.decorations.compute(["doc", "selection"], (state) => {
+  const first = state.doc.line(1);
+  if (!first.text.trim()) return Decoration.none;
+  const line = tagLineOf(headText(state));
+  const readOnly = state.readOnly;
+  if (!line) {
+    if (readOnly) return Decoration.none;
+    return Decoration.set([Decoration.widget({ widget: new TagBarWidget([], false, false), block: true, side: 1 }).range(first.to)]);
+  }
+  const sel = state.selection.main;
+  if (sel.to >= line.from && sel.from <= line.to) return Decoration.none;
+  return Decoration.set([Decoration.replace({ widget: new TagBarWidget(line.tags, true, readOnly), block: true }).range(line.from, line.to)]);
+});
+
 /// Makes an editor in `parent`.
 /// - `text`: the text of the note. `at`: the offset of the cursor, which the editor shows, with
 ///   `length` characters selected from there.
@@ -807,6 +920,8 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     },
   });
 
+  // With hidden Markdown, a note with a title shows its tag line as badges (F075).
+  const hideWith = (on) => [hideExtensions(on), on && title ? tagBar : []];
   // The settings now, so that `reset` makes a state with the same ones.
   let hidden = hide;
   let locked = readOnly;
@@ -826,7 +941,7 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     search({ top: true }),
     Prec.highest(keymap.of(keys)),
     commandKeys,
-    hideCompartment.of(hideExtensions(hidden)),
+    hideCompartment.of(hideWith(hidden)),
     // A note that a different user shares read-only: the user reads, selects, and copies.
     readOnlyCompartment.of(EditorState.readOnly.of(locked)),
     keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -852,7 +967,7 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     focus: () => view.focus(),
     setHide(on) {
       hidden = on;
-      view.dispatch({ effects: hideCompartment.reconfigure(hideExtensions(on)) });
+      view.dispatch({ effects: hideCompartment.reconfigure(hideWith(on)) });
     },
     setReadOnly(on) {
       locked = on;

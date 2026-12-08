@@ -580,6 +580,44 @@ for (const name of names) {
     await page.waitForFunction((n) => chaoz.count() === n - 1, withGuide);
     step("a [[_TOC_]] line draws the headings as links outside the cursor: a link moves the cursor to its heading, the list folds, and the text stays the same");
 
+    // The tag line (F075): with hidden Markdown, the second line with only tags draws as badges.
+    const tagged = await page.evaluate(async () => {
+      const id = await chaoz.call("create", "Trip\nbody #inline");
+      await chaoz.refresh();
+      await chaoz.select(id);
+      return id;
+    });
+    await page.keyboard.press("Alt+h");
+    await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() !== "Markdown shown");
+    const bar = page.locator(".note .cz-tagbar");
+    await bar.locator(".cz-tagadd").click();
+    await page.keyboard.type("home");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => chaoz.text() === "Trip\n#home\nbody #inline");
+    await bar.locator(".cz-tagadd").click();
+    await page.keyboard.type("two words");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => chaoz.text() === "Trip\n#home #two-words\nbody #inline");
+    assert.deepEqual(await bar.locator(".cz-tagbadge").allTextContents(), ["#home×", "#two-words×"]);
+    await bar.locator(".cz-tagbadge", { hasText: "home" }).locator(".cz-tagremove").click();
+    await page.waitForFunction(() => chaoz.text() === "Trip\n#two-words\nbody #inline");
+    await bar.locator(".cz-tagremove").click();
+    await page.waitForFunction(() => chaoz.text() === "Trip\nbody #inline");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.waitForFunction(() => chaoz.text() === "Trip\n#two-words\nbody #inline");
+    await page.evaluate(() => chaoz.idle());
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), tagged), "Trip\n#two-words\nbody #inline");
+    await page.keyboard.press("Alt+h");
+    await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() === "Markdown shown");
+    assert.equal(await bar.count(), 0, "with the Markdown shown, the tag line is text");
+    const withTagged = await page.evaluate(() => chaoz.count());
+    await page.evaluate(async (id) => {
+      await chaoz.call("trash", id);
+      await chaoz.refresh();
+    }, tagged);
+    await page.waitForFunction((n) => chaoz.count() === n - 1, withTagged);
+    step("with hidden Markdown, the tag line under the title shows badges: + Tag adds a tag, × removes it with its line when it is the last, undo brings it back, and the store has each change");
+
     // The outline (F058): Alt+O makes a note an outline, and the keys of the app (ADR-020).
     const packing = await page.evaluate(async () => {
       const id = await chaoz.call("create", "Packing\n- shirts\n- socks\n  - wool");
@@ -875,17 +913,17 @@ for (const name of names) {
     assert.deepEqual(await lines(), ["[open] milk", "[open] eggs", "[open] bread", "[open] butter"], "each plain item is a task");
     await page.locator(".outline .orow", { hasText: "eggs" }).locator(".box").click();
     await settle();
-    assert.deepEqual((await outline()).shown, ["Shop #list", "milk", "bread", "butter", "eggs"]);
+    assert.deepEqual((await outline()).shown, ["Shop", "milk", "bread", "butter", "eggs"]);
     assert.deepEqual(await lines(), ["[open] milk", "[done] eggs", "[open] bread", "[open] butter"], "the order of the store stays");
     // A tick moves the item under the open ones, and the selection stays at the place.
     await page.locator(".outline .orow", { hasText: "milk" }).click();
     await keys("Space");
-    assert.deepEqual((await outline()).shown, ["Shop #list", "bread", "butter", "milk", "eggs"]);
+    assert.deepEqual((await outline()).shown, ["Shop", "bread", "butter", "milk", "eggs"]);
     assert.deepEqual((await outline()).selected, ["bread"]);
     // A box of a done item opens it again: it is back at its place.
     await page.locator(".outline .orow", { hasText: "eggs" }).locator(".box").click();
     await settle();
-    assert.deepEqual((await outline()).shown, ["Shop #list", "eggs", "bread", "butter", "milk"]);
+    assert.deepEqual((await outline()).shown, ["Shop", "eggs", "bread", "butter", "milk"]);
     // Return adds an open task.
     await page.locator(".outline .orow", { hasText: "butter" }).click();
     await keys("Enter");
@@ -893,9 +931,22 @@ for (const name of names) {
     await keys("Escape");
     assert.deepEqual(await lines(), ["[done] milk", "[open] eggs", "[open] bread", "[open] butter", "[open] salt"]);
     await runCommand("Uncheck all items");
-    assert.deepEqual((await outline()).shown, ["Shop #list", "milk", "eggs", "bread", "butter", "salt"]);
+    assert.deepEqual((await outline()).shown, ["Shop", "milk", "eggs", "bread", "butter", "salt"]);
     await page.evaluate(() => chaoz.idle());
-    assert.equal(await page.evaluate((id) => chaoz.call("text", id), shop), "Shop #list");
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), shop), "Shop\n#list");
+    // With hidden Markdown, the title row shows the tag line as badges (F075).
+    await page.keyboard.press("Alt+h");
+    const outlineBar = page.locator(".outline .tagbar");
+    await outlineBar.waitFor();
+    assert.deepEqual(await outlineBar.locator(".badge").allTextContents(), ["#list×"]);
+    await outlineBar.locator(".add").click();
+    await page.keyboard.type("food");
+    await page.keyboard.press("Enter");
+    await outlineBar.locator(".badge", { hasText: "food" }).waitFor();
+    await page.evaluate(() => chaoz.idle());
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), shop), "Shop\n#list #food");
+    await page.keyboard.press("Alt+h");
+    await page.waitForFunction(() => !document.querySelector(".outline .tagbar"));
     // The command again makes it an outline: the tag goes, and the tasks stay.
     await runCommand("Make a checklist or an outline");
     await page.waitForFunction(() => chaoz.outline()?.list === false && chaoz.outline()?.title === "Shop");

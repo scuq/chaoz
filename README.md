@@ -145,6 +145,12 @@ cursor shows its Markdown. A line `[[_TOC_]]` shows a table of contents: the hea
 as links that move the cursor to the heading. The arrow before "Contents" hides the list or shows
 it again.
 
+The tags of a note go in its tag line: the line under the title, with only tags in it, such as
+`#home #travel` (F075). With hidden Markdown, the tag line shows as badges under the title, in a
+text note and in an outline. "+ Tag" adds a tag and makes the tag line if the note has none; ×
+on a badge removes the tag, and the line goes with its last tag. Undo works as for typing. A tag
+anywhere else in the text still counts. With the Markdown shown, the tag line is text.
+
 A note is a text note or an outline, never both (ADR-023). A note with items opens as an outline;
 a note without items opens as text. The outline shows the first line of the note as its title; the
 text after the title stays in the note but does not show.
@@ -204,10 +210,11 @@ search in an item of an outline opens that outline, with the match selected. Out
 Items makes an item of each line of the note text after the first; the indentation gives the
 hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
-A checklist, such as a shopping list, is an outline with the tag `#list` in its title (F074). Each
+A checklist, such as a shopping list, is an outline with the tag `#list` (F074), in its tag line
+or in its title. Each
 new item is an open task, and the done items show under the open ones; the order of the items
 does not change, so an item that you tick again goes back to its place. Outline › Make Checklist or
-Outline adds the tag and makes each plain item a task, or removes the tag. Outline › Uncheck All
+Outline adds the tag to the tag line and makes each plain item a task, or removes the tag. Outline › Uncheck All
 Items opens each item again for the next use. Share the note, and each person ticks the same list.
 A paste in the command mode makes an item of each line: the indentation gives the hierarchy, list
 marks go, and `[ ]` and `[x]` make open and done tasks. File › Export as Markdown and Export as
