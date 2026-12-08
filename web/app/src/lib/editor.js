@@ -14,6 +14,7 @@ import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirr
 import { search, openSearchPanel, closeSearchPanel, findNext, findPrevious } from "@codemirror/search";
 import { style, fences, inFence, isFence, isRule, runs } from "./styler.js";
 import { modeOf, tokens } from "./highlight.js";
+import { isToc, headings, depths } from "./toc.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
 import "../editor.css";
@@ -619,6 +620,144 @@ const tableDecorations = EditorView.decorations.compute([tableField, "selection"
   return Decoration.set(out);
 });
 
+// The table of contents (F073): a line [[_TOC_]] outside the line of the cursor draws as a list
+// of the headings of the note. A click on a heading moves the cursor to it. The list folds, and
+// the choice stays for the next notes.
+const noToc = { tocs: [], heads: [] };
+
+function tocOf(state) {
+  const doc = state.doc;
+  const tocs = [];
+  const texts = [];
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    texts.push(line.text);
+    if (isToc(line.text) && !inCode(state, line)) tocs.push(line.from);
+  }
+  if (!tocs.length) return noToc;
+  const heads = headings(texts, (n) => inCode(state, doc.line(n))).map((h) => ({ ...h, from: doc.line(h.line).from }));
+  return { tocs, heads };
+}
+
+const tocField = StateField.define({
+  create: tocOf,
+  update(value, tr) {
+    if (!tr.docChanged) return value;
+    // A note with no table of contents looks only at the lines of the change, unless a fence
+    // changed: then a [[_TOC_]] can come out of a code block.
+    if (!value.tocs.length && tr.startState.field(fenceField).length === tr.state.field(fenceField).length) {
+      let found = false;
+      tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+        for (let n = tr.newDoc.lineAt(fromB).number; !found && n <= tr.newDoc.lineAt(toB).number; n++) found = isToc(tr.newDoc.line(n).text);
+      });
+      if (!found) return noToc;
+    }
+    return tocOf(tr.state);
+  },
+});
+
+const tocKey = "chaoz-toc-folded";
+let tocFolded = false;
+try {
+  tocFolded = globalThis.localStorage?.getItem(tocKey) === "1";
+} catch {}
+const foldToc = StateEffect.define();
+const tocFold = StateField.define({
+  create: () => tocFolded,
+  update: (v, tr) => tr.effects.reduce((x, e) => (e.is(foldToc) ? e.value : x), v),
+});
+
+class TocWidget extends WidgetType {
+  constructor(heads, folded, from) {
+    super();
+    this.heads = heads;
+    this.folded = folded;
+    this.from = from;
+  }
+  eq(other) {
+    return other.folded === this.folded && other.heads.length === this.heads.length && other.heads.every((h, k) => h.text === this.heads[k].text && h.level === this.heads[k].level);
+  }
+  toDOM(view) {
+    const nav = document.createElement("nav");
+    nav.className = "cz-toc";
+    nav.setAttribute("aria-label", "Contents");
+    const head = document.createElement("div");
+    head.className = "cz-toc-head";
+    const fold = document.createElement("button");
+    fold.type = "button";
+    fold.className = "cz-toc-fold";
+    fold.textContent = this.folded ? "▸" : "▾";
+    fold.title = this.folded ? "Show the contents" : "Hide the contents";
+    fold.setAttribute("aria-expanded", String(!this.folded));
+    fold.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      tocFolded = !this.folded;
+      try {
+        globalThis.localStorage?.setItem(tocKey, tocFolded ? "1" : "0");
+      } catch {}
+      view.dispatch({ effects: foldToc.of(tocFolded) });
+    });
+    const label = document.createElement("span");
+    label.textContent = this.folded ? `Contents (${this.heads.length})` : "Contents";
+    head.append(fold, label);
+    nav.append(head);
+    if (!this.folded) {
+      const list = document.createElement("ul");
+      if (!this.heads.length) {
+        const li = document.createElement("li");
+        li.className = "cz-toc-none";
+        li.textContent = "No headings";
+        list.append(li);
+      }
+      const depth = depths(this.heads);
+      this.heads.forEach((h, k) => {
+        const li = document.createElement("li");
+        li.style.paddingLeft = `${depth[k] * 1.2}em`;
+        const a = document.createElement("a");
+        a.className = "cz-toc-link";
+        a.append(cellNodes(h.text));
+        a.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          // The position of the heading now: the text can have changed since the list drew.
+          const at = view.state.field(tocField).heads[k]?.from;
+          if (at === undefined) return;
+          view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 24 }) });
+          view.focus();
+        });
+        li.append(a);
+        list.append(li);
+      });
+      nav.append(list);
+    }
+    // A click next to the links puts the cursor on the line: it shows its text.
+    nav.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: this.from } });
+      view.focus();
+    });
+    return nav;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const tocDecorations = EditorView.decorations.compute([tocField, tocFold, "selection"], (state) => {
+  const { tocs, heads } = state.field(tocField);
+  if (!tocs.length) return Decoration.none;
+  const sel = state.selection.main;
+  const folded = state.field(tocFold);
+  const out = [];
+  for (const from of tocs) {
+    const line = state.doc.lineAt(from);
+    if (sel.to >= line.from && sel.from <= line.to) continue;
+    out.push(Decoration.replace({ widget: new TocWidget(heads, folded, line.from), block: true }).range(line.from, line.to));
+  }
+  return Decoration.set(out);
+});
+
 /// Makes an editor in `parent`.
 /// - `text`: the text of the note. `at`: the offset of the cursor, which the editor shows, with
 ///   `length` characters selected from there.
@@ -679,6 +818,9 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     imageField,
     tableField,
     tableDecorations,
+    tocField,
+    tocFold,
+    tocDecorations,
     history(),
     // Find in the note (F066): the panel opens with `find`, not with a key of its own.
     search({ top: true }),

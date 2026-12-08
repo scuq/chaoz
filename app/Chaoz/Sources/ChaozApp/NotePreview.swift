@@ -18,11 +18,11 @@ enum NotePreview {
         return out
     }
 
-    /// The lines of the text that have content, trimmed.
+    /// The lines of the text that have content, trimmed, without a table of contents (F073).
     static func lines(_ text: String) -> [Substring] {
         text.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && NoteParts.id(inLine: $0) == nil }
+            .filter { !$0.isEmpty && NoteParts.id(inLine: $0) == nil && $0.lowercased() != "[[_toc_]]" }
             .map { Substring($0) }
     }
 

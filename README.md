@@ -141,7 +141,9 @@ The text is in the system font (SF Pro); Aa › Font or Settings › Font change
 or a serif. The web client uses IBM Plex Sans by default and has the same choice in Settings.
 Headings are larger and in the accent color, and #tags show as pills. A Markdown table (a header
 line, then a line such as `|---|---|`) shows as a grid with aligned columns. The row with the
-cursor shows its Markdown.
+cursor shows its Markdown. A line `[[_TOC_]]` shows a table of contents: the headings of the note
+as links that move the cursor to the heading. The arrow before "Contents" hides the list or shows
+it again.
 
 A note is a text note or an outline, never both (ADR-023). A note with items opens as an outline;
 a note without items opens as text. The outline shows the first line of the note as its title; the

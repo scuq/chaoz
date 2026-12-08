@@ -220,6 +220,50 @@
   background: var(--editor-pill);
 }
 
+/* A table of contents outside the line of the cursor (F073). */
+.cz-toc {
+  margin: 0.2em 0 0.8em;
+  padding: 0.5em 0.9em 0.6em;
+  border-left: 3px solid var(--editor-syntax);
+  background: var(--editor-pill);
+  border-radius: 4px;
+  cursor: text;
+}
+.cz-toc-head {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  font-weight: 600;
+  color: var(--editor-secondary);
+}
+.cz-toc-fold {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0 0.2em;
+  cursor: pointer;
+}
+.cz-toc ul {
+  list-style: none;
+  margin: 0.3em 0 0;
+  padding: 0 0 0 1.4em;
+}
+.cz-toc li {
+  line-height: 1.5;
+}
+.cz-toc-link {
+  color: var(--blood-red);
+  cursor: pointer;
+  text-decoration: none;
+}
+.cz-toc-link:hover {
+  text-decoration: underline;
+}
+.cz-toc-none {
+  color: var(--editor-secondary);
+}
+
 /* The editor of a row of the outline (F058): the size of its text, with none of the space and
    the line width of the note editor. */
 #app .outline .text.editing .cm-editor {

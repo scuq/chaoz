@@ -2,13 +2,15 @@
 // without the Markdown marks. The same rules as NotePreview.swift of the app (F023).
 
 const marker = /^<!-- outline:[A-Za-z0-9_-]+ -->$/;
+// A table of contents (F073) is no text.
+const toc = /^\[\[_toc_\]\]$/i;
 
 /// The lines of the text that have content, trimmed, without the marker lines of note parts.
 function lines(text) {
   return text
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l && !marker.test(l));
+    .filter((l) => l && !marker.test(l) && !toc.test(l));
 }
 
 const lineMarks = [/^#{1,6}\s+/, /^#{1,6}$/, /^([-*+]|\d{1,9}[.)])\s+/, /^\[[ xX]\]\s+/];

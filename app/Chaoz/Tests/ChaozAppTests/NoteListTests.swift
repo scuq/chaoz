@@ -31,6 +31,7 @@ import Testing
         #expect(NotePreview.preview("only a title") == "")
         #expect(NotePreview.preview("t\n" + String(repeating: "word ", count: 200)).count == 240)
         #expect(NotePreview.title("") == "New note")
+        #expect(NotePreview.title("[[_TOC_]]\nReal title") == "Real title", "a table of contents is no text (F073)")
     }
 
     @Test func theDateIsShortForRecentChanges() {

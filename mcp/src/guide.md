@@ -49,6 +49,7 @@ first change.
 - The apps show headings (`#` to `######`), **bold**, *emphasis*, ***both***,
   ~~strikethrough~~, `code`, quotes (`>`), lists, links `[text](address)`, horizontal rules
   (`---`, `***`, `___`), and tables (a header line, then a line such as `|---|---|`).
+- A line `[[_TOC_]]` shows a table of contents: the headings of the note as links.
 - **Code blocks**: fences of three backticks or three tildes (`~~~`), or lines indented by four
   spaces after an empty line. Put the language after the opening fence, such as ```` ```python ````:
   the apps then color the code. They know JavaScript, TypeScript, JSON, Python, shell, Go, Rust,

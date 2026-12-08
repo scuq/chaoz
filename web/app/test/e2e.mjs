@@ -549,6 +549,37 @@ for (const name of names) {
     await page.waitForFunction((n) => chaoz.count() === n, before);
     step("a new note that stays empty is used again for the next new note, and goes to the trash when the user leaves it");
 
+    // The table of contents (F073): [[_TOC_]] outside the cursor draws the headings as links.
+    const guide = await page.evaluate(async () => {
+      const id = await chaoz.call("create", "Guide\n[[_TOC_]]\n\n## Alpha\n\ntext\n\n### Beta **b**\n\n```\n# not a heading\n```");
+      await chaoz.refresh();
+      await chaoz.select(id);
+      return id;
+    });
+    const toc = page.locator(".note nav.cz-toc");
+    await toc.waitFor();
+    assert.deepEqual(await toc.locator(".cz-toc-link").allTextContents(), ["Alpha", "Beta b"]);
+    await toc.locator(".cz-toc-link", { hasText: "Beta" }).click();
+    const head = () => page.evaluate(() => chaoz.view().state.selection.main.head);
+    assert.equal(await head(), (await doc()).indexOf("### Beta"));
+    await toc.locator(".cz-toc-fold").click();
+    await page.waitForFunction(() => !document.querySelector(".note .cz-toc-link"));
+    assert.match(await toc.textContent(), /Contents \(2\)/);
+    await toc.locator(".cz-toc-fold").click();
+    await toc.locator(".cz-toc-link").first().waitFor();
+    // A click next to the links shows the text of the line.
+    await toc.locator(".cz-toc-head span").click();
+    await page.waitForFunction(() => !document.querySelector(".note nav.cz-toc"));
+    assert.equal(await page.evaluate((id) => chaoz.call("text", id), guide), await doc());
+    assert.ok((await doc()).includes("[[_TOC_]]"));
+    const withGuide = await page.evaluate(() => chaoz.count());
+    await page.evaluate(async (id) => {
+      await chaoz.call("trash", id);
+      await chaoz.refresh();
+    }, guide);
+    await page.waitForFunction((n) => chaoz.count() === n - 1, withGuide);
+    step("a [[_TOC_]] line draws the headings as links outside the cursor: a link moves the cursor to its heading, the list folds, and the text stays the same");
+
     // The outline (F058): Alt+O makes a note an outline, and the keys of the app (ADR-020).
     const packing = await page.evaluate(async () => {
       const id = await chaoz.call("create", "Packing\n- shirts\n- socks\n  - wool");
