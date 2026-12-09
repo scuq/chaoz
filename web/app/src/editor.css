@@ -210,10 +210,20 @@
   border-collapse: collapse;
   margin: 0.2em 0 0.6em;
   cursor: text;
+  /* As wide as its text needs, up to the line; a wider table scrolls (F081). */
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .cz-table th, .cz-table td {
   border: 1px solid var(--editor-syntax);
   padding: 0.25em 0.7em;
+  /* The lines of the editor break anywhere (overflow-wrap: anywhere), which lets a column shrink
+     to one character. In a cell a line breaks only between words. */
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
 }
 .cz-table th {
   font-weight: 600;

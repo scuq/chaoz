@@ -550,6 +550,27 @@ for (const name of names) {
     await page.waitForFunction((n) => chaoz.count() === n, before);
     step("a new note that stays empty is used again for the next new note, and goes to the trash when the user leaves it");
 
+    // A column breaks only between words (F081): "AUC*" and "0.80" stay on one line.
+    {
+      const wide = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Rerankers\n\n| Variant | AUC* | Dropped while keeping all 14 | Speed |\n|---|---|---|---|\n| bge-reranker-v2-m3, inventory entry as query | 0.94 | 71 % | 1.9 pairs/s |\n| both bge variants combined | 0.96 | 82 % (88 % allowing 1 miss) | half of 1.9 pairs/s |\n");
+        await chaoz.refresh();
+        await chaoz.select(id, false);
+        return id;
+      });
+      await page.locator(".note table.cz-table").waitFor();
+      const lines = await page.evaluate(() =>
+        [...document.querySelectorAll(".note table.cz-table tr")].map((tr) => {
+          const r = document.createRange();
+          r.selectNodeContents(tr.children[1]);
+          return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+        }),
+      );
+      assert.deepEqual(lines, [1, 1, 1], "the second column breaks inside a word");
+      await page.evaluate(async (id) => (await chaoz.call("trash", id), await chaoz.refresh()), wide);
+    }
+    step("a column of a table breaks only between words");
+
     // The table of contents (F073): [[_TOC_]] outside the cursor draws the headings as links.
     const guide = await page.evaluate(async () => {
       const id = await chaoz.call("create", "Guide\n[[_TOC_]]\n\n## Alpha\n\ntext\n\n### Beta **b**\n\n```\n# not a heading\n```");
