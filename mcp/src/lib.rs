@@ -94,6 +94,15 @@ pub struct Hit {
 /// A function on the store of a note.
 pub type StoreFn<'a> = &'a mut dyn FnMut(&mut Store) -> Result<Value>;
 
+fn server_info(backend: &dyn Backend) -> Value {
+    let mut info = json!({ "name": "chaoz", "title": backend.name(), "version": backend.version() });
+    let icons = backend.icons();
+    if !icons.is_empty() {
+        info["icons"] = Value::Array(icons);
+    }
+    info
+}
+
 /// The notes of one connection.
 pub trait Backend {
     fn rights(&self) -> Rights;
@@ -103,6 +112,11 @@ pub trait Backend {
     /// (ADR-032).
     fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").into()
+    }
+    /// The icons for `serverInfo.icons` in `initialize`: objects with `src`, `mimeType`, and
+    /// `sizes`. A client such as ChatGPT shows one next to the name. None by default.
+    fn icons(&self) -> Vec<Value> {
+        Vec::new()
     }
     /// The notes in the scope, the newest change first, with a tag if one is given.
     fn list(&self, tag: Option<&str>, limit: usize) -> Result<Vec<NoteRef>>;
@@ -150,7 +164,7 @@ pub fn handle(backend: &dyn Backend, msg: &Value) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "chaoz", "title": backend.name(), "version": backend.version() },
+                "serverInfo": server_info(backend),
                 "instructions": INSTRUCTIONS,
             }))
         }

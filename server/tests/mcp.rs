@@ -161,6 +161,14 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     assert_eq!(answer["result"]["serverInfo"]["name"], "chaoz");
     // The version of the server, not of the client core (ADR-032).
     assert_eq!(answer["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+    // F082: the icon that a client such as ChatGPT shows, and the server serves it.
+    let icon = answer["result"]["serverInfo"]["icons"][0]["src"].as_str().unwrap().to_string();
+    assert_eq!(icon, format!("{}/favicon.svg", server.state.origin));
+    let res = h2.get(&icon).send().await?;
+    assert_eq!((res.status().as_u16(), res.headers()["content-type"].to_str()?), (200, "image/svg+xml"));
+    let res = h2.get(url(&server, "/favicon.ico")).send().await?;
+    assert_eq!((res.status().as_u16(), res.headers()["content-type"].to_str()?), (200, "image/png"));
+    assert!(res.bytes().await?.starts_with(b"\x89PNG"));
     let (status, answer) = post_h3(&server, &path, &token, &init).await?;
     assert_eq!(status, 200);
     assert_eq!(answer["result"]["protocolVersion"], "2025-06-18");

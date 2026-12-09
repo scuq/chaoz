@@ -625,6 +625,10 @@ impl Backend for ServerBackend {
         env!("CARGO_PKG_VERSION").into()
     }
 
+    fn icons(&self) -> Vec<serde_json::Value> {
+        crate::web::icons(&self.state.origin)
+    }
+
     fn list(&self, tag: Option<&str>, limit: usize) -> chaoz_mcp::Result<Vec<NoteRef>> {
         let mut out = Vec::new();
         {

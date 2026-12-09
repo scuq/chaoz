@@ -98,6 +98,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(|| async { see_other("/account") }))
         .route("/assets/app.css", get(|| async { asset("text/css; charset=utf-8", include_str!("../assets/app.css")) }))
+        .route("/favicon.ico", get(|| async { icon("image/png", ICON_192) }))
+        .route("/favicon.svg", get(|| async { icon("image/svg+xml", ICON_SVG) }))
+        .route("/icon-192.png", get(|| async { icon("image/png", ICON_192) }))
+        .route("/icon-512.png", get(|| async { icon("image/png", ICON_512) }))
+        .route("/apple-touch-icon.png", get(|| async { icon("image/png", ICON_180) }))
         .route("/assets/passkey.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../assets/passkey.js")) }))
         .route("/register", get(register_page).post(register))
         .route("/register/totp", post(register_totp))
@@ -142,6 +147,26 @@ fn asset(kind: &'static str, text: &'static str) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=3600"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], text).into_response()
 }
 
+const ICON_SVG: &[u8] = include_bytes!("../../web/app/public/icon.svg");
+const ICON_180: &[u8] = include_bytes!("../../web/app/public/icon-180.png");
+const ICON_192: &[u8] = include_bytes!("../../web/app/public/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../../web/app/public/icon-512.png");
+
+/// The icon of chaoz at the root of the site: a browser, a favicon service, and an MCP client
+/// such as ChatGPT ask for /favicon.ico. That answer is a PNG; each of them accepts it.
+fn icon(kind: &'static str, bytes: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=86400"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes).into_response()
+}
+
+/// The icons of chaoz for `serverInfo.icons` of MCP, with the full address.
+pub fn icons(origin: &str) -> Vec<serde_json::Value> {
+    vec![
+        serde_json::json!({ "src": format!("{origin}/favicon.svg"), "mimeType": "image/svg+xml", "sizes": ["any"] }),
+        serde_json::json!({ "src": format!("{origin}/icon-192.png"), "mimeType": "image/png", "sizes": ["192x192"] }),
+        serde_json::json!({ "src": format!("{origin}/icon-512.png"), "mimeType": "image/png", "sizes": ["512x512"] }),
+    ]
+}
+
 /// The headers of each page: the browser loads scripts and styles only from this server, shows
 /// the page in no frame, and keeps no copy.
 const PAGE_HEADERS: [(header::HeaderName, &str); 6] = [
@@ -166,7 +191,7 @@ pub fn page(status: StatusCode, title: &str, body: &str) -> Response {
 fn page_with(status: StatusCode, title: &str, head: &str, body: &str) -> Response {
     let html = format!(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-<title>{title} - chaoz</title><link rel=\"stylesheet\" href=\"/assets/app.css\">{head}</head>\n<body><main>\n<h1>{title}</h1>\n{body}\n</main></body></html>\n",
+<title>{title} - chaoz</title><link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\"><link rel=\"icon\" href=\"/favicon.ico\" sizes=\"192x192\"><link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\"><link rel=\"stylesheet\" href=\"/assets/app.css\">{head}</head>\n<body><main>\n<h1>{title}</h1>\n{body}\n</main></body></html>\n",
         title = esc(title)
     );
     (status, PAGE_HEADERS, html).into_response()
