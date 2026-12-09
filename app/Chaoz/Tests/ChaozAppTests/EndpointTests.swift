@@ -21,4 +21,33 @@ import Testing
         #expect(EndpointText.scope(one) == "1 note")
         #expect(EndpointText.rights(one) == "read")
     }
+
+    /// F083: the form of an endpoint that the user changes, with the mark tag.
+    @Test func theFormChangesAnEndpointAndItsMarkTag() throws {
+        let marked = try EndpointText.spec(name: "Claude", scopeIndex: 1, tag: "ai", openNote: nil, shared: false, write: true, create: true,
+                                           ends: nil, mark: " #ai-assisted ").get()
+        #expect(marked.mark == "ai-assisted")
+        #expect(EndpointText.rights(marked) == "read, write, create, marks #ai-assisted")
+        #expect(EndpointText.scopeIndex(marked) == 1)
+        let spaced = EndpointText.spec(name: "Claude", scopeIndex: 0, tag: "", openNote: nil, shared: false, write: false, create: false, ends: nil, mark: "ai assisted")
+        #expect(spaced == .failure(EndpointFormError(text: "The mark tag is one word with no space.")))
+        // An endpoint with selected notes keeps them with the fourth item of the scope menu.
+        let kept = try EndpointText.spec(name: "GPT", scopeIndex: 3, tag: "", openNote: "other", keptNotes: ["a", "b"], shared: false, write: false, create: false, ends: nil).get()
+        #expect(kept.scope == "notes" && kept.notes == ["a", "b"] && kept.mark.isEmpty)
+        #expect(EndpointText.scopeIndex(kept) == 3)
+        #expect(EndpointText.scopeItems(keeping: ["a", "b"]).last == "Its 2 notes")
+        #expect(EndpointText.scopeItems(keeping: []) == EndpointText.scopes)
+    }
+
+    /// F083: selecting an endpoint fills the form, and New empties it.
+    @Test func theWindowFillsTheFormWithTheSelectedEndpoint() {
+        let w = EndpointsWindow()
+        let spec = EndpointSpec(name: "claude-code-macosx", scope: "tag", tag: "ai", notes: [], shared: false, write: true, create: true, endsMs: 0, mark: "ai-assisted")
+        let e = EndpointInfo(id: "e1", url: "https://example.test/mcp/e1", spec: spec, enabled: true, hasToken: false)
+        w.show([e])
+        w.fill(e)
+        #expect(w.editing?.id == "e1")
+        w.startNew()
+        #expect(w.editing == nil)
+    }
 }

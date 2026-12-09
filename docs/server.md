@@ -287,6 +287,9 @@ An endpoint has these properties:
 - The rights: read, change notes, and create notes. A new endpoint can only read.
 - An end date, or none.
 - A switch that turns the endpoint off at once.
+- A mark tag, or none. The server adds it to each note that the agent creates or changes, in the same version as the change (F083).
+
+The user can change each property later. The address, the long token, and the OAuth connections stay.
 
 The agent signs in with OAuth.
 A request with no token gets 401 and a `WWW-Authenticate` header with the address of the metadata of the endpoint.
@@ -365,9 +368,9 @@ The variable `CHAOZ_WEB_CLIENT=required` at the build makes a missing `web/app/d
 | `GET /v1/shares/ID` | `{"owner":NAME,"role":ROLE,"members":[{"name":NAME,"role":ROLE}...]}` for the owner and each member. `role` is `owner`, `read`, or `write` |
 | `PUT /v1/shares/ID/members/NAME` | With the JSON body `{"role":"read"}` or `{"role":"write"}`: adds the user as a member, or changes the role. Only the owner |
 | `DELETE /v1/shares/ID/members/NAME` | Removes a member. The owner removes any member, and a member removes itself |
-| `GET /v1/endpoints` | `{"endpoints":[ENDPOINT...]}`: the MCP endpoints of the user. `ENDPOINT` has the fields `id`, `name`, `url`, `scope` (`all`, `tag`, or `notes`), `tag`, `notes`, `shared`, `write`, `create`, `ends_ms`, `enabled`, `has_token`, and `created_ms` |
+| `GET /v1/endpoints` | `{"endpoints":[ENDPOINT...]}`: the MCP endpoints of the user. `ENDPOINT` has the fields `id`, `name`, `url`, `scope` (`all`, `tag`, or `notes`), `tag`, `notes`, `shared`, `write`, `create`, `ends_ms`, `enabled`, `has_token`, `created_ms`, and `mark`: the tag that the server adds to each note that the agent creates or changes, or null |
 | `POST /v1/endpoints` | Makes an endpoint from the same fields and gives `ENDPOINT`. Only `name` is necessary. The default scope is `all` with no shared notes and no right to write |
-| `PATCH /v1/endpoints/ID` | Changes the fields in the body and gives `ENDPOINT`. `ends_ms` 0 removes the end date |
+| `PATCH /v1/endpoints/ID` | Changes the fields in the body and gives `ENDPOINT`. `ends_ms` 0 removes the end date, and `mark` "" removes the mark tag. A mark tag with a space is refused. The address and the token stay |
 | `DELETE /v1/endpoints/ID` | Removes the endpoint and revokes its connections |
 | `POST /v1/endpoints/ID/token` | `{"token":TEXT}`: a new long token for the endpoint. The server keeps only its hash |
 | `DELETE /v1/endpoints/ID/token` | Removes the long token |

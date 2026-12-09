@@ -5,6 +5,20 @@ import ChaozCore
 enum EndpointText {
     static let scopes = ["All Notes", "Notes with a Tag", "The Open Note"]
 
+    /// The items of the scope menu. An endpoint with selected notes gets a fourth item that keeps them.
+    static func scopeItems(keeping notes: [String]) -> [String] {
+        notes.isEmpty ? scopes : scopes + [notes.count == 1 ? "Its 1 note" : "Its \(notes.count) notes"]
+    }
+
+    /// The item of the scope menu for an endpoint: All Notes, Notes with a Tag, or Its Notes.
+    static func scopeIndex(_ s: EndpointSpec) -> Int {
+        switch s.scope {
+        case "tag": 1
+        case "notes": 3
+        default: 0
+        }
+    }
+
     static func scope(_ s: EndpointSpec) -> String {
         let base: String
         switch s.scope {
@@ -17,12 +31,17 @@ enum EndpointText {
 
     static func rights(_ s: EndpointSpec) -> String {
         (["read"] + (s.write ? ["write"] : []) + (s.create ? ["create"] : [])).joined(separator: ", ")
+            + (s.mark.isEmpty ? "" : ", marks #\(s.mark)")
     }
 
-    /// The endpoint of the form, or the reason why the form is not complete.
-    static func spec(name: String, scopeIndex: Int, tag: String, openNote: String?, shared: Bool, write: Bool, create: Bool, ends: Date?) -> Result<EndpointSpec, EndpointFormError> {
+    /// The endpoint of the form, or the reason why the form is not complete. `keptNotes` are the
+    /// notes of the endpoint that the form changes, for the scope item Its Notes.
+    static func spec(name: String, scopeIndex: Int, tag: String, openNote: String?, keptNotes: [String] = [], shared: Bool, write: Bool, create: Bool,
+                     ends: Date?, mark: String = "") -> Result<EndpointSpec, EndpointFormError> {
         let n = name.trimmingCharacters(in: .whitespaces)
         if n.isEmpty { return .failure(.init(text: "Type a name for the endpoint.")) }
+        let m = mark.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        if m.contains(where: { $0.isWhitespace || $0 == "#" }) { return .failure(.init(text: "The mark tag is one word with no space.")) }
         var scope = "all", t = "", notes: [String] = []
         switch scopeIndex {
         case 1:
@@ -33,10 +52,14 @@ enum EndpointText {
             guard let openNote else { return .failure(.init(text: "Open a note first.")) }
             scope = "notes"
             notes = [openNote]
+        case 3:
+            if keptNotes.isEmpty { return .failure(.init(text: "Open a note first.")) }
+            scope = "notes"
+            notes = keptNotes
         default: break
         }
         let endsMs = ends.map { UInt64(max(0, $0.timeIntervalSince1970) * 1000) } ?? 0
-        return .success(EndpointSpec(name: n, scope: scope, tag: t, notes: notes, shared: shared, write: write, create: create, endsMs: endsMs))
+        return .success(EndpointSpec(name: n, scope: scope, tag: t, notes: notes, shared: shared, write: write, create: create, endsMs: endsMs, mark: m))
     }
 
     static func call(_ c: EndpointCall, title: (String) -> String?) -> String {
@@ -51,7 +74,8 @@ enum EndpointText {
 struct EndpointFormError: Error, Equatable { let text: String }
 
 /// Settings › AI Endpoints: the MCP endpoints of the user on the server (ADR-030). A new endpoint
-/// reads only, until the user gives it more rights.
+/// reads only, until the user gives it more rights. The form shows the selected endpoint and
+/// changes it, or makes a new one when no endpoint is selected (F083).
 @MainActor
 final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableViewDataSource {
     /// Runs a call of the sync client off the main thread.
@@ -72,9 +96,14 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
     private let create = NSButton(checkboxWithTitle: "Can create notes", target: nil, action: nil)
     private let endsOn = NSButton(checkboxWithTitle: "Ends on", target: nil, action: nil)
     private let ends = NSDatePicker()
+    private let mark = NSTextField(string: "")
+    private let formTitle = NSTextField(labelWithString: "New endpoint")
+    private var submit = NSButton()
+    /// The endpoint that the form changes, or nil for a new endpoint.
+    private(set) var editing: EndpointInfo?
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 620), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = "AI Endpoints"
         w.isReleasedWhenClosed = false
         super.init(window: w)
@@ -107,6 +136,13 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
         name.placeholderString = "Claude"
         ends.datePickerElements = .yearMonthDay
         ends.dateValue = Date().addingTimeInterval(30 * 86400)
+        mark.placeholderString = "ai-assisted"
+        let markHint = NSTextField(wrappingLabelWithString: "The server adds this tag to each note that the agent creates or changes. Empty: no tag.")
+        markHint.textColor = Noir.secondaryText
+        markHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        markHint.preferredMaxLayoutWidth = 380
+        submit = button("Make Endpoint") { [weak self] in self?.save() }
+        submit.keyEquivalent = "\r"
         let form = NSGridView(views: [
             [NSTextField(labelWithString: "Name"), name],
             [NSTextField(labelWithString: "Scope"), NSStackView(views: [scope, tag])],
@@ -114,12 +150,15 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
             [NSTextField(labelWithString: "Rights"), write],
             [NSGridCell.emptyContentView, create],
             [NSGridCell.emptyContentView, NSStackView(views: [endsOn, ends])],
-            [NSGridCell.emptyContentView, button("Make Endpoint") { [weak self] in self?.make() }],
+            [NSTextField(labelWithString: "Mark tag"), mark],
+            [NSGridCell.emptyContentView, markHint],
+            [NSGridCell.emptyContentView, NSStackView(views: [submit, button("New") { [weak self] in self?.startNew() }])],
         ])
         form.column(at: 0).xPlacement = .trailing
         info.textColor = Noir.secondaryText
         info.stringValue = "An agent of Claude or ChatGPT connects to the address of an endpoint. A new endpoint can only read."
-        let stack = NSStackView(views: [list, actions, NSBox.separator(), NSTextField(labelWithString: "New endpoint"), form, info])
+        mark.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+        let stack = NSStackView(views: [list, actions, NSBox.separator(), formTitle, form, info])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -147,6 +186,51 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
     func show(_ list: [EndpointInfo]) {
         endpoints = list
         table.reloadData()
+        // The endpoint of the form stays selected after the list comes again.
+        if let id = editing?.id, let row = list.firstIndex(where: { $0.id == id }) {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+        } else if editing != nil {
+            startNew()
+        }
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard let e = selected else { return }
+        if e.id != editing?.id { fill(e) }
+    }
+
+    /// The form shows the endpoint, to change it.
+    func fill(_ e: EndpointInfo) {
+        editing = e
+        let s = e.spec
+        formTitle.stringValue = "Endpoint \(s.name)"
+        submit.title = "Save Changes"
+        name.stringValue = s.name
+        scope.removeAllItems()
+        scope.addItems(withTitles: EndpointText.scopeItems(keeping: s.scope == "notes" ? s.notes : []))
+        scope.selectItem(at: EndpointText.scopeIndex(s))
+        tag.stringValue = s.tag
+        shared.state = s.shared ? .on : .off
+        write.state = s.write ? .on : .off
+        create.state = s.create ? .on : .off
+        endsOn.state = s.endsMs > 0 ? .on : .off
+        if s.endsMs > 0 { ends.dateValue = Date(timeIntervalSince1970: Double(s.endsMs) / 1000) }
+        mark.stringValue = s.mark
+    }
+
+    /// An empty form for a new endpoint, and no selection.
+    func startNew() {
+        editing = nil
+        table.deselectAll(nil)
+        formTitle.stringValue = "New endpoint"
+        submit.title = "Make Endpoint"
+        name.stringValue = ""
+        scope.removeAllItems()
+        scope.addItems(withTitles: EndpointText.scopes)
+        tag.stringValue = ""
+        for b in [shared, write, create, endsOn] { b.state = .off }
+        ends.dateValue = Date().addingTimeInterval(30 * 86400)
+        mark.stringValue = ""
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { endpoints.count }
@@ -179,18 +263,34 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
         }
     }
 
-    private func make() {
+    /// Makes the endpoint of the form, or saves the changes of the selected endpoint.
+    private func save() {
+        let kept = editing.map { $0.spec.scope == "notes" ? $0.spec.notes : [] } ?? []
         let r = EndpointText.spec(name: name.stringValue, scopeIndex: scope.indexOfSelectedItem, tag: tag.stringValue, openNote: openNote?(),
-                                  shared: shared.state == .on, write: write.state == .on, create: create.state == .on,
-                                  ends: endsOn.state == .on ? ends.dateValue : nil)
+                                  keptNotes: kept, shared: shared.state == .on, write: write.state == .on, create: create.state == .on,
+                                  ends: endsOn.state == .on ? ends.dateValue : nil, mark: mark.stringValue)
         switch r {
         case .failure(let e): info.stringValue = e.text
+        case .success(let spec) where editing != nil:
+            let id = editing!.id
+            run?({ try $0.changeEndpoint(id: id, spec: spec) }) { [weak self] r in
+                switch r {
+                case .success(let v):
+                    if let e = v as? EndpointInfo {
+                        self?.info.stringValue = "Saved \(e.spec.name). Its address stays: \(e.url)"
+                        self?.editing = e
+                        self?.fill(e)
+                    }
+                    self?.refresh()
+                case .failure(let e): self?.info.stringValue = "The server refused: \(e.localizedDescription)"
+                }
+            }
         case .success(let spec):
             run?({ try $0.createEndpoint(spec: spec) }) { [weak self] r in
                 switch r {
                 case .success(let v):
                     if let e = v as? EndpointInfo { self?.info.stringValue = "Made \(e.spec.name). Its address: \(e.url)" }
-                    self?.name.stringValue = ""
+                    self?.startNew()
                     self?.refresh()
                 case .failure(let e): self?.info.stringValue = "The server refused: \(e.localizedDescription)"
                 }

@@ -492,6 +492,20 @@ for (const name of names) {
     await page.waitForFunction(async () => (await chaoz.call("endpoints"))[0].enabled === false);
     step("an endpoint made in Settings gives a token, an agent calls it, the log shows the call, and the switch turns it off");
 
+    // F083: Edit loads the endpoint into the form; the changed scope and the mark tag show, and the address stays.
+    await settings.locator('li[data-endpoint="Claude"]').getByRole("button", { name: "Edit" }).click();
+    assert.equal(await settings.locator("#ep-name").inputValue(), "Claude");
+    await settings.locator("#ep-scope").selectOption("tag");
+    await settings.getByLabel("The tag").fill("ai");
+    await settings.locator("#ep-mark").fill("#ai-assisted");
+    await settings.getByRole("button", { name: "Save Changes" }).click();
+    await settings.getByRole("button", { name: "Make Endpoint" }).waitFor();
+    await page.waitForFunction(async () => (await chaoz.call("endpoints"))[0].mark === "ai-assisted");
+    assert.ok((await settings.locator('li[data-endpoint="Claude"] .meta').textContent()).includes("#ai · read, write, marks #ai-assisted"));
+    const changed = (await page.evaluate(() => chaoz.call("endpoints")))[0];
+    assert.deepEqual([changed.id, changed.url, changed.enabled, changed.has_token], [ep.id, ep.url, false, true]);
+    step("Edit changes the scope and the mark tag of an endpoint, and its address and token stay");
+
     // The account page shows from where the agent connected.
     const own = await ctx.newPage();
     await own.goto(`${origin}/account`);

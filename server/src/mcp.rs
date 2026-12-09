@@ -45,9 +45,19 @@ CREATE TABLE IF NOT EXISTS endpoints (
     ends_ms INTEGER,
     enabled INTEGER NOT NULL,
     token_hash TEXT UNIQUE,
-    created_ms INTEGER NOT NULL) WITHOUT ROWID;
+    created_ms INTEGER NOT NULL,
+    mark_tag TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS endpoints_owner ON endpoints (owner);
 ";
+
+/// Changes of the table above for a database of an older version.
+pub fn migrate(db: &rusqlite::Connection) -> Result<()> {
+    let has: bool = db.query_row("SELECT count(*) FROM pragma_table_info('endpoints') WHERE name = 'mark_tag'", [], |r| r.get::<_, i64>(0))? > 0;
+    if !has {
+        db.execute_batch("ALTER TABLE endpoints ADD COLUMN mark_tag TEXT;")?;
+    }
+    Ok(())
+}
 
 /// The stores of other owners that one search reads at most.
 pub const SEARCH_STORES: usize = 16;
@@ -80,6 +90,8 @@ pub struct Endpoint {
     pub enabled: bool,
     pub has_token: bool,
     pub created_ms: i64,
+    /// The tag that the server puts on each note that the agent creates or changes (F083).
+    pub mark: Option<String>,
 }
 
 impl Endpoint {
@@ -100,11 +112,12 @@ impl Endpoint {
             "notes": if scope == "notes" { value } else { json!([]) },
             "shared": self.shared, "write": self.write, "create": self.create,
             "ends_ms": self.ends_ms, "enabled": self.enabled, "has_token": self.has_token, "created_ms": self.created_ms,
+            "mark": self.mark,
         })
     }
 }
 
-const COLUMNS: &str = "id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, token_hash IS NOT NULL, created_ms";
+const COLUMNS: &str = "id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, token_hash IS NOT NULL, created_ms, mark_tag";
 
 fn endpoint_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Endpoint> {
     let kind: String = r.get(3)?;
@@ -126,6 +139,7 @@ fn endpoint_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Endpoint> {
         enabled: r.get(9)?,
         has_token: r.get(10)?,
         created_ms: r.get(11)?,
+        mark: r.get(12)?,
     })
 }
 
@@ -142,10 +156,10 @@ impl Store {
     pub fn save_endpoint(&self, e: &Endpoint) -> Result<()> {
         let (kind, value) = scope_columns(&e.scope);
         self.db().execute(
-            "INSERT INTO endpoints (id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, created_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-             ON CONFLICT(id) DO UPDATE SET name=?3, scope=?4, scope_value=?5, shared=?6, can_write=?7, can_create=?8, ends_ms=?9, enabled=?10",
-            params![e.id, e.owner, e.name, kind, value, e.shared, e.write, e.create, e.ends_ms, e.enabled, e.created_ms],
+            "INSERT INTO endpoints (id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, created_ms, mark_tag)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET name=?3, scope=?4, scope_value=?5, shared=?6, can_write=?7, can_create=?8, ends_ms=?9, enabled=?10, mark_tag=?12",
+            params![e.id, e.owner, e.name, kind, value, e.shared, e.write, e.create, e.ends_ms, e.enabled, e.created_ms, e.mark],
         )?;
         Ok(())
     }
@@ -204,6 +218,8 @@ struct EndpointBody {
     /// An end date, or 0 for none.
     ends_ms: Option<i64>,
     enabled: Option<bool>,
+    /// The tag that each note gets that the agent creates or changes, or "" for none.
+    mark: Option<String>,
 }
 
 fn apply(e: &mut Endpoint, b: EndpointBody) -> std::result::Result<(), Refusal> {
@@ -245,6 +261,13 @@ fn apply(e: &mut Endpoint, b: EndpointBody) -> std::result::Result<(), Refusal> 
     }
     if let Some(v) = b.enabled {
         e.enabled = v;
+    }
+    if let Some(m) = b.mark {
+        let m = m.trim().trim_start_matches('#');
+        if m.chars().any(|c| c.is_whitespace() || c.is_control() || c == '#') || m.chars().count() > 80 {
+            return Err(bad("the mark tag is one word with no space"));
+        }
+        e.mark = (!m.is_empty()).then(|| m.to_string());
     }
     Ok(())
 }
@@ -293,6 +316,7 @@ async fn create(State(state): State<AppState>, Extension(addr): Extension<Client
                 enabled: true,
                 has_token: false,
                 created_ms: now_ms(),
+                mark: None,
             };
             let named = body.name.is_some();
             apply(&mut e, body)?;
@@ -317,7 +341,12 @@ async fn change(State(state): State<AppState>, Extension(addr): Extension<Client
             let mut e = own(&state, &b.user, &id)?;
             apply(&mut e, body)?;
             state.store.save_endpoint(&e)?;
-            state.store.audit(&b.user.name, &addr.0.to_string(), "endpoint_changed", &format!("{} enabled={}", e.id, e.enabled))?;
+            let (kind, value) = scope_columns(&e.scope);
+            let detail = format!(
+                "{} enabled={} scope={kind}:{value} shared={} write={} create={} mark={}",
+                e.id, e.enabled, e.shared, e.write, e.create, e.mark.as_deref().unwrap_or("-")
+            );
+            state.store.audit(&b.user.name, &addr.0.to_string(), "endpoint_changed", &detail)?;
             Ok(state.store.endpoint(&id)?.map(|e| e.json(&state.origin)).unwrap_or_default())
         })
         .await,
@@ -742,7 +771,15 @@ impl Backend for ServerBackend {
         let (result, version) = {
             let mut s = lock(&store);
             crate::versions::before_merge(&self.state, &mut s, &[note], &self.author)?;
-            let r = chaoz_mcp::in_batch(&mut s, f);
+            // The mark tag goes on the note in the same transaction as the change: one version.
+            let mark = self.endpoint.mark.clone();
+            let r = chaoz_mcp::in_batch(&mut s, &mut |s| {
+                let v = f(s)?;
+                if let Some(m) = &mark {
+                    add_tag(s, note, m)?;
+                }
+                Ok(v)
+            });
             if r.is_ok() {
                 crate::versions::after_merge(&self.state, &mut s, &[note], &self.author)?;
             }
@@ -771,11 +808,11 @@ impl Backend for ServerBackend {
             let id = s.batch(|s| {
                 let id = s.create(chaoz_core::Position::LastIn(ItemId::ROOT), text)?;
                 s.add_outline(id, None, outline)?;
-                if let Scope::Tag(t) = &self.endpoint.scope
-                    && !s.note_has_tag(id, t)?
-                {
-                    let sep = if text.ends_with('\n') || text.is_empty() { "" } else { "\n" };
-                    s.save_text(id, chaoz_core::TextChange::Replace(&format!("{text}{sep}#{t}")))?;
+                if let Scope::Tag(t) = &self.endpoint.scope {
+                    add_tag(s, id, t)?;
+                }
+                if let Some(m) = &self.endpoint.mark {
+                    add_tag(s, id, m)?;
                 }
                 Ok(id)
             })?;
@@ -824,6 +861,16 @@ impl Backend for ServerBackend {
     }
 }
 
+/// Puts `#tag` at the end of the text of the note, unless the note or an item below it has it.
+fn add_tag(s: &mut chaoz_core::Store, note: ItemId, tag: &str) -> chaoz_core::Result<()> {
+    if s.note_has_tag(note, tag)? {
+        return Ok(());
+    }
+    let text = s.get(note)?.text;
+    let sep = if text.ends_with('\n') || text.is_empty() { "" } else { "\n" };
+    s.save_text(note, chaoz_core::TextChange::Replace(&format!("{text}{sep}#{tag}")))
+}
+
 fn title(text: &str) -> String {
     text.lines().next().unwrap_or("").trim_start_matches('#').trim().chars().take(120).collect()
 }
@@ -843,7 +890,8 @@ pub fn describe(e: &Endpoint) -> String {
     if e.create {
         rights.push("create");
     }
-    format!("{scope}{shared}. Rights: {}", rights.join(", "))
+    let mark = e.mark.as_ref().map(|m| format!(". It marks each note that it creates or changes with #{m}")).unwrap_or_default();
+    format!("{scope}{shared}. Rights: {}{mark}", rights.join(", "))
 }
 
 /// The scope of an OAuth request for an endpoint: `mcp:<id>` for the address of the endpoint
@@ -862,6 +910,18 @@ pub fn is_account(scope: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_database_gets_the_column_of_the_mark_tag() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let old = SCHEMA.replace(",\n    mark_tag TEXT)", ")");
+        assert_ne!(old, SCHEMA);
+        db.execute_batch(&old).unwrap();
+        migrate(&db).unwrap();
+        migrate(&db).unwrap();
+        let has: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('endpoints') WHERE name = 'mark_tag'", [], |r| r.get(0)).unwrap();
+        assert_eq!(has, 1);
+    }
 
     #[test]
     fn an_oauth_request_names_the_endpoint_by_the_resource_or_the_scope() {

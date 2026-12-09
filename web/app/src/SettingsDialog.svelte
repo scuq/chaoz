@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
   import { backupAll } from "./lib/export.js";
-  import { scopeText, rightsText, endpointSpec, callLine, endOfDay } from "./lib/endpoints.js";
+  import { scopeText, rightsText, endpointSpec, endpointForm, callLine, endOfDay } from "./lib/endpoints.js";
 
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
   /// option. `sync`: the state of the sync. `openNote`: the id of the open note, or null.
@@ -29,7 +29,12 @@
   let write = $state(false);
   let create = $state(false);
   let endsOn = $state(false);
-  let ends = $state(new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10));
+  const inMonth = () => new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  let ends = $state(inMonth());
+  let mark = $state("");
+  // The endpoint that the form changes (F083), or null for a new endpoint.
+  let editing = $state(null);
+  let keptNotes = $state([]);
   // The token that shows once: { name, token }.
   let token = $state(null);
   // The log that shows: { id, name, lines }.
@@ -58,17 +63,45 @@
     }
   }
 
-  async function make(e) {
+  /// The form shows the endpoint, to change it.
+  function edit(ep) {
+    const f = endpointForm(ep);
+    editing = ep;
+    ({ name, scope, tag, keptNotes, shared, write, create, mark } = f);
+    endsOn = f.ends !== null;
+    ends = f.ends ?? inMonth();
+  }
+
+  /// An empty form for a new endpoint.
+  function startNew() {
+    editing = null;
+    keptNotes = [];
+    name = tag = mark = "";
+    scope = "all";
+    shared = write = create = endsOn = false;
+    ends = inMonth();
+  }
+
+  /// Makes the endpoint of the form, or saves the changes of the endpoint that the form shows.
+  async function save(e) {
     e.preventDefault();
-    const r = endpointSpec({ name, scope, tag, openNote, shared, write, create, ends: endsOn ? endOfDay(ends) : null });
+    const r = endpointSpec({ name, scope, tag, openNote, keptNotes, shared, write, create, ends: endsOn ? endOfDay(ends) : null, mark });
     if (r.error) {
       message = r.error;
+      return;
+    }
+    if (editing) {
+      const saved = await act(() => call("changeEndpoint", editing.id, r.spec));
+      if (saved) {
+        message = `Saved ${saved.name}. Its address stays: ${saved.url}`;
+        startNew();
+      }
       return;
     }
     const made = await act(() => call("createEndpoint", r.spec));
     if (made) {
       message = `Made ${made.name}. Its address: ${made.url}`;
-      name = "";
+      startNew();
     }
   }
 
@@ -105,6 +138,7 @@
   async function remove(ep) {
     deleting = null;
     if (log?.id === ep.id) log = null;
+    if (editing?.id === ep.id) startNew();
     await act(() => call("deleteEndpoint", ep.id));
     message = `Deleted ${ep.name}.`;
   }
@@ -209,6 +243,7 @@
                 <span class="meta">{scopeText(ep)} · {rightsText(ep)}{ep.has_token ? " · token" : ""}</span>
               </div>
               <div class="row">
+                <button aria-pressed={editing?.id === ep.id} onclick={() => (editing?.id === ep.id ? startNew() : edit(ep))}>Edit</button>
                 <button onclick={() => copy(ep.url, `Copied ${ep.url}`)}>Copy Address</button>
                 <button onclick={() => newToken(ep)}>New Token…</button>
                 {#if ep.has_token}
@@ -243,8 +278,8 @@
         </div>
       {/if}
 
-      <form class="grid" onsubmit={make} aria-label="New endpoint">
-        <span class="label">New endpoint</span>
+      <form class="grid" onsubmit={save} aria-label={editing ? `Change ${editing.name}` : "New endpoint"}>
+        <span class="label">{editing ? `Change ${editing.name}` : "New endpoint"}</span>
         <span></span>
         <span></span>
         <label for="ep-name">Name</label>
@@ -256,6 +291,9 @@
             {#each SCOPES as [value, title] (value)}
               <option {value}>{title}</option>
             {/each}
+            {#if keptNotes.length}
+              <option value="kept">{keptNotes.length === 1 ? "Its 1 note" : `Its ${keptNotes.length} notes`}</option>
+            {/if}
           </select>
           {#if scope === "tag"}
             <input aria-label="The tag" placeholder="tag" autocomplete="off" bind:value={tag} />
@@ -277,8 +315,19 @@
           <input type="date" aria-label="The end date" disabled={!endsOn} bind:value={ends} />
         </div>
         <span></span>
+        <label for="ep-mark">Mark tag</label>
+        <input id="ep-mark" placeholder="ai-assisted" autocomplete="off" bind:value={mark} />
         <span></span>
-        <div><button>Make Endpoint</button></div>
+        <span></span>
+        <span class="hint">The server adds this tag to each note that the agent creates or changes. Empty: no tag.</span>
+        <span></span>
+        <span></span>
+        <div class="row tight">
+          <button>{editing ? "Save Changes" : "Make Endpoint"}</button>
+          {#if editing}
+            <button type="button" onclick={startNew}>Cancel</button>
+          {/if}
+        </div>
         <span></span>
       </form>
     </section>

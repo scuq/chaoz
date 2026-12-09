@@ -270,3 +270,70 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     server.stop().await;
     Ok(())
 }
+
+/// F083: the app changes the scope and the rights of an endpoint, and its mark tag goes on each
+/// note that the agent creates or changes. The address and the token stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_endpoint_keeps_its_address_and_marks_each_note_of_its_agent() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server")).await;
+    let alice = account(&server, "alice");
+    let laptop = connect(&server, &alice, "Laptop", oauth::SCOPE_ACCOUNT);
+    let h2 = http(&server, false);
+    let mut a = Store::open(dir.path().join("a.db"))?;
+    let plan = a.create(Position::LastIn(ItemId::ROOT), "Plan #work\n\nship it")?;
+    send(&h2, &server, &laptop, &mut a).await;
+
+    // A reader of all notes, with a long token.
+    let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "Claude" })).send().await?;
+    let ep: Value = res.json().await?;
+    let id = ep["id"].as_str().unwrap().to_string();
+    assert_eq!(ep["mark"], Value::Null);
+    let res = h2.post(url(&server, &format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop).send().await?;
+    let token = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    let path = format!("/mcp/{id}");
+
+    // A mark with a space is refused, and the endpoint does not change.
+    let res = h2.patch(url(&server, &format!("/v1/endpoints/{id}"))).bearer_auth(&laptop).json(&json!({ "mark": "ai assisted" })).send().await?;
+    assert_eq!(res.status(), 400);
+    // The app changes it: the notes #work, write and create, the mark #ai-assisted.
+    let change = json!({ "name": "Claude Code", "scope": "tag", "tag": "#work", "write": true, "create": true, "mark": "#ai-assisted" });
+    let res = h2.patch(url(&server, &format!("/v1/endpoints/{id}"))).bearer_auth(&laptop).json(&change).send().await?;
+    let ep: Value = res.json().await?;
+    assert_eq!((ep["name"].as_str(), ep["scope"].as_str(), ep["tag"].as_str(), ep["mark"].as_str()), (Some("Claude Code"), Some("tag"), Some("work"), Some("ai-assisted")));
+    assert_eq!((ep["write"].as_bool(), ep["create"].as_bool(), ep["url"].as_str()), (Some(true), Some(true), Some(format!("{}/mcp/{id}", server.state.origin).as_str())));
+
+    // The old token works with the new rights. A new note gets the scope tag and the mark.
+    let (status, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "Notes of the call" }))).await;
+    assert_eq!((status, out["result"]["isError"].as_bool()), (200, Some(false)), "{out}");
+    let created = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": created }))).await;
+    assert_eq!(out["result"]["structuredContent"]["text"], "Notes of the call\n#work\n#ai-assisted", "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_versions", json!({ "note": created }))).await;
+    assert_eq!(out["result"]["structuredContent"]["versions"].as_array().unwrap().len(), 1, "{out}");
+
+    // A change gets the mark in the same version, also when the new text of the agent leaves it out.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work\n\nship it today" }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": plan.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n\nship it today\n#ai-assisted", "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work\n\nshipped" }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": plan.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n\nshipped\n#ai-assisted", "{out}");
+    // A note that has the mark keeps its text as the agent wrote it.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work #ai-assisted\n\ndone" }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": plan.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work #ai-assisted\n\ndone", "{out}");
+
+    // An empty mark clears it: a new note gets only the scope tag.
+    let res = h2.patch(url(&server, &format!("/v1/endpoints/{id}"))).bearer_auth(&laptop).json(&json!({ "mark": "" })).send().await?;
+    assert_eq!(res.json::<Value>().await?["mark"], Value::Null);
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "Second" }))).await;
+    let second = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": second }))).await;
+    assert_eq!(out["result"]["structuredContent"]["text"], "Second\n#work", "{out}");
+    server.stop().await;
+    Ok(())
+}

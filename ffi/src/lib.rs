@@ -921,6 +921,8 @@ pub struct EndpointSpec {
     pub create: bool,
     /// The end date in milliseconds, or 0 for none.
     pub ends_ms: u64,
+    /// The tag that the server puts on each note that the agent creates or changes, or "" for none (F083).
+    pub mark: String,
 }
 
 /// One MCP endpoint of the user.
@@ -943,6 +945,15 @@ pub struct EndpointCall {
     pub note: String,
 }
 
+/// The body of a new or a changed endpoint, as the server takes it.
+fn endpoint_body(spec: &EndpointSpec) -> serde_json::Value {
+    serde_json::json!({
+        "name": spec.name, "scope": spec.scope, "tag": spec.tag, "notes": spec.notes,
+        "shared": spec.shared, "write": spec.write, "create": spec.create, "ends_ms": spec.ends_ms,
+        "mark": spec.mark,
+    })
+}
+
 fn endpoint_info(v: &serde_json::Value) -> EndpointInfo {
     let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     EndpointInfo {
@@ -957,6 +968,7 @@ fn endpoint_info(v: &serde_json::Value) -> EndpointInfo {
             write: v["write"].as_bool().unwrap_or(false),
             create: v["create"].as_bool().unwrap_or(false),
             ends_ms: v["ends_ms"].as_u64().unwrap_or(0),
+            mark: text("mark"),
         },
         enabled: v["enabled"].as_bool().unwrap_or(false),
         has_token: v["has_token"].as_bool().unwrap_or(false),
@@ -1213,11 +1225,13 @@ impl SyncClient {
     }
 
     pub fn create_endpoint(&self, spec: EndpointSpec) -> Result<EndpointInfo> {
-        let body = serde_json::json!({
-            "name": spec.name, "scope": spec.scope, "tag": spec.tag, "notes": spec.notes,
-            "shared": spec.shared, "write": spec.write, "create": spec.create, "ends_ms": spec.ends_ms,
-        });
-        Ok(endpoint_info(&self.client.create_endpoint(body)?))
+        Ok(endpoint_info(&self.client.create_endpoint(endpoint_body(&spec))?))
+    }
+
+    /// Changes the name, scope, rights, end date, and mark tag of an endpoint (F083). The address,
+    /// the token, and the OAuth connections stay.
+    pub fn change_endpoint(&self, id: String, spec: EndpointSpec) -> Result<EndpointInfo> {
+        Ok(endpoint_info(&self.client.update_endpoint(&id, endpoint_body(&spec))?))
     }
 
     /// Turns an endpoint on or off at once.

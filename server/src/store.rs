@@ -65,6 +65,7 @@ impl Store {
         db.execute_batch(crate::attach::SCHEMA)?;
         db.execute_batch(crate::share::SCHEMA)?;
         db.execute_batch(crate::mcp::SCHEMA)?;
+        crate::mcp::migrate(&db)?;
         db.execute_batch(crate::connections::SCHEMA)?;
         Ok(Self { db: Mutex::new(db), dir: dir.to_path_buf(), pending: Mutex::default() })
     }

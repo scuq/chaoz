@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { clean, load, save, cssValues, DEFAULTS } from "../src/lib/settings.js";
-import { scopeText, rightsText, endpointSpec, callLine } from "../src/lib/endpoints.js";
+import { scopeText, rightsText, endpointSpec, endpointForm, callLine } from "../src/lib/endpoints.js";
 
 const memory = () => {
   const m = new Map();
@@ -34,12 +34,23 @@ test("endpoints: the scope, the rights, and the form", () => {
   assert.equal(rightsText({ write: false, create: false, ends_ms: null }), "read");
   assert.equal(rightsText({ write: true, create: true, ends_ms: 5 }), "read, write, create, ends");
   const form = { name: " Claude ", scope: "all", tag: "", openNote: null, shared: false, write: true, create: false, ends: null };
-  assert.deepEqual(endpointSpec(form), { spec: { name: "Claude", scope: "all", shared: false, write: true, create: false, ends_ms: 0 } });
+  assert.deepEqual(endpointSpec(form), { spec: { name: "Claude", scope: "all", shared: false, write: true, create: false, ends_ms: 0, mark: "" } });
   assert.equal(endpointSpec({ ...form, name: " " }).error, "Type a name for the endpoint.");
   assert.equal(endpointSpec({ ...form, scope: "tag", tag: "#" }).error, "Type the tag of the notes.");
   assert.deepEqual(endpointSpec({ ...form, scope: "tag", tag: "#work" }).spec.tag, "work");
   assert.equal(endpointSpec({ ...form, scope: "notes" }).error, "Open a note first.");
-  assert.deepEqual(endpointSpec({ ...form, scope: "notes", openNote: "n1", ends: new Date(1000) }).spec, { name: "Claude", scope: "notes", notes: ["n1"], shared: false, write: true, create: false, ends_ms: 1000 });
+  assert.deepEqual(endpointSpec({ ...form, scope: "notes", openNote: "n1", ends: new Date(1000) }).spec, { name: "Claude", scope: "notes", notes: ["n1"], shared: false, write: true, create: false, ends_ms: 1000, mark: "" });
+});
+
+test("endpoints: F083, the form of an endpoint that the user changes, with the mark tag", () => {
+  const ep = { name: "GPT", scope: "notes", tag: null, notes: ["a", "b"], shared: true, write: true, create: false, ends_ms: null, mark: "ai-assisted" };
+  assert.equal(rightsText(ep), "read, write, marks #ai-assisted");
+  const form = endpointForm(ep);
+  assert.deepEqual(form, { name: "GPT", scope: "kept", tag: "", keptNotes: ["a", "b"], shared: true, write: true, create: false, ends: null, mark: "ai-assisted" });
+  assert.deepEqual(endpointSpec({ ...form, openNote: "x", ends: null }).spec, { name: "GPT", scope: "notes", notes: ["a", "b"], shared: true, write: true, create: false, ends_ms: 0, mark: "ai-assisted" });
+  assert.equal(endpointSpec({ ...form, ends: null, mark: "ai assisted" }).error, "The mark tag is one word with no space.");
+  assert.equal(endpointSpec({ ...form, ends: null, mark: " #ai " }).spec.mark, "ai");
+  assert.equal(endpointForm({ ...ep, scope: "tag", tag: "ai", notes: [] }).scope, "tag");
 });
 
 test("endpoints: a line of the log with the title of the note", () => {
