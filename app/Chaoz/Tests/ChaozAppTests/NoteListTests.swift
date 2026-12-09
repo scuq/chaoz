@@ -34,6 +34,12 @@ import Testing
         #expect(NotePreview.title("[[_TOC_]]\nReal title") == "Real title", "a table of contents is no text (F073)")
     }
 
+    @Test func aRightClickOnANoteHasAMenu() {
+        let list = NoteList()
+        _ = list.view
+        #expect(list.contextMenuTitles == ["Pin Note", "Archive Note", "-", "Share…", "Export as Markdown…", "Export as OPML…", "-", "Move Note to Trash", "Put Back"])
+    }
+
     @Test func theDateIsShortForRecentChanges() {
         let list = NoteList()
         let now = Date()

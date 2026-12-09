@@ -57,6 +57,23 @@ fn the_trash_is_not_in_the_default_results() {
 }
 
 #[test]
+fn an_archived_note_is_not_found() {
+    let (_d, mut s) = store();
+    let a = s.create(LastIn(ItemId::ROOT), "old okapi").unwrap();
+    let b = s.create(LastIn(a), "item okapi").unwrap();
+    let c = s.create(LastIn(ItemId::ROOT), "new okapi").unwrap();
+    s.set_flag(a, chaoz_core::Flag::Archived, true).unwrap();
+    assert_eq!(found(&s, "okapi"), vec![c]);
+    let mut all: Vec<ItemId> = s.search("okapi", SearchOptions { include_archived: true, ..Default::default() }).unwrap().into_iter().map(|h| h.item).collect();
+    all.sort();
+    let mut e = vec![a, b, c];
+    e.sort();
+    assert_eq!(all, e);
+    s.set_flag(a, chaoz_core::Flag::Archived, false).unwrap();
+    assert_eq!(found(&s, "okapi").len(), 3);
+}
+
+#[test]
 fn a_long_note_is_found_once_with_the_position_of_the_match() {
     let (_d, mut s) = store();
     let mut text: String = (0..5_000).map(|i| format!("line {i} 😀 alpha beta\n")).collect();

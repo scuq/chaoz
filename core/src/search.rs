@@ -27,11 +27,14 @@ pub struct SearchOptions {
     pub order: Order,
     /// Also give items in the trash.
     pub include_trash: bool,
+    /// Also give items of archived notes. The archive is for browsing only (F080), so the
+    /// default leaves them out.
+    pub include_archived: bool,
 }
 
 impl Default for SearchOptions {
     fn default() -> Self {
-        SearchOptions { limit: 20, order: Order::Auto, include_trash: false }
+        SearchOptions { limit: 20, order: Order::Auto, include_trash: false, include_archived: false }
     }
 }
 
@@ -144,8 +147,15 @@ impl Store {
             if !seen.insert(id) || !self.visible(id, opts.include_trash)? {
                 continue;
             }
+            let note = self.note_of(id)?;
             if let Some(notes) = notes
-                && !self.note_of(id)?.is_some_and(|n| notes.contains(&n))
+                && !note.is_some_and(|n| notes.contains(&n))
+            {
+                continue;
+            }
+            if !opts.include_archived
+                && let Some(n) = note
+                && self.flag(n, crate::Flag::Archived)?.0
             {
                 continue;
             }

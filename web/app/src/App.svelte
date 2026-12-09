@@ -14,6 +14,7 @@
   import ShareDialog from "./ShareDialog.svelte";
   import HistoryDialog from "./HistoryDialog.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
+  import ContextMenu from "./ContextMenu.svelte";
   import * as appSettings from "./lib/settings.js";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
@@ -227,6 +228,42 @@
     }
   }
 
+  // The commands for one note (F080): pin, archive, trash, and put back. They act on the open
+  // note; a right click on a note in the list opens it first, as in the Mac app.
+  let context = $state(null);
+
+  async function noteFlag(method, on) {
+    if (!note) return;
+    await Promise.all([save.idle(), note.outline?.idle()]);
+    await call(method, note.id, on);
+    await changed(false);
+  }
+  const togglePin = () => noteFlag("setPinned", !rowMap[note?.id]?.pinned);
+  const toggleArchive = () => noteFlag("setArchived", !rowMap[note?.id]?.archived);
+  const trashNote = () => noteFlag("trash");
+  const putBack = () => noteFlag("putBack");
+
+  /// The commands of the menu of a note, for the note that is open.
+  function noteCommands() {
+    if (!note) return [];
+    const row = rowMap[note.id] ?? {};
+    if (entry.filter === "trash") return [{ title: "Put Back", run: putBack }];
+    return [
+      { title: row.pinned ? "Unpin Note" : "Pin Note", run: togglePin },
+      { title: row.archived ? "Move Out of the Archive" : "Archive Note", run: toggleArchive },
+      "-",
+      { title: "Export as Markdown", run: () => exportNote("md") },
+      { title: "Export as OPML", run: () => exportNote("opml") },
+      "-",
+      { title: "Move Note to Trash", run: trashNote },
+    ];
+  }
+
+  async function openContext(id, x, y) {
+    if (id !== note?.id) await openRow(id, false);
+    context = { x, y, items: noteCommands() };
+  }
+
   /// A new copy of the outline from the store, which the view takes with its state.
   function reloadOutline(rows) {
     const next = new Outline(rows, outlineEdit);
@@ -306,6 +343,7 @@
     { title: "Settings", key: key(","), code: "Comma", run: () => (dialog = "settings") },
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
     { title: "Back up all notes", run: () => backupAll(call).then((m) => (notice = m), (e) => (notice = `The backup failed: ${e.message ?? e}`)) },
+    ...noteCommands().filter((c) => c !== "-" && !c.title.startsWith("Export")),
     ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }] : []),
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
     // key of the page; the others are keys of the outline.
@@ -467,7 +505,7 @@
     <Sidebar {entry} {tags} onselect={view}>
       <Account {sync} problem={accountProblem} onsignin={signIn} onsignout={signOut} onsync={() => call("syncNow")} onsettings={() => (dialog = "settings")} />
     </Sidebar>
-    <NoteList {ids} {rowMap} {found} {query} {selected} onselect={openRow} onneed={need} onsearch={search} onmenu={() => (part = "sidebar")} oncreate={create} />
+    <NoteList {ids} {rowMap} {found} {query} {selected} onselect={openRow} onneed={need} onsearch={search} onmenu={() => (part = "sidebar")} oncreate={create} oncontext={openContext} />
     <NoteView
       bind:this={noteView}
       {note}
@@ -498,6 +536,9 @@
   {/if}
   {#if dialog === "history" && note}
     <HistoryDialog note={note.id} title={rowMap[note.id]?.title ?? "Note"} readOnly={meta.readOnly} {call} onclose={() => (dialog = null)} />
+  {/if}
+  {#if context}
+    <ContextMenu {...context} onclose={() => (context = null)} />
   {/if}
   {#if notice}
     <div class="notice" role="alert">

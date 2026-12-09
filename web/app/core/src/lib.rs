@@ -161,6 +161,8 @@ fn row(s: &Store, id: ItemId, head: usize) -> chaoz_core::Result<Object> {
     set(&row, "id", id.to_string());
     set(&row, "text", &item.text[..end]);
     set(&row, "changed", item.changed_ms as f64);
+    set(&row, "pinned", s.flag(id, chaoz_core::Flag::Pinned)?.0);
+    set(&row, "archived", s.flag(id, chaoz_core::Flag::Archived)?.0);
     // A note that users share (F057): who shares it, and the role of the user.
     if let Some(m) = s.share_mark(id)? {
         let share = Object::new();
@@ -373,6 +375,27 @@ pub fn maintain() -> Result<(), JsValue> {
 pub fn trash(item: &str) -> Result<(), JsValue> {
     let item = id(item)?;
     with_store(|s| s.delete(item))
+}
+
+/// Puts a note in the trash back where it was (F080).
+#[wasm_bindgen]
+pub fn put_back(item: &str) -> Result<(), JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.restore(item))
+}
+
+/// Pins a note or takes the pin away (F080). It syncs as personal data of the user.
+#[wasm_bindgen]
+pub fn set_pinned(item: &str, on: bool) -> Result<(), JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.set_flag(item, chaoz_core::Flag::Pinned, on))
+}
+
+/// Puts a note in the archive or takes it out (F080). Search does not find an archived note.
+#[wasm_bindgen]
+pub fn set_archived(item: &str, on: bool) -> Result<(), JsValue> {
+    let item = id(item)?;
+    with_store(|s| s.set_flag(item, chaoz_core::Flag::Archived, on))
 }
 
 fn state_name(s: State) -> &'static str {

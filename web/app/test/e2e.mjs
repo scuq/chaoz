@@ -907,6 +907,54 @@ for (const name of names) {
       await page.locator(".notice button").click();
     }
     step("the palette backs up all notes as one zip with the notes as Markdown, the attachments, and an index");
+
+    // The menu of a note (F080): a right click opens it; pin, archive, trash, and put back. Search
+    // does not find an archived note; the Archive view shows it.
+    {
+      const okapi = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Okapi notes\nan okapi in the forest");
+        await chaoz.refresh();
+        return id;
+      });
+      const row = page.locator(`#note-${okapi}`);
+      const menu = async (title) => {
+        await row.click({ button: "right" });
+        await page.locator(".context button", { hasText: title }).click();
+        await page.waitForFunction(() => !document.querySelector(".context"));
+      };
+      await menu("Pin Note");
+      await page.waitForFunction(() => chaoz.rows()[0] === "Okapi notes");
+      await row.click({ button: "right" });
+      assert.deepEqual(await page.locator(".context button").allTextContents(), ["Unpin Note", "Archive Note", "Export as Markdown", "Export as OPML", "Move Note to Trash"]);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector(".context"));
+      await menu("Archive Note");
+      await page.waitForFunction(() => !chaoz.rows().includes("Okapi notes"));
+      const search = page.locator(".list input[type=search]");
+      await search.fill("okapi");
+      await page.waitForFunction(() => document.querySelector(".list .none") && chaoz.count() === 0);
+      await search.fill("");
+      await page.locator(".sidebar button", { hasText: "Archive" }).click();
+      await page.waitForFunction(() => chaoz.rows().includes("Okapi notes"));
+      await menu("Move Out of the Archive");
+      await page.waitForFunction(() => !chaoz.rows().includes("Okapi notes"));
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+      await page.waitForFunction(() => chaoz.rows().includes("Okapi notes"));
+      await menu("Move Note to Trash");
+      await page.waitForFunction(() => !chaoz.rows().includes("Okapi notes"));
+      await page.locator(".sidebar button", { hasText: "Trash" }).click();
+      await page.waitForFunction(() => chaoz.rows().includes("Okapi notes"));
+      await menu("Put Back");
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+      await page.waitForFunction(() => chaoz.rows().includes("Okapi notes"));
+      await page.evaluate(async (id) => {
+        await chaoz.call("setPinned", id, false);
+        await chaoz.call("trash", id);
+        await chaoz.refresh();
+      }, okapi);
+      await page.waitForFunction(() => !chaoz.rows().includes("Okapi notes"));
+    }
+    step("a right click on a note opens its menu: pin, archive, trash, and put back; search does not find an archived note");
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
 

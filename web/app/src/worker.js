@@ -12,7 +12,7 @@ const STORE = "notes.db";
 // The list needs the title and two lines of each note, not a text of 100,000 words.
 const HEAD = 2000;
 
-const toRow = (r) => ({ id: r.id, title: title(r.text), detail: preview(r.text), images: imageHashes(r.text), changed: r.changed, share: r.share ?? null });
+const toRow = (r) => ({ id: r.id, title: title(r.text), detail: preview(r.text), images: imageHashes(r.text), changed: r.changed, share: r.share ?? null, pinned: !!r.pinned, archived: !!r.archived });
 
 const api = {
   notes({ filter = "all", tag = "", since = 0, limit = 500 }) {
@@ -40,6 +40,9 @@ const api = {
   },
   attachment: (hash) => core.attachment(hash),
   trash: (id) => core.trash(id),
+  putBack: (id) => core.put_back(id),
+  setPinned: (id, on) => core.set_pinned(id, on),
+  setArchived: (id, on) => core.set_archived(id, on),
   /// The outline of a note (F058) as JSON: [id, parent, text, state], the note first.
   outline: (id) => core.outline(id),
   /// The steps of one command of the outline, in one batch. Gives the ids of the new items.
@@ -121,7 +124,7 @@ try {
 
 let queue = Promise.resolve();
 // The calls that change the store on this device.
-const LOCAL = new Set(["create", "attach", "save", "setText", "trash", "outlineEdit"]);
+const LOCAL = new Set(["create", "attach", "save", "setText", "trash", "putBack", "setPinned", "setArchived", "outlineEdit"]);
 
 // The index work of the core waits until the user pauses for two seconds (ADR-013).
 let resting = 0;

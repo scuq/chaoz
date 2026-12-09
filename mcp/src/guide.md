@@ -65,7 +65,7 @@ first change.
   checklist. The apps show its done items under the open ones. Make each item a task: in
   `outline`, write each line as `- [ ] text`. To tick an item, use `check_item`; do not move it.
 - **Views**: Todo shows each note with an open task (a `- [ ]` line or an open task item).
-  Today shows the notes that changed today. Pinned and Archived are set by the user only.
+  Today shows the notes that changed today. Pinned and Archived are set by the user only. search does not find an archived note.
 - **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.
   `get_image` gives an image up to 8 MB. You cannot add an attachment. Keep these lines when
   you replace a text.

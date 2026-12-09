@@ -3,7 +3,7 @@ import ChaozCore
 
 /// The sidebar: a search field over the list of notes. An empty search shows the newest notes.
 @MainActor
-final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     struct Row {
         let id: String
         let title: String
@@ -74,6 +74,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
+        table.menu = contextMenu()
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -144,6 +145,42 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !updating, table.selectedRow >= 0 else { return }
         onSelect?(ids[table.selectedRow])
+    }
+
+    /// The menu of a right click on a note (F080). The click opens the note first, so that the
+    /// commands of the app, which act on the open note, act on it.
+    private func contextMenu() -> NSMenu {
+        let m = NSMenu()
+        m.delegate = self
+        let items: [(String, Selector)] = [
+            ("Pin Note", #selector(AppDelegate.togglePinned(_:))),
+            ("Archive Note", #selector(AppDelegate.toggleArchived(_:))),
+            ("-", #selector(AppDelegate.togglePinned(_:))),
+            ("Share…", #selector(AppDelegate.shareNote(_:))),
+            ("Export as Markdown…", #selector(AppDelegate.exportMarkdown(_:))),
+            ("Export as OPML…", #selector(AppDelegate.exportOPML(_:))),
+            ("-", #selector(AppDelegate.togglePinned(_:))),
+            ("Move Note to Trash", #selector(AppDelegate.deleteNote(_:))),
+            ("Put Back", #selector(AppDelegate.putBack(_:))),
+        ]
+        for (title, action) in items {
+            m.addItem(title == "-" ? .separator() : NSMenuItem(title: title, action: action, keyEquivalent: ""))
+        }
+        return m
+    }
+
+    /// The titles of the menu of a note, "-" for a line.
+    var contextMenuTitles: [String] { table.menu?.items.map { $0.isSeparatorItem ? "-" : $0.title } ?? [] }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let row = table.clickedRow
+        guard row >= 0, row < ids.count else { return }
+        if table.selectedRow != row {
+            updating = true
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            updating = false
+            onSelect?(ids[row])
+        }
     }
 
     @objc private func clicked() {

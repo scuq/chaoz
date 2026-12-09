@@ -6,7 +6,7 @@
 
   /// `ids` are the notes of the view, and `rowMap` has the rows that the page got so far.
   /// `found` is the list of a search, or null. `onneed(from, to)` asks for the rows of a range.
-  let { ids, rowMap, found, query, selected, onselect, onneed, onsearch, onmenu, oncreate } = $props();
+  let { ids, rowMap, found, query, selected, onselect, onneed, onsearch, onmenu, oncreate, oncontext = () => {} } = $props();
 
   // Each row has this height, so that the place of a row needs no measure.
   const ROW = 92;
@@ -108,7 +108,7 @@
     >
       {#each rows as { id, row } (id)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <li id="note-{id}" role="option" aria-selected={id === selected} class:selected={id === selected} onclick={() => onselect(id)}>
+        <li id="note-{id}" role="option" aria-selected={id === selected} class:selected={id === selected} onclick={() => onselect(id)} oncontextmenu={(e) => (e.preventDefault(), oncontext(id, e.clientX, e.clientY))}>
           {#if row}
             <div class="words">
               <strong>{row.title}</strong>
