@@ -9,6 +9,7 @@ files: [server/src/web.rs, server/src/mcp.rs, mcp/src/lib.rs]
 ---
 
 ## Goal
+An MCP client such as ChatGPT shows the chaoz icon next to the connector, not a broken image.
 
 ## Requirements
 
