@@ -1,6 +1,6 @@
 [package]
 name = "chaoz-server"
-version = "0.3.4"
+version = "0.3.5"
 edition.workspace = true
 license.workspace = true
 description = "The server of chaoz: sync, sharing, and MCP endpoints for many users."
