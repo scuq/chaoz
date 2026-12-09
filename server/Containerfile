@@ -34,6 +34,8 @@ COPY server server
 COPY sync sync
 COPY mcp mcp
 COPY --from=web /src/web/app/dist web/app/dist
+# The icons that the server serves (F082): include_bytes! in server/src/web.rs.
+COPY web/app/public web/app/public
 # A release has the web client: with no dist the build fails.
 ENV CHAOZ_WEB_CLIENT=required
 RUN cargo build --release --locked -p chaoz-server \
