@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import ChaozCore
 import ChaozEditor
 
@@ -592,6 +593,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             self?.editor.export(rows, as: ext) { text in try? text?.write(to: url, atomically: true, encoding: .utf8) }
+        }
+    }
+
+    /// Back Up All Notes (F079): all notes that are not in the trash, the archive, and their
+    /// attachments as one zip file that the user picks. The core writes it in the background.
+    @objc func backUpAllNotes(_ sender: Any?) {
+        saveChanges()
+        queue.sync {}
+        let panel = NSSavePanel()
+        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
+        panel.nameFieldStringValue = "chaoz-backup-\(day).zip"
+        panel.allowedContentTypes = [.zip]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self, let store = self.store else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try store.backup(path: url.path) }
+                DispatchQueue.main.async { self.backupDone(result, url) }
+            }
+        }
+    }
+
+    private func backupDone(_ result: Result<BackupInfo, Error>, _ url: URL) {
+        let alert = NSAlert()
+        switch result {
+        case .success(let b):
+            alert.messageText = "Backup Complete"
+            let size = ByteCountFormatter.string(fromByteCount: Int64(b.bytes), countStyle: .file)
+            var info = "\(b.notes) notes and \(b.attachments) attachments, \(size), in \(url.lastPathComponent)."
+            if b.missing > 0 { info += " \(b.missing) attachments are not on this Mac yet and are not in the backup." }
+            alert.informativeText = info
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Show in Finder")
+        case .failure(let e):
+            alert.alertStyle = .warning
+            alert.messageText = "The backup failed"
+            alert.informativeText = "\(e)"
+        }
+        alert.beginSheetModal(for: window) { r in
+            if r == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
     }
 

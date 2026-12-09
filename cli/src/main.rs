@@ -70,6 +70,11 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
     },
+    /// Back up all notes and their attachments as one zip file, as the apps do (F079).
+    Backup {
+        /// The zip file to write.
+        file: PathBuf,
+    },
     /// Sign in to a server through the browser. Then `sync` sends and gets the notes.
     Login {
         /// The address of the server, for example notes.cyberdyne.example.
@@ -323,6 +328,19 @@ fn run(cli: &Cli) -> Res<()> {
             }
         }
         Command::Login { .. } | Command::Logout { .. } | Command::Sync { .. } | Command::Mcp { .. } => unreachable!("handled before"),
+        Command::Backup { file } => {
+            let mut out = std::io::BufWriter::new(std::fs::File::create(file)?);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+            let b = s.backup(&mut out, now, &mut |h| s.attachment_bytes(h))?;
+            if cli.json {
+                println!("{}", json!({ "path": file.to_string_lossy(), "notes": b.notes, "attachments": b.attachments, "missing": b.missing, "bytes": b.bytes }));
+            } else {
+                println!("{}: {} notes, {} attachments, {} bytes", file.display(), b.notes, b.attachments, b.bytes);
+                if b.missing > 0 {
+                    println!("{} attachments are not on this device and are not in the backup", b.missing);
+                }
+            }
+        }
         Command::Export { id: of, dir } => {
             let roots = match of {
                 Some(i) => vec![id(i)?],

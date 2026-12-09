@@ -62,3 +62,21 @@ func tempStore() throws -> (ChaozStore, URL) {
     #expect(db == StoreLocation.realHome().path + "/Library/Application Support/chaoz/chaoz.db")
     #expect(!db.contains("/Library/Containers/"), "not in the container of the app")
 }
+
+@Test func backUpAllNotesWritesOneZip() throws {
+    let (store, dir) = try tempStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let png = Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: 7, count: 40))
+    let a = try store.putAttachment(data: png)
+    _ = try store.create(position: .lastIn(parent: rootId()), text: "Trip\n![map](att:\(a.hash))")
+    _ = try store.create(position: .lastIn(parent: rootId()), text: "Plan #work")
+    let zip = dir.appendingPathComponent("backup.zip")
+    let b = try store.backup(path: zip.path)
+    #expect(b.notes == 2 && b.attachments == 1 && b.missing == 0)
+    let bytes = try Data(contentsOf: zip)
+    #expect(UInt64(bytes.count) == b.bytes)
+    #expect(bytes.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]))
+    #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("backup.zip.part").path))
+    let text = String(decoding: bytes, as: UTF8.self)
+    #expect(text.contains("attachments/\(a.hash).png") && text.contains("chaoz-backup.json"))
+}

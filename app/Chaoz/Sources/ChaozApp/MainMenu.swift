@@ -34,6 +34,7 @@ enum MainMenu {
         // F017: the note with its outline, for other apps.
         file.addItem(withTitle: "Export as Markdown…", action: #selector(AppDelegate.exportMarkdown(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Export as OPML…", action: #selector(AppDelegate.exportOPML(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Back Up All Notes…", action: #selector(AppDelegate.backUpAllNotes(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(file, to: main)

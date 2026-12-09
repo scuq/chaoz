@@ -24,3 +24,4 @@ uuid = { version = "1", features = ["v7"] }
 [dev-dependencies]
 rand = "0.9"
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }

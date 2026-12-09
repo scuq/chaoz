@@ -6,7 +6,7 @@
   import { saver } from "./lib/saver.js";
   import { Outline } from "./lib/outline.js";
   import { outlineCommands } from "./lib/outlinekeys.js";
-  import { markdown, opml, fileName, download } from "./lib/export.js";
+  import { markdown, opml, fileName, download, backupAll } from "./lib/export.js";
   import { measureKeys } from "./lib/editor.js";
   import { beginSignIn, finishSignIn, signInAnswer } from "./lib/account.js";
   import Account from "./Account.svelte";
@@ -305,6 +305,7 @@
     { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
     { title: "Settings", key: key(","), code: "Comma", run: () => (dialog = "settings") },
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
+    { title: "Back up all notes", run: () => backupAll(call).then((m) => (notice = m), (e) => (notice = `The backup failed: ${e.message ?? e}`)) },
     ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }] : []),
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
     // key of the page; the others are keys of the outline.

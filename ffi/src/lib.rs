@@ -190,6 +190,16 @@ pub struct TagCount {
     pub notes: u32,
 }
 
+/// What a backup holds (F079).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupInfo {
+    pub notes: u64,
+    pub attachments: u64,
+    /// Attachments that the notes refer to, with no bytes on this device.
+    pub missing: u64,
+    pub bytes: u64,
+}
+
 /// The fields of a note that are on or off.
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 pub struct NoteFlags {
@@ -696,6 +706,31 @@ impl ChaozStore {
     /// The file of an attachment, if this device has it.
     pub fn attachment_path(&self, hash: String) -> Option<String> {
         self.lock().attachment_path(&hash).map(|p| p.to_string_lossy().to_string())
+    }
+
+    /// Writes a backup of all notes and their attachments as a zip file to `path` (F079). The
+    /// file appears only when it is complete.
+    pub fn backup(&self, path: String) -> Result<BackupInfo> {
+        let path = std::path::PathBuf::from(path);
+        let part = path.with_extension("zip.part");
+        let io = |e: std::io::Error| ChaozError::from(core::Error::Text(format!("backup: {e}")));
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&part).map_err(io)?);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let done = {
+            let s = self.lock();
+            s.backup(&mut file, now, &mut |h| s.attachment_bytes(h))
+        };
+        drop(file);
+        match done {
+            Ok(b) => {
+                std::fs::rename(&part, &path).map_err(io)?;
+                Ok(BackupInfo { notes: b.notes as u64, attachments: b.attachments as u64, missing: b.missing as u64, bytes: b.bytes })
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                Err(e.into())
+            }
+        }
     }
 
     /// The hashes of the attachments of a note and its items.

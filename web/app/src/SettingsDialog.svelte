@@ -3,6 +3,7 @@
   // and the AI endpoints of the user on the server (ADR-030). Each change applies at once.
   import { onMount } from "svelte";
   import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
+  import { backupAll } from "./lib/export.js";
   import { scopeText, rightsText, endpointSpec, callLine, endOfDay } from "./lib/endpoints.js";
 
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
@@ -160,6 +161,14 @@
       <span class="label">Markdown</span>
       <label class="check"><input type="checkbox" checked={hide} onchange={onhide} /> Hide outside the line of the cursor</label>
       <span></span>
+    </div>
+  </section>
+
+  <h3>Backup</h3>
+  <section aria-label="Backup">
+    <div class="row">
+      <button onclick={() => backupAll(call).then((m) => (message = m), (e) => (message = `The backup failed: ${e.message ?? e}`))}>Back Up All Notes</button>
+      <span class="hint">A zip file with each note as Markdown, the archive, and the attachments.</span>
     </div>
   </section>
 

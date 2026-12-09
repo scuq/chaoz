@@ -11,6 +11,7 @@
 //! - A version is the content of one note at one point. A restore makes new changes (F034).
 
 mod attach;
+mod backup;
 mod batch;
 mod chunks;
 mod error;
@@ -27,6 +28,7 @@ mod store;
 mod version;
 mod wire;
 
+pub use backup::BackupSummary;
 pub use attach::{ATTACHMENT_SCHEME, Attachment, AttachmentFiles, DirectoryFiles, attachment_refs, sniff_mime, valid_attachment_hash};
 pub use batch::{Batch, ImportReport, Source, StateOp, TakeBack, TextOp};
 pub use error::{Error, Result};

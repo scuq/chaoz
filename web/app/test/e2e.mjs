@@ -890,6 +890,23 @@ for (const name of names) {
     assert.equal(opmlName, "Week.opml");
     assert.ok(opmlText.includes('    <outline text="Week">\n      <outline text="Monday">\n        <outline text="gym" _status="checked"/>'), opmlText);
     step("in the outline Cmd+C copies the items as Markdown, Cmd+V pastes lines as items with their levels and tasks, and the palette exports Markdown and OPML");
+    // Back up all notes (F079): one zip with each note as Markdown, the attachments, and the index.
+    {
+      const got = page.waitForEvent("download");
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.keyboard.type("Back up all notes");
+      await page.keyboard.press("Enter");
+      const d = await got;
+      const zip = fs.readFileSync(await d.path());
+      assert.match(d.suggestedFilename(), /^chaoz-backup-\d{4}-\d{2}-\d{2}\.zip$/);
+      assert.equal(zip.readUInt32LE(0), 0x04034b50);
+      const text = zip.toString("latin1");
+      assert.ok(text.includes("notes/week-") && text.includes("chaoz-backup.json") && /attachments\/[0-9a-f]{64}\.png/.test(text), "the backup lacks a note, the index, or an image");
+      assert.ok(text.includes("Week\n\n- Monday\n  - [x] gym"), "the outline is not Markdown in the backup");
+      await page.waitForFunction(() => /Backed up \d+ notes and [1-9]\d* attachments\./.test(document.querySelector(".notice")?.textContent ?? ""));
+      await page.locator(".notice button").click();
+    }
+    step("the palette backs up all notes as one zip with the notes as Markdown, the attachments, and an index");
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
 

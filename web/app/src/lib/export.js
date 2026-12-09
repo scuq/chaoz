@@ -59,6 +59,16 @@ function outline(n, level) {
 /// The file name of an export: the title of the note, with no slash.
 export const fileName = (text, ext) => `${title(strip(text)).replace(/[/\\:]/g, "-")}.${ext}`;
 
+/// Back up all notes (F079): the worker makes the zip of all notes and their attachments, and the
+/// browser downloads it. Gives a sentence for the user.
+export async function backupAll(call, now = new Date()) {
+  const b = await call("backup");
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  download(`chaoz-backup-${day}.zip`, b.zip, "application/zip");
+  const missing = b.missing ? ` ${b.missing} attachments are not on this device yet and are not in the backup.` : "";
+  return `Backed up ${b.notes} notes and ${b.attachments} attachments.${missing}`;
+}
+
 /// Gives the text to the browser as a download.
 export function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));

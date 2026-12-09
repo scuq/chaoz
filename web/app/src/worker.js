@@ -88,6 +88,16 @@ const api = {
     rest();
   },
   tags: () => core.tags(),
+  // Back up all notes (F079): the core writes the zip with the files of the attachments.
+  async backup() {
+    const hashes = [];
+    const bytes = [];
+    for (const h of core.backup_attachments()) {
+      const b = await files.read(h);
+      if (b) (hashes.push(h), bytes.push(b));
+    }
+    return core.backup(hashes, bytes, Date.now());
+  },
   text: (id) => core.text(id),
   create: (text) => core.create(text),
 };

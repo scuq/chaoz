@@ -227,6 +227,23 @@ over them; Focus on the Parent (⇧←) goes back one level. The depth keys 1–
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.
 
+### Backup
+
+File › Back Up All Notes writes one zip file with all your notes. In the web client, use
+Settings › Back Up All Notes or the palette command "Back up all notes": the browser downloads the
+file. The zip holds:
+
+- `notes/`: each note as a Markdown file. An outline is a nested list, with `[ ]` and `[x]` for
+  tasks.
+- `archive/`: the archived notes, in the same form.
+- `attachments/`: the images and files of the notes. The links in the notes point to them, so
+  other Markdown apps show the images.
+- `chaoz-backup.json`: the id, title, tags, pinned and archived flags, and times of each note.
+
+The trash is not in the backup. An attachment that is not on this device yet, for example one that
+is still syncing, is not in the zip; the app tells you how many are missing. The app cannot read a
+backup back in yet.
+
 ## Command-line tool
 
 `chaoz` reads and changes the same store as the app.
@@ -239,6 +256,7 @@ chaoz list                      # the top-level items; `--recent 20`, `--trash`
 chaoz show ID
 chaoz search oat milk
 chaoz export --dir notes/       # one Markdown file for each top-level item
+chaoz backup notes.zip          # all notes and attachments in one zip, as the apps make it
 chaoz mcp                       # the tools for an AI agent on this Mac, over stdio
 ```
 

@@ -291,6 +291,28 @@ pub fn attach(bytes: &[u8]) -> Result<Object, JsValue> {
     })
 }
 
+/// The hashes of the attachments that a backup of all notes holds (F079).
+#[wasm_bindgen]
+pub fn backup_attachments() -> Result<Vec<String>, JsValue> {
+    with_store(|s| s.backup_attachments())
+}
+
+/// A backup of all notes as a zip file (F079): an object with `zip` (the bytes), `notes`,
+/// `attachments`, and `missing`. `hashes` and `bytes` are the attachments that the worker found;
+/// the others are missing.
+#[wasm_bindgen]
+pub fn backup(hashes: Vec<String>, bytes: Vec<Uint8Array>, now_ms: f64) -> Result<Object, JsValue> {
+    let mut found: std::collections::HashMap<String, Uint8Array> = hashes.into_iter().zip(bytes).collect();
+    let mut out = Vec::new();
+    let b = with_store(|s| s.backup(&mut out, now_ms as u64, &mut |h| Ok(found.remove(h).map(|a| a.to_vec()))))?;
+    let o = Object::new();
+    Reflect::set(&o, &"zip".into(), &Uint8Array::from(out.as_slice()))?;
+    set(&o, "notes", b.notes as f64);
+    set(&o, "attachments", b.attachments as f64);
+    set(&o, "missing", b.missing as f64);
+    Ok(o)
+}
+
 /// The new attachments with no file yet: an array of [hash, bytes]. The core forgets them.
 #[wasm_bindgen]
 pub fn take_staged() -> Array {
