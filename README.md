@@ -313,7 +313,7 @@ A new endpoint can only read. Copy Address copies the address for the connector 
 New Token makes a long token for an agent that cannot sign in with OAuth.
 The check box On turns an endpoint off at once, and Show Log lists each call of the agent.
 Select an endpoint to change its name, scope, rights, and end date, then click Save Changes. The address, the token, and the connections of the agent stay. New empties the form (F083).
-Mark tag gives a tag, for example `ai-assisted`, that the server adds to each note that the agent creates or changes, in the same version as the change. It can be the tag of the scope or another tag. Leave it empty for no tag.
+Mark tag gives a tag, for example `ai-assisted`, that the server adds to the tag line of each note that the agent creates or changes, in the same version as the change. The note shows it as a badge under its title, as + Tag adds it (F084). It can be the tag of the scope or another tag. Leave it empty for no tag.
 The web client has the same endpoints under Settings › AI Endpoints (Alt+,), and also Stop Token, which stops the long token (F064). Edit loads an endpoint into the form.
 The account page of the server, `/account`, lists the devices and agents, revokes one, and shows from where each connected in the last 30 days.
 Each change of an agent is a version, so History takes it back.

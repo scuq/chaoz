@@ -71,6 +71,42 @@ pub fn spans(text: &str) -> Vec<Span> {
     out
 }
 
+/// True for a line that has one or more tags and nothing else: the tag line of a note when it is
+/// the second line (F075, web/app/src/lib/tagline.js).
+pub fn is_tag_line(line: &str) -> bool {
+    let mut words = line.split_whitespace().peekable();
+    words.peek().is_some() && words.all(|w| w.strip_prefix('#').and_then(|r| r.chars().next()).is_some_and(char::is_alphanumeric))
+}
+
+/// The text with `tag` on the tag line of the note, or on a new tag line under the title, as
+/// + Tag adds it (F075, F084). None if the title line or the tag line has the tag (case ignored).
+pub fn add_to_tag_line(text: &str, tag: &str) -> Option<String> {
+    let (title, rest) = text.split_once('\n').map_or((text, None), |(t, r)| (t, Some(r)));
+    let second = rest.map(|r| r.split_once('\n').map_or(r, |(l, _)| l));
+    let line = second.filter(|l| is_tag_line(l));
+    let has = |l: &str| tags(l).iter().any(|t| t.eq_ignore_ascii_case(tag));
+    if has(title) || line.is_some_and(has) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + tag.len() + 2);
+    match line {
+        Some(l) => {
+            let end = title.len() + 1 + l.trim_end().len();
+            out.push_str(&text[..end]);
+            out.push_str(" #");
+            out.push_str(tag);
+            out.push_str(&text[end..]);
+        }
+        None => {
+            out.push_str(title);
+            out.push_str("\n#");
+            out.push_str(tag);
+            out.push_str(&text[title.len()..]);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +227,18 @@ mod tag_tests {
         assert!(has_open_task("> 1. [ ] quoted"));
         assert!(!has_open_task("- [x] done\n```\n- [ ] in code\n```"));
         assert!(!has_open_task("[ ] no list mark"));
+    }
+
+    #[test]
+    fn a_tag_goes_on_the_tag_line_under_the_title() {
+        assert_eq!(add_to_tag_line("Title", "ai").as_deref(), Some("Title\n#ai"));
+        assert_eq!(add_to_tag_line("Title\n\nbody", "ai").as_deref(), Some("Title\n#ai\n\nbody"));
+        assert_eq!(add_to_tag_line("Title\n#list #scifi \nbody", "ai").as_deref(), Some("Title\n#list #scifi #ai \nbody"));
+        assert_eq!(add_to_tag_line("Title\n#list #AI", "ai"), None);
+        assert_eq!(add_to_tag_line("Plan #work\n\nship", "work"), None);
+        // A body with the tag does not count: the tag line shows the tags of the note.
+        assert_eq!(add_to_tag_line("Title\nsome #ai text", "ai").as_deref(), Some("Title\n#ai\nsome #ai text"));
+        assert_eq!(add_to_tag_line("", "ai").as_deref(), Some("\n#ai"));
+        assert!(is_tag_line(" #a #b/c ") && !is_tag_line("") && !is_tag_line("#a b") && !is_tag_line("# heading"));
     }
 }

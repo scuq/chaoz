@@ -308,19 +308,19 @@ async fn a_changed_endpoint_keeps_its_address_and_marks_each_note_of_its_agent()
     assert_eq!((status, out["result"]["isError"].as_bool()), (200, Some(false)), "{out}");
     let created = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": created }))).await;
-    assert_eq!(out["result"]["structuredContent"]["text"], "Notes of the call\n#work\n#ai-assisted", "{out}");
+    assert_eq!(out["result"]["structuredContent"]["text"], "Notes of the call\n#work #ai-assisted", "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_versions", json!({ "note": created }))).await;
     assert_eq!(out["result"]["structuredContent"]["versions"].as_array().unwrap().len(), 1, "{out}");
 
-    // A change gets the mark in the same version, also when the new text of the agent leaves it out.
+    // A change gets the mark on the tag line (F084) in the same version, also when the new text of the agent leaves it out.
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work\n\nship it today" }))).await;
     assert_eq!(out["result"]["isError"], false, "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": plan.to_string() }))).await;
-    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n\nship it today\n#ai-assisted", "{out}");
+    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n#ai-assisted\n\nship it today", "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work\n\nshipped" }))).await;
     assert_eq!(out["result"]["isError"], false, "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": plan.to_string() }))).await;
-    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n\nshipped\n#ai-assisted", "{out}");
+    assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n#ai-assisted\n\nshipped", "{out}");
     // A note that has the mark keeps its text as the agent wrote it.
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work #ai-assisted\n\ndone" }))).await;
     assert_eq!(out["result"]["isError"], false, "{out}");

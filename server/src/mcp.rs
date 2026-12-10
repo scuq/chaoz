@@ -861,14 +861,13 @@ impl Backend for ServerBackend {
     }
 }
 
-/// Puts `#tag` at the end of the text of the note, unless the note or an item below it has it.
+/// Puts `#tag` on the tag line of the note, where the clients show it as a badge (F084).
 fn add_tag(s: &mut chaoz_core::Store, note: ItemId, tag: &str) -> chaoz_core::Result<()> {
-    if s.note_has_tag(note, tag)? {
-        return Ok(());
-    }
     let text = s.get(note)?.text;
-    let sep = if text.ends_with('\n') || text.is_empty() { "" } else { "\n" };
-    s.save_text(note, chaoz_core::TextChange::Replace(&format!("{text}{sep}#{tag}")))
+    match chaoz_core::markdown::add_to_tag_line(&text, tag) {
+        Some(t) => s.save_text(note, chaoz_core::TextChange::Replace(&t)),
+        None => Ok(()),
+    }
 }
 
 fn title(text: &str) -> String {

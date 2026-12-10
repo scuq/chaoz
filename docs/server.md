@@ -287,7 +287,7 @@ An endpoint has these properties:
 - The rights: read, change notes, and create notes. A new endpoint can only read.
 - An end date, or none.
 - A switch that turns the endpoint off at once.
-- A mark tag, or none. The server adds it to each note that the agent creates or changes, in the same version as the change (F083).
+- A mark tag, or none. The server adds it to the tag line of each note that the agent creates or changes, in the same version as the change (F083, F084). The tag of a scope `tag` goes on the tag line of a new note too.
 
 The user can change each property later. The address, the long token, and the OAuth connections stay.
 
