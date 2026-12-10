@@ -996,7 +996,95 @@
     return out;
   });
 
+  // ---------- find in the note (F085) ----------
+
+  /// The find bar: the text to find, its matches in the order of the outline, and the current
+  /// match. Null when the bar is closed.
+  let finder = $state.raw(null);
+  let findInput = $state(null);
+  let found = $derived(new Set(finder?.matches.map((m) => m.node) ?? []));
+  let currentFound = $derived(finder?.matches[finder.index]?.node ?? null);
+
+  /// Each match of `query` in the title and the items, case ignored: { node, at, length }, with
+  /// `at` in UTF-16 units of the text of the item. Done items that hide do not count.
+  function matchesOf(query) {
+    const q = query.toLowerCase();
+    const out = [];
+    if (!q) return out;
+    const visit = (n) => {
+      if (n !== model.note && hidesDone && n.state === "done") return;
+      const t = n.text.toLowerCase();
+      for (let at = t.indexOf(q); at >= 0; at = t.indexOf(q, at + q.length)) out.push({ node: n, at, length: q.length });
+      n.children.forEach(visit);
+    };
+    visit(model.note);
+    return out;
+  }
+
+  /// The match `i` shows and its row is selected. The focus stays in the find bar.
+  function goToMatch(i) {
+    const m = finder.matches[i];
+    finder = { ...finder, index: i };
+    if (!m) return;
+    if (m.node !== model.note) uncover(m.node);
+    editing = null;
+    pick([m.node]);
+    lead = anchor = m.node;
+    reveal(rowOf(m.node));
+  }
+
+  function setQuery(query) {
+    finder = { query, matches: matchesOf(query), index: 0 };
+    if (finder.matches.length) goToMatch(0);
+  }
+
+  /// The next (1) or the previous (-1) match. The matches come again: the outline can have changed.
+  function stepMatch(d) {
+    if (!finder) return;
+    const matches = matchesOf(finder.query);
+    if (!matches.length) return (finder = { ...finder, matches, index: 0 });
+    const index = finder.matches.length === matches.length ? finder.index : Math.min(finder.index, matches.length - 1);
+    finder = { ...finder, matches, index };
+    goToMatch((index + d + matches.length) % matches.length);
+  }
+
+  /// Closes the find bar. With `editMatch`, the row of the current match goes into the edit with
+  /// the match selected; else the outline takes the focus.
+  function closeFind(editMatch) {
+    const m = finder?.matches[finder.index];
+    finder = null;
+    if (editMatch && m && rowOf(m.node) >= 0) {
+      if (readOnly || m.node === model.note) navigate(m.node);
+      else edit(m.node, { at: m.at, length: m.length });
+    } else scroller?.focus({ preventScroll: true });
+  }
+
+  function findKey(e) {
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      stepMatch(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeFind(true);
+    }
+  }
+
   // ---------- for the caller ----------
+
+  /// Find in the note: "show" opens the find bar with the selected text of the row in the edit,
+  /// "next" and "previous" go to a match, "close" closes the bar.
+  export async function find(action = "show") {
+    if (action === "close") return closeFind(false);
+    if (finder && (action === "next" || action === "previous")) return stepMatch(action === "next" ? 1 : -1);
+    const st = editor?.view.state;
+    const chosen = st ? st.sliceDoc(st.selection.main.from, st.selection.main.to) : "";
+    const query = chosen && !chosen.includes("\n") ? chosen : (finder?.query ?? "");
+    finder = { query, matches: matchesOf(query), index: 0 };
+    await tick();
+    findInput?.focus();
+    findInput?.select();
+  }
 
   /// The command mode with the first item selected, or the title row if there are no items.
   export function focus() {
@@ -1125,6 +1213,15 @@
       {/each}
     </nav>
   {/if}
+  {#if finder}
+    <div class="findbar" role="search" aria-label="Find in the note">
+      <input bind:this={findInput} type="search" placeholder="Find in the note" aria-label="Find in the note" autocomplete="off" spellcheck="false" value={finder.query} oninput={(e) => setQuery(e.currentTarget.value)} onkeydown={findKey} />
+      <span class="count" role="status">{finder.query ? (finder.matches.length ? `${finder.index + 1} of ${finder.matches.length}` : "No match") : ""}</span>
+      <button title="Previous match (Shift+Return)" onclick={() => stepMatch(-1)}>Previous</button>
+      <button title="Next match (Return)" onclick={() => stepMatch(1)}>Next</button>
+      <button title="Close (Escape edits the match)" onclick={() => closeFind(false)}>Done</button>
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="outline"
@@ -1146,6 +1243,8 @@
           class="orow"
           class:title={i === 0}
           class:selected={picked.has(n)}
+          class:found={found.has(n)}
+          class:current={currentFound === n}
           class:done={v >= 0 && n.state === "done"}
           data-i={i}
           role="treeitem"
@@ -1348,6 +1447,38 @@
 
   .outline:focus .orow.selected {
     box-shadow: inset 3px 0 0 var(--blood-red);
+  }
+
+  /* Find in the note (F085): each row with a match, and the row of the current match. */
+  .orow.found {
+    background: color-mix(in srgb, var(--blood-red) 10%, transparent);
+  }
+
+  .orow.found.current {
+    background: color-mix(in srgb, var(--blood-red) 24%, transparent);
+  }
+
+  .findbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: var(--outline-width, 44em);
+    width: 100%;
+    margin: 0 auto;
+    padding: 6px 24px;
+    font-size: 13px;
+  }
+
+  .findbar input {
+    flex: 1;
+    min-width: 8em;
+  }
+
+  .findbar .count {
+    color: var(--secondary-text);
+    font: 11px var(--mono);
+    min-width: 6em;
   }
 
   .orow.done .text {

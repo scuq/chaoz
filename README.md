@@ -228,6 +228,11 @@ over them; Focus on the Parent (⇧←) goes back one level. The depth keys 1–
 
 Command-K opens the palette: type to find a note, or `>` and a word to find a command.
 Each command of the menus is in the palette with its key.
+Edit › Find in Note (Command-F) finds a word in the open note (F085). In a text note, Return goes to
+the next match and Escape closes the panel. In an outline, a find bar shows over the items: Return
+and Shift-Return go to the next and the previous match, also in a collapsed branch, and Escape
+closes the bar and edits the item of the match with the match selected. The web client has the
+same find on Cmd+F on a Mac and Ctrl+F on other systems, in place of the find of the browser.
 
 ### Backup
 

@@ -51,6 +51,18 @@ import Testing
         }
     }
 
+    /// Runs JavaScript in the page and waits for the result.
+    func js(_ e: WebEditor, _ body: String) -> Any? {
+        var out: Any?
+        var done = false
+        e.webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { r in
+            out = try? r.get()
+            done = true
+        }
+        _ = until { done }
+        return out
+    }
+
     /// The outline of the store as indented lines, as the snapshot of the page gives them.
     func lines(_ store: ChaozStore, _ note: String) throws -> [String] {
         let rows = try JSONSerialization.jsonObject(with: Data(try store.outlineJson(id: note).utf8)) as! [[String]]
@@ -104,6 +116,21 @@ import Testing
                 key(e, "\u{1b}", code: 53)
                 #expect(until { (try? self.lines(store, note))?.contains("gloves") == true })
                 print("outline: after add", (try? lines(store, note)) ?? [])
+                // F085: Find in Note opens the find bar of the outline, and Return goes to a match.
+                // The Escape above reaches the page later than the menu: the edit ends first.
+                #expect(until { (self.js(e, "return chaoz.outlineSnapshot().then((o) => o.editing === null)") as? Bool) == true })
+                let item = NSMenuItem(title: "Find in Note", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "f")
+                item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+                _ = h.window.firstResponder?.tryToPerform(#selector(NSTextView.performFindPanelAction(_:)), with: item)
+                #expect(until { (self.js(e, "return document.activeElement?.closest('.findbar') !== null") as? Bool) == true })
+                for ch in "wool" { key(e, String(ch)) }
+                #expect(until { (self.js(e, "return document.querySelector('.findbar .count')?.textContent") as? String) == "1 of 1" })
+                #expect(e.outlineSnapshot()?["selected"] as? [String] == ["wool"])
+                // Escape closes the bar, and the row of the match goes into the edit.
+                key(e, "\u{1b}", code: 53)
+                #expect(until { e.outlineSnapshot()?["editing"] as? String == "wool" })
+                key(e, "\u{1b}", code: 53)
+                #expect(until { (self.js(e, "return chaoz.outlineSnapshot().then((o) => o.editing === null)") as? Bool) == true })
                 // Back to the text editor.
                 e.closeOutline()
                 e.open("text", at: 0)

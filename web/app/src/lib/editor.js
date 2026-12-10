@@ -937,8 +937,10 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     tocFold,
     tocDecorations,
     history(),
-    // Find in the note (F066): the panel opens with `find`, not with a key of its own.
+    // Find in the note (F066): the panel opens with `find`, not with a key of its own. Escape in
+    // the panel closes it, and the cursor goes back to the text (F085).
     search({ top: true }),
+    keymap.of([{ key: "Escape", scope: "search-panel", run: (v) => (closeSearchPanel(v), v.focus(), true) }]),
     Prec.highest(keymap.of(keys)),
     commandKeys,
     hideCompartment.of(hideWith(hidden)),

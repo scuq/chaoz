@@ -349,6 +349,17 @@ for (const name of names) {
     assert.deepEqual([fresh.stored, fresh.shown], [typed, typed]);
     step("Alt+N makes a note, each key saves, and the list shows the new title");
 
+    // F085: Cmd+F or Ctrl+F opens the find panel of the editor, not the find of the browser.
+    await page.keyboard.press("ControlOrMeta+f");
+    const findField = page.locator(".cm-search input[main-field]");
+    await findField.waitFor();
+    await findField.pressSequentially("bold");
+    await findField.press("Enter");
+    assert.equal(await page.evaluate(() => { const s = chaoz.view().state; return s.sliceDoc(s.selection.main.from, s.selection.main.to); }), "bold");
+    await findField.press("Escape");
+    await page.locator(".cm-search").waitFor({ state: "detached" });
+    step("Cmd+F or Ctrl+F finds a word in a text note");
+
     const lineTexts = () => page.evaluate(() => [...chaoz.view().contentDOM.querySelectorAll(".cm-line")].map((l) => l.textContent));
     await page.keyboard.press("Alt+h");
     await page.waitForFunction(() => chaoz.view().contentDOM.querySelector(".cm-line").textContent === "Fresh note");
@@ -704,6 +715,28 @@ for (const name of names) {
     await page.keyboard.press("End");
     await page.keyboard.type(" socks");
     await keys("Escape");
+    // F085: Cmd+F or Ctrl+F finds in the items, also in a collapsed branch, and Escape edits the match.
+    await page.locator(".outline .fold").click();
+    assert.equal((await outline()).rows, 4);
+    await page.keyboard.press("ControlOrMeta+f");
+    const outlineFind = page.getByRole("searchbox", { name: "Find in the note" });
+    await outlineFind.waitFor();
+    await outlineFind.fill("SO");
+    assert.equal(await page.locator(".findbar .count").textContent(), "1 of 2");
+    assert.deepEqual((await outline()).selected, ["socks"]);
+    await outlineFind.press("Enter");
+    assert.equal(await page.locator(".findbar .count").textContent(), "2 of 2");
+    assert.deepEqual(await outline().then((o) => [o.selected, o.rows]), [["wool socks"], 5]);
+    assert.equal(await page.locator(".outline .orow.found").count(), 2);
+    await outlineFind.press("Enter");
+    assert.deepEqual((await outline()).selected, ["socks"]);
+    await outlineFind.press("Shift+Enter");
+    await outlineFind.press("Escape");
+    await page.waitForFunction(() => chaoz.outline().editing === "wool socks");
+    assert.equal(await page.evaluate(() => { const s = chaoz.view().state; return s.sliceDoc(s.selection.main.from, s.selection.main.to); }), "so");
+    assert.equal(await page.locator(".findbar").count(), 0);
+    await keys("Escape");
+    step("Cmd+F or Ctrl+F in an outline finds the items, opens a collapsed branch, and Escape edits the match");
     // The title row: its text is the first line of the note.
     await keys("Home", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "F2");
     assert.equal((await outline()).editing, "title");

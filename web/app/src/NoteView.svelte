@@ -1,7 +1,7 @@
 <script>
   // One note in the editor (F053), with the font and the line width of the editor of the app.
   import { untrack } from "svelte";
-  import { createEditor, runCommand } from "./lib/editor.js";
+  import { createEditor, runCommand, find as findIn } from "./lib/editor.js";
   import OutlineView from "./OutlineView.svelte";
 
   /// `note` is { id, text, at }, { id, outline } for a note with items (F058), or null. `remote` is { text } when the store got a different
@@ -69,6 +69,8 @@
   export const view = () => (note?.outline ? outlineView?.editorView() : editor?.view);
   /// Runs a command of the editor on the note that is open, or on the row in the edit.
   export const command = (name) => (note?.outline ? outlineView?.command(name) : editor && runCommand(editor.view, name));
+  /// Find in the note (F085): "show", "next", "previous", or "close", in the editor or the outline.
+  export const find = (action = "show") => (note?.outline ? outlineView?.find(action) : editor && findIn(editor.view, action));
   /// A new copy of the outline from the store: the outline keeps its state (F058).
   export const reloadOutline = (next) => outlineView?.reload(next);
   /// The outline that shows, or null.

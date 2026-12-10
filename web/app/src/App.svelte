@@ -340,6 +340,9 @@
     { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },
     { title: hide ? "Show the Markdown characters" : "Hide the Markdown characters", key: key("H"), code: "KeyH", run: toggleHide },
     { title: "Find a note or a command", key: cmd("K"), code: "KeyK", mod: "cmd", run: () => (palette = !palette) },
+    // Find in the note (F085): Cmd+F or Ctrl+F, in place of the find of the browser, which does
+    // not see the lines and rows that are not on the screen.
+    ...(note ? [{ title: "Find in the note", key: cmd("F"), code: "KeyF", mod: "cmd", run: () => noteView?.find("show") }] : []),
     { title: "Settings", key: key(","), code: "Comma", run: () => (dialog = "settings") },
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
     { title: "Back up all notes", run: () => backupAll(call).then((m) => (notice = m), (e) => (notice = `The backup failed: ${e.message ?? e}`)) },

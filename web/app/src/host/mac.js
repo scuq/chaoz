@@ -321,7 +321,8 @@ window.chaoz = {
   },
   /// Find in the note: "show", "next", "previous", or "close".
   async find(action) {
-    find(view(), action);
+    if (outlineView) await outlineView.find(action);
+    else find(view(), action);
     return state();
   },
   /// Attachments arrived: each image loads again.
