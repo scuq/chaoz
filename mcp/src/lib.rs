@@ -34,7 +34,7 @@ pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -231,7 +231,7 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": id, "parent": id, "after": id, "outline": { "type": "string" } }), &["note", "outline"]), false),
             tool("move_item", "Moves an item with its items in the same note: below a parent (the note by default), at the end or after an item.",
                  schema(json!({ "note": id, "item": id, "parent": id, "after": id }), &["note", "item"]), false),
-            tool("check_item", "Marks a task item done, or open again. A plain item becomes a task.",
+            tool("check_item", "Marks a task item done, or open again. A plain item becomes a task. To keep why the task is done, add a done note to the item text with change_text: a line \"done: YYYY-MM-DD HH:MM — remark\" (see the guide).",
                  schema(json!({ "note": id, "item": id, "done": { "type": "boolean" } }), &["note", "item", "done"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": id, "item": id }), &["note", "item"]), false),
