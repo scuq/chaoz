@@ -138,9 +138,10 @@ class TaskWidget extends WidgetType {
     input.checked = this.done;
     input.tabIndex = -1;
     input.setAttribute("aria-label", this.done ? "Done task" : "Open task");
-    // The cursor stays where it is: the line keeps its hidden characters.
-    input.addEventListener("mousedown", (e) => e.preventDefault());
-    input.addEventListener("click", (e) => {
+    // The whole box, with the gap to the text, takes the click. The cursor stays where it is:
+    // the line keeps its hidden characters.
+    box.addEventListener("mousedown", (e) => e.preventDefault());
+    box.addEventListener("click", (e) => {
       e.preventDefault();
       toggleTaskAt(view, view.posAtDOM(box));
     });
@@ -359,7 +360,20 @@ const titleLine = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-const hideExtensions = (hide) => (hide ? [styler(true), verticalKeys] : [styler(false)]);
+// With hidden Markdown, a click on the line of a task left of the right edge of its box (the
+// indent, or a little off the box) toggles the task and does not put the cursor on the line.
+const taskMargin = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    if (e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false;
+    const box = e.target instanceof Element ? e.target.closest(".cm-line")?.querySelector(".cz-taskbox") : null;
+    if (!box || e.clientX > box.getBoundingClientRect().right) return false;
+    e.preventDefault();
+    toggleTaskAt(view, view.posAtDOM(box));
+    return true;
+  },
+});
+
+const hideExtensions = (hide) => (hide ? [styler(true), verticalKeys, taskMargin] : [styler(false)]);
 
 // The address of the bytes of an attachment for an image: the files of the browser, or what a
 // host gives (the Mac app, F066).

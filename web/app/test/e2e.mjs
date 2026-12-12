@@ -414,9 +414,18 @@ for (const name of names) {
     await page.waitForFunction(() => chaoz.text().includes("- [x] one"));
     await page.evaluate(() => chaoz.idle());
     assert.ok((await page.evaluate((id) => chaoz.call("text", id), taskId)).includes("- [x] one"));
+    // A click in the gap between the box and the text toggles the task, and the line keeps its
+    // hidden Markdown (F086).
+    const gap = await page.evaluate(() => {
+      const r = document.querySelector(".cm-content .cz-taskbox").getBoundingClientRect();
+      return { x: r.right - 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.click(gap.x, gap.y);
+    await page.waitForFunction(() => chaoz.text().includes("- [ ] one"));
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".cm-content .cz-taskbox input").length), 2);
     await page.keyboard.press("Alt+h");
     await page.waitForFunction(() => document.querySelector(".note .option[aria-pressed]")?.textContent.trim() === "Markdown shown");
-    step("with hidden Markdown, a click on the box of a task marks it done and saves it, a code block shows its language and the colors of its code, and ~~~ blocks, indented code, ***bold italic*** and rules show");
+    step("with hidden Markdown, a click near the box of a task toggles it and keeps the Markdown hidden; a click on the box of a task marks it done and saves it, a code block shows its language and the colors of its code, and ~~~ blocks, indented code, ***bold italic*** and rules show");
 
     // A pasted image becomes an attachment, and its address goes into the text.
     await page.evaluate((id) => chaoz.select(id), fresh.id);

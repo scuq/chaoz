@@ -152,7 +152,9 @@
 }
 .cz-fence-copy:hover { color: var(--text); border-color: var(--editor-syntax); }
 
-/* With hidden Markdown, a task is a box to click and a bullet is a dot (F067). */
+/* With hidden Markdown, a task is a box to click and a bullet is a dot (F067). The gap to the
+   text is part of the box, so a click in it toggles the task (F086). */
+.cz-taskbox { padding: 0.15em 0.45em 0.15em 0; cursor: pointer; }
 .cz-taskbox input {
   appearance: none;
   -webkit-appearance: none;
@@ -163,7 +165,7 @@
   box-sizing: border-box;
   width: 0.8em;
   height: 0.8em;
-  margin: 0 0.45em 0 0;
+  margin: 0;
   /* The middle of the box at 0.3em over the baseline: between the middle of the small letters
      and the middle of the capitals. */
   vertical-align: -0.075em;
