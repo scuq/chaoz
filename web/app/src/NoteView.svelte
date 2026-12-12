@@ -3,12 +3,13 @@
   import { untrack } from "svelte";
   import { createEditor, runCommand, find as findIn } from "./lib/editor.js";
   import OutlineView from "./OutlineView.svelte";
+  import { isTaskOrDoneLine } from "./lib/donenote.js";
 
   /// `note` is { id, text, at }, { id, outline } for a note with items (F058), or null. `remote` is { text } when the store got a different
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
   /// user and a function for the full text.
   /// `meta` is { readOnly, share } of the note: who shares it and the role of the user (F057).
-  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, reading = undefined, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {}, onreread = async () => {}, onopen = () => {} } = $props();
+  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, reading = undefined, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {}, onreread = async () => {}, onopen = () => {}, oncontext = () => {} } = $props();
   let outlineView = $state(null);
 
   /// The line of the header for a note that users share.
@@ -106,10 +107,25 @@
   </header>
   {#if note?.outline}
     {#key note.id}
-      <OutlineView bind:this={outlineView} model={note.outline} {hide} {reading} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
+      <OutlineView bind:this={outlineView} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
     {/key}
   {:else if note}
-    <div class="editor" bind:this={host}></div>
+    <!-- A right click on a task line puts the cursor there and opens the menu of done notes
+         (F091). Elsewhere the menu of the browser opens. -->
+    <div
+      class="editor"
+      role="presentation"
+      bind:this={host}
+      oncontextmenu={(e) => {
+        const v = editor?.view;
+        const pos = v?.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (!v || pos == null || e.shiftKey || !isTaskOrDoneLine(v.state.doc.lineAt(pos).text)) return;
+        e.preventDefault();
+        const sel = v.state.selection.main;
+        if (sel.empty || pos < sel.from || pos > sel.to) v.dispatch({ selection: { anchor: pos } });
+        oncontext(e.clientX, e.clientY);
+      }}
+    ></div>
   {:else}
     <p class="none">No note selected</p>
   {/if}

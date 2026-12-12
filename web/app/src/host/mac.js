@@ -21,6 +21,7 @@ import OutlineView from "../OutlineView.svelte";
 import { Outline } from "../lib/outline.js";
 import { markdown, opml } from "../lib/export.js";
 import { widthValues } from "../lib/settings.js";
+import { setDoneNotesShown } from "../lib/donenote.js";
 
 const native = window.webkit?.messageHandlers?.chaoz;
 const send = (message) => (native ? native.postMessage(message) : Promise.resolve(false));
@@ -241,7 +242,7 @@ window.chaoz = {
   /// outline by its name (outlinekeys.js).
   async outlineCommand(name) {
     if (!outlineView) return false;
-    if (["task", "toggleDone", "bold", "italic", "code", "link", "strikethrough"].includes(name)) return !!outlineView.command(name);
+    if (["task", "toggleDone", "doneNote", "bold", "italic", "code", "link", "strikethrough"].includes(name)) return !!outlineView.command(name);
     return !!outlineView.run(name);
   },
   /// The outline as indented lines, the mode, and the selection, for the tests.
@@ -340,6 +341,8 @@ window.chaoz = {
     for (const [k, v] of Object.entries(values)) document.documentElement.style.setProperty(k, v);
     // The margin and the width of the outline come from the line width, as in the web client.
     if (reading) for (const [k, v] of Object.entries(widthValues(reading.lineWidth))) document.documentElement.style.setProperty(k, v);
+    // Show Done Notes (F091): the app keeps the setting.
+    if (reading) setDoneNotesShown(!!reading.doneNotes, false);
     editor.setHide(hide);
     look = { ...look, hide, reading: reading ?? look.reading };
     view().requestMeasure();

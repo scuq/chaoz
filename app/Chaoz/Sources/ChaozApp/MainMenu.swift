@@ -68,6 +68,9 @@ enum MainMenu {
         let task = format.addItem(withTitle: "Task", action: #selector(AppDelegate.task(_:)), keyEquivalent: "t")
         task.keyEquivalentModifierMask = [.command, .shift]
         format.addItem(withTitle: "Done / Open", action: #selector(AppDelegate.toggleDone(_:)), keyEquivalent: "\r")
+        // F091: the task is done, with a note and the date that hide unless View › Show Done Notes.
+        format.addItem(withTitle: "Done with Note", action: #selector(AppDelegate.doneNote(_:)), keyEquivalent: "\r")
+            .keyEquivalentModifierMask = [.command, .shift]
         format.addItem(withTitle: "Bulleted List", action: #selector(AppDelegate.bulletList(_:)), keyEquivalent: "8")
             .keyEquivalentModifierMask = [.command, .shift]
         format.addItem(withTitle: "Table", action: #selector(AppDelegate.table(_:)), keyEquivalent: "")
@@ -77,6 +80,8 @@ enum MainMenu {
         view.addItem(withTitle: "Show or Hide the Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
             .keyEquivalentModifierMask = [.command, .control]
         view.addItem(withTitle: "Hide Markdown Characters", action: #selector(AppDelegate.toggleHideMarkdown(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .shift]
+        view.addItem(withTitle: "Show Done Notes", action: #selector(AppDelegate.toggleDoneNotes(_:)), keyEquivalent: "j")
             .keyEquivalentModifierMask = [.command, .shift]
         // ADR-023: the note converts between text and outline; back from an item to the outline of its parent.
         view.addItem(withTitle: "Convert to Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")

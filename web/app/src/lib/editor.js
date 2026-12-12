@@ -18,6 +18,7 @@ import { isToc, headings, depths } from "./toc.js";
 import { tagLineOf, addTag, removeTag, cleanTag } from "./tagline.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
+import { doneBlocks, doneNotesShown, onDoneNotes } from "./donenote.js";
 import "../editor.css";
 
 /// A change that came from the store, not from the user: it is not saved again.
@@ -485,7 +486,74 @@ const commandKeys = keymap.of([
   { key: "Mod-b", run: (v) => runCommand(v, "bold") },
   { key: "Mod-i", run: (v) => runCommand(v, "italic") },
   { key: "Mod-Enter", run: (v) => runCommand(v, "toggleDone") },
+  // Done with Note (F091): the task is done, and the cursor goes into its done note.
+  { key: "Mod-Shift-Enter", run: (v) => runCommand(v, "doneNote") },
 ]);
+
+// Done notes (F091, donenote.js): the lines "done: ..." under a task hide behind a mark, unless
+// Show Done Notes is on or the cursor is in them. They are block-sized changes of the layout,
+// so they come from a state field.
+const doneNotesEffect = StateEffect.define();
+const doneShownField = StateField.define({
+  create: () => doneNotesShown(),
+  update(on, tr) {
+    for (const e of tr.effects) if (e.is(doneNotesEffect)) on = e.value;
+    return on;
+  },
+});
+
+class DoneMarkWidget extends WidgetType {
+  constructor(notes) {
+    super();
+    this.notes = notes;
+  }
+  eq(other) {
+    return other.notes.join("\n") === this.notes.join("\n");
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cz-done-mark";
+    s.textContent = "✎";
+    s.title = this.notes.join("\n");
+    s.setAttribute("aria-label", `Done note: ${this.notes.join("; ")}`);
+    return s;
+  }
+}
+
+function doneDecorations(state) {
+  const blocks = doneBlocks(state.doc.toString());
+  if (!blocks.length) return Decoration.none;
+  const on = state.field(doneShownField);
+  const ranges = [];
+  for (const b of blocks) {
+    const inside = state.selection.ranges.some((r) => r.to > b.taskEnd && r.from <= b.end);
+    if (on || inside) {
+      for (let pos = b.taskEnd + 1; pos <= b.end; ) {
+        const line = state.doc.lineAt(pos);
+        ranges.push(Decoration.line({ class: "cz-line-doneNote" }).range(line.from));
+        pos = line.to + 1;
+      }
+    } else {
+      ranges.push(Decoration.replace({ widget: new DoneMarkWidget(b.notes) }).range(b.taskEnd, b.end));
+    }
+  }
+  return Decoration.set(ranges, true);
+}
+
+const doneField = StateField.define({
+  create: doneDecorations,
+  update(decos, tr) {
+    if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(doneNotesEffect))) return doneDecorations(tr.state);
+    return decos;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/// The switch of the page reaches each editor.
+const doneSwitch = ViewPlugin.define((view) => {
+  const off = onDoneNotes((on) => view.dispatch({ effects: doneNotesEffect.of(on) }));
+  return { destroy: off };
+});
 
 // Tables (F025): the lines of a table draw as a table, except the table with the cursor, which
 // shows its text. A table is a row, a rule such as |---|---|, and rows under it.
@@ -950,6 +1018,9 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     tocField,
     tocFold,
     tocDecorations,
+    doneShownField,
+    doneField,
+    doneSwitch,
     history(),
     // Find in the note (F066): the panel opens with `find`, not with a key of its own. Escape in
     // the panel closes it, and the cursor goes back to the text (F085).

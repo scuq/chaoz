@@ -75,6 +75,12 @@ first change.
 - **Checklists**: an outline with the tag `#list`, such as the text `Groceries\n#list`, is a
   checklist. The apps show its done items under the open ones. Make each item a task: in
   `outline`, write each line as `- [ ] text`. To tick an item, use `check_item`; do not move it.
+- **Done notes**: a remark on a done task, with the date and time: a line
+  `done: 2026-12-12 14:03 — no IoC found`. In an outline it is a line of the item text after
+  the first line (use `change_text` with `item`). In a text note it is a line under the task
+  line, indented 2 spaces more than the task. The apps hide it behind a mark unless the user
+  turns on Show Done Notes. When you mark a task done for a reason the user should keep, add a
+  done note. Keep each done note when you change a text.
 - **Views**: Todo shows each note with an open task (a `- [ ]` line or an open task item).
   Today shows the notes that changed today. Pinned and Archived are set by the user only. search does not find an archived note.
 - **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.

@@ -47,6 +47,9 @@ public enum EditorCommand: Equatable, Sendable {
     case task
     /// Changes an open task to done and a done task to open.
     case toggleDone
+    /// Marks the task done and puts the cursor at the end of its done note, a new one with the
+    /// date and time (F091).
+    case doneNote
     case quote, bulletList
     /// A table of two columns under the line of the cursor, with the first header cell selected.
     case table
@@ -156,13 +159,16 @@ public struct ReadingSettings: Equatable, Sendable {
     public var lineWidth: Int?
     /// Hides the marks of bold, italic, code, links, and headings outside the line of the cursor.
     public var hidesMarkdown: Bool
+    /// Shows the done notes of the tasks (F091); else a mark after each task stands for them.
+    public var showsDoneNotes: Bool
 
-    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false) {
+    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false, showsDoneNotes: Bool = false) {
         self.font = font
         self.fontSize = fontSize
         self.lineHeight = lineHeight
         self.lineWidth = lineWidth
         self.hidesMarkdown = hidesMarkdown
+        self.showsDoneNotes = showsDoneNotes
     }
 }
 

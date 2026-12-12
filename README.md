@@ -216,6 +216,11 @@ search in an item of an outline opens that outline, with the match selected. Out
 Items makes an item of each line of the note text after the first; the indentation gives the
 hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
+A done task can have a done note: a remark with the date and time, such as `done: 2026-12-12 14:03 — no IoC found` (F091).
+Format › Done with Note (⇧⌘↩, or Ctrl+Shift+Enter in the web client) marks the task done and puts the cursor at the end of a new done note; in the command mode of an outline the key is Shift+Space.
+A right click on a task opens a menu with Done with Note and Show Done Notes.
+The done notes hide behind a mark ✎ after the task, with the note as its tooltip, until View › Show Done Notes (⇧⌘J, Alt+J in the web client) shows them.
+In an outline a done note is a line of the item text; in a text note it is a line under the task, indented 2 spaces more.
 A checklist, such as a shopping list, is an outline with the tag `#list` (F074), in its tag line
 or in its title. Each
 new item is an open task, and the done items show under the open ones; the order of the items

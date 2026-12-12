@@ -182,6 +182,7 @@ public final class WebEditor: NSObject, NoteEditor {
             switch command {
             case .task: return outlineCommand("task")
             case .toggleDone: return outlineCommand("toggleDone")
+            case .doneNote: return outlineCommand("doneNote")
             case .undo: return outlineCommand("undo")
             case .bold: return outlineCommand("bold")
             case .italic: return outlineCommand("italic")
@@ -201,6 +202,7 @@ public final class WebEditor: NSObject, NoteEditor {
         case .heading(let n): name = "heading\(n)"
         case .task: name = "task"
         case .toggleDone: name = "toggleDone"
+        case .doneNote: name = "doneNote"
         case .quote: name = "quote"
         case .bulletList: name = "bulletList"
         case .table: name = "table"
@@ -506,7 +508,7 @@ public final class WebEditor: NSObject, NoteEditor {
             "--reading-height": "\(r.lineHeight)",
             "--reading-width": r.lineWidth.map { "\(Double($0) / 2)em" } ?? "none",
         ]
-        let numbers: [String: Any] = ["fontSize": r.fontSize, "lineHeight": r.lineHeight, "lineWidth": r.lineWidth.map { $0 as Any } ?? NSNull()]
+        let numbers: [String: Any] = ["fontSize": r.fontSize, "lineHeight": r.lineHeight, "lineWidth": r.lineWidth.map { $0 as Any } ?? NSNull(), "doneNotes": r.showsDoneNotes]
         call("return await chaoz.setLook(values, hide, reading)", ["values": values, "hide": r.hidesMarkdown, "reading": numbers])
     }
 }
@@ -514,6 +516,17 @@ public final class WebEditor: NSObject, NoteEditor {
 /// The web view of the editor: Find in Note goes to the find panel of the editor.
 private final class EditorWebView: WKWebView {
     weak var editor: WebEditor?
+
+    /// The menu of a right click starts with the commands of the done notes (F091). They go up
+    /// the responder chain to the owner of the menus, which also sets the check mark.
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        let done = NSMenuItem(title: "Done with Note", action: Selector(("doneNote:")), keyEquivalent: "")
+        let show = NSMenuItem(title: "Show Done Notes", action: Selector(("toggleDoneNotes:")), keyEquivalent: "")
+        menu.insertItem(.separator(), at: 0)
+        menu.insertItem(show, at: 0)
+        menu.insertItem(done, at: 0)
+    }
 
     @objc func performFindPanelAction(_ sender: Any?) {
         let tag = (sender as? NSValidatedUserInterfaceItem)?.tag ?? Int(NSFindPanelAction.showFindPanel.rawValue)

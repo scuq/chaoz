@@ -141,6 +141,47 @@ import Testing
         }
     }
 
+    /// F091: Shift+Space on an item marks it done and edits its new done note. After the edit
+    /// the row hides the note behind a mark, and Show Done Notes shows it.
+    @Test func shiftSpaceAddsADoneNoteToAnItem() async throws {
+        await onRunLoop {
+            do {
+                let (store, url) = try store()
+                defer { try? FileManager.default.removeItem(at: url) }
+                let note = try store.create(position: .lastIn(parent: rootId()), text: "Checks")
+                _ = try store.outlineEdit(steps: """
+                    [["create","last","\(note)","NetScaler 1","open"],["create","last","\(note)","NetScaler 2","open"]]
+                    """)
+                let h = Host(makeEditor(), size: NSSize(width: 700, height: 500))
+                defer { h.close() }
+                let e = h.editor as! WebEditor
+                let owner = Owner(store, note)
+                e.outlineDelegate = owner
+                e.openOutline(try store.outlineJson(id: note))
+                h.window.makeKeyAndOrderFront(nil)
+                h.window.makeFirstResponder(e.webView)
+                e.flush()
+                key(e, " ", code: 49, flags: .shift)
+                #expect(until { e.outlineSnapshot()?["editing"] != nil && !(e.outlineSnapshot()?["editing"] is NSNull) })
+                for ch in "clean" { key(e, String(ch)) }
+                key(e, "\u{1b}", code: 53)
+                let saved = until { (try? self.lines(store, note))?.first?.hasSuffix("— clean") == true }
+                print("outline: done note", (try? lines(store, note)) ?? [])
+                #expect(saved)
+                #expect((try? lines(store, note))?.first?.hasPrefix("[done] NetScaler 1\ndone: 20") == true)
+                #expect(until { (self.js(e, "return chaoz.outlineSnapshot().then((o) => o.editing === null)") as? Bool) == true })
+                let mark = { self.js(e, "return document.querySelector('.orow .cz-done-mark')?.title ?? null") as? String }
+                #expect(until { mark()?.hasSuffix("— clean") == true })
+                e.reading = ReadingSettings(showsDoneNotes: true)
+                e.flush()
+                #expect(until { (self.js(e, "return document.querySelectorAll('.orow .cz-row-doneNote').length") as? NSNumber)?.intValue == 1 })
+                e.reading = ReadingSettings()
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+
     /// Convert to Outline and back (ADR-023), Export, a match in an item, the mode for the
     /// status line, a command of the Outline menu, and Command-Z, all through the page.
     @Test func aNoteConvertsExportsAndOpensAtAMatch() async throws {

@@ -4,11 +4,15 @@
 // An edit is { from, to, insert, anchor, head }: the text from `from` to `to` becomes `insert`,
 // and the selection after it goes from `anchor` to `head`.
 
+import { doneNoteEdit } from "./donenote.js";
+
 /// The edit of the command for the text and the selection, or null if the command does not
 /// change the text. `command` is bold, italic, code, strikethrough, link, heading1 to heading6,
-/// heading0 (normal text), task, toggleDone, quote, bulletList, or table.
+/// heading0 (normal text), task, toggleDone, doneNote (F091), quote, bulletList, or table.
 export function edit(command, text, from, to) {
   switch (command) {
+    case "doneNote":
+      return doneNoteEdit(text, to);
     case "bold":
       return wrap("**", text, from, to);
     case "italic":

@@ -19,6 +19,8 @@ struct AppSettings: Equatable {
     /// 72 characters was the default (F022).
     var lineWidth: Int? = nil
     var hidesMarkdown = false
+    /// The done notes of tasks show (F091).
+    var showsDoneNotes = false
     /// The two global keys of quick capture (F010); nil is a removed key.
     var captureKeys: [Shortcut?] = Shortcut.captureDefaults
 
@@ -32,6 +34,7 @@ struct AppSettings: Equatable {
         // Before F090 each save stored the old default of 72: it becomes the full width once.
         if d.integer(forKey: "settingsVersion") < 2 && s.lineWidth == 72 { s.lineWidth = nil }
         s.hidesMarkdown = d.bool(forKey: "hidesMarkdown")
+        s.showsDoneNotes = d.bool(forKey: "showsDoneNotes")
         if let data = d.data(forKey: "captureKeys"),
            let keys = try? JSONDecoder().decode([Shortcut?].self, from: data), keys.count == 2 {
             s.captureKeys = keys
@@ -47,11 +50,12 @@ struct AppSettings: Equatable {
         d.set(lineWidth ?? 0, forKey: "lineWidth")
         d.set(2, forKey: "settingsVersion")
         d.set(hidesMarkdown, forKey: "hidesMarkdown")
+        d.set(showsDoneNotes, forKey: "showsDoneNotes")
         d.set(try? JSONEncoder().encode(captureKeys), forKey: "captureKeys")
     }
 
     var reading: ReadingSettings {
-        ReadingSettings(font: font, fontSize: fontSize, lineHeight: lineHeight, lineWidth: lineWidth, hidesMarkdown: hidesMarkdown)
+        ReadingSettings(font: font, fontSize: fontSize, lineHeight: lineHeight, lineWidth: lineWidth, hidesMarkdown: hidesMarkdown, showsDoneNotes: showsDoneNotes)
     }
 
     /// The appearance of the whole app; nil follows the system.

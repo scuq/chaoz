@@ -708,6 +708,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func toggleDone(_ sender: Any?) {
         editor.perform(.toggleDone)
     }
+    /// Done with Note (F091): the task is done, and the cursor goes into its done note.
+    @objc func doneNote(_ sender: Any?) {
+        editor.perform(.doneNote)
+    }
+    /// Show Done Notes (F091): the done notes of all tasks show, or hide behind a mark.
+    @objc func toggleDoneNotes(_ sender: Any?) {
+        change { $0.showsDoneNotes.toggle() }
+    }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
         change { $0.hidesMarkdown.toggle() }
     }
@@ -758,6 +766,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 extension AppDelegate: NSMenuItemValidation {
     /// The check mark of the switches in the menus.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleDoneNotes(_:)) {
+            item.state = settings.showsDoneNotes ? .on : .off
+            return true
+        }
         if item.action == #selector(toggleHideMarkdown(_:)) {
             item.state = editor.reading.hidesMarkdown ? .on : .off
         }

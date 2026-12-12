@@ -27,6 +27,7 @@
   import { LETTERS, isPrefix } from "./lib/outlinekeys.js";
   import { title as titleOf } from "./lib/preview.js";
   import { addTag, removeTag, cleanTag } from "./lib/tagline.js";
+  import { doneNotesShown, setDoneNotesShown, onDoneNotes, itemDoneNote } from "./lib/donenote.js";
 
   /// `model` is an Outline (lib/outline.js). `onchange()` runs after each change of the outline,
   /// `onfail(error)` when the store refused a command: the caller reads the outline again.
@@ -35,7 +36,7 @@
   /// `focus` is true (the command mode on the first item), "edit" (the first item in the edit),
   /// false, or `{ id, at, length }` (that item, with a match selected if `length` is not 0).
   /// `onmode({ editing, pending, hidesDone })` runs when the mode changes.
-  let { model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
+  let { oncontext = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
   // The mode, the letters typed so far, and Hide Done, for the status line of a host (the Mac app).
   $effect(() => onmode({ editing: !!editing, pending, hidesDone }));
 
@@ -81,6 +82,16 @@
   let hoist = $state.raw(null);
   /// Done items do not show, in each outline (F016). The setting stays in the browser.
   let hidesDone = $state(localStorage.getItem(HIDE_DONE) === "1");
+  /// The done notes of the items show (F091): one switch for the page, in donenote.js.
+  let doneNotes = $state(doneNotesShown());
+  onMount(() =>
+    onDoneNotes((on) => {
+      doneNotes = on;
+      // The rows change their heights.
+      for (const n of model.byId.values()) n.height = null;
+      rebuild();
+    }),
+  );
   /// The note is a checklist (F074): its title has the tag #list.
   let list = $state(false);
   /// The field of a new tag shows in the title row (F075).
@@ -426,6 +437,7 @@
           return command("merge", () => merge(n, rows[r - 1]))(v);
         },
       },
+      { key: "Mod-Shift-Enter", run: (v) => isNote() || command("done note", () => doneNote(n))(v) },
       { key: "Mod-Shift-ArrowUp", run: (v) => isNote() || command("move up", () => step(n, false, caretOf()))(v) },
       { key: "Mod-Shift-ArrowDown", run: (v) => isNote() || command("move down", () => step(n, true, caretOf()))(v) },
     ];
@@ -650,6 +662,25 @@
     setState(nodes, nodes.some((n) => n.state !== "done") ? "done" : "open");
   }
 
+  /// Shift+Space, Cmd+Shift+Return or Ctrl+Shift+Return (F091): the item is done, and the
+  /// cursor goes to the end of its done note, a new one with the date and time.
+  function doneNote(n) {
+    if (readOnly || !n || n === model.note) return;
+    if (n.state !== "done") setState([n], "done");
+    if (editing?.node === n && editor) {
+      const v = editor.view;
+      const { add, at } = itemDoneNote(v.state.doc.toString());
+      v.dispatch({ changes: add ? { from: v.state.doc.length, insert: add } : undefined, selection: { anchor: at }, scrollIntoView: true, userEvent: "input" });
+      v.focus();
+      return;
+    }
+    const { add, at } = itemDoneNote(n.text);
+    if (add) {
+      edit(n, { at: n.text.length });
+      typedAhead.push(add);
+    } else edit(n, { at });
+  }
+
   /// Alt+T or t t: the items become tasks, or plain items again.
   function toggleTask(nodes) {
     nodes = nodes.filter((n) => n !== model.note);
@@ -856,6 +887,8 @@
       depth3: () => collapseTo(3),
       expandAll,
       hideDone: toggleHideDone,
+      doneNote: () => doneNote(n),
+      doneNotes: () => setDoneNotesShown(!doneNotesShown()),
       checklist: toggleList,
       uncheckAll,
       focusBranch,
@@ -935,6 +968,7 @@
         e.preventDefault();
         return edit(n);
       case " ":
+        if (e.shiftKey && !mod && !e.altKey) return run("done note", () => doneNote(n));
         if (mod || e.altKey || e.shiftKey) return;
         return run("done", () => toggleDone(targets()));
       case "Delete":
@@ -1126,6 +1160,7 @@
   export function command(name) {
     if (name === "task") return timed("task", () => toggleTask(targets()));
     if (name === "toggleDone") return timed("done", () => toggleDone(targets()));
+    if (name === "doneNote") return timed("done note", () => doneNote(editing?.node ?? current()));
     return editor && runCommand(editor.view, name);
   }
 
@@ -1254,6 +1289,15 @@
           style:top="{tops[i]}px"
           style:padding-left="{18 + Math.max(0, depths[i] - 1) * INDENT}px"
           onmousedown={(e) => mouseDown(e, n)}
+          oncontextmenu={(e) => {
+            // In the row in the edit, the menu of the browser opens.
+            if (editing?.node === n || e.shiftKey) return;
+            pick([n]);
+            // The Mac app adds its items to the menu of the web view.
+            if (!oncontext) return;
+            e.preventDefault();
+            oncontext(e.clientX, e.clientY, { task: n !== model.note });
+          }}
           ondblclick={(e) => doubleClick(e, n)}
         >
           {#if i > 0}
@@ -1271,7 +1315,7 @@
           {#if editing?.node === n}
             <div class="text editing" use:rowEditor={editing}></div>
           {:else}
-            <div class="text">{@html rowHTML(v >= 0 ? n.text : "", hide)}</div>
+            <div class="text">{@html rowHTML(v >= 0 ? n.text : "", hide, doneNotes)}</div>
           {/if}
           {#if i === 0 && n === model.note && hide && v >= 0}
             <!-- The tag line of the note as badges (F075). -->

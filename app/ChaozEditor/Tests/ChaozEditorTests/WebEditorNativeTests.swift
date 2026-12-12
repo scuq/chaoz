@@ -234,6 +234,37 @@ import Testing
         }
     }
 
+    /// F091: Done with Note marks the task done and puts the cursor at the end of a new done
+    /// note. Away from the cursor the note hides behind a mark; Show Done Notes shows it.
+    @Test func doneWithNoteAddsAHiddenNoteUnderTheTask() async {
+        await onRunLoop {
+            let (h, e) = host("Checks\n- [ ] NetScaler 1\nend", at: 10)
+            defer { h.close() }
+            e.perform(.doneNote)
+            #expect(until { e.text.contains("done: ") })
+            for ch in "clean" { key(e, String(ch)) }
+            #expect(until { e.text.hasSuffix("— clean\nend") })
+            print("native: done note ->", e.text.debugDescription)
+            #expect(e.text.hasPrefix("Checks\n- [x] NetScaler 1\n  done: 20"))
+            let look = { js(e, """
+                const c = document.querySelector(".cm-content");
+                return { mark: c.querySelector(".cz-done-mark")?.title ?? null, lines: c.querySelectorAll(".cz-line-doneNote").length };
+                """) as? [String: Any] ?? [:] }
+            // The cursor is in the note: it shows.
+            #expect((look()["lines"] as? NSNumber)?.intValue == 1)
+            e.selection = EditorSelection(location: 0, length: 0)
+            e.flush()
+            let hidden = look()
+            print("native: done note away from the cursor", hidden)
+            #expect((hidden["mark"] as? String)?.hasSuffix("— clean") == true)
+            #expect((hidden["lines"] as? NSNumber)?.intValue == 0)
+            e.reading = ReadingSettings(showsDoneNotes: true)
+            e.flush()
+            #expect((look()["lines"] as? NSNumber)?.intValue == 1)
+            e.reading = ReadingSettings()
+        }
+    }
+
     @Test func hiddenMarkdownShowsTaskBoxesBulletsAndCodeBlocks() async {
         await onRunLoop {
             let text = "# Tasks\n\n- [ ] an open task\n- [x] a done task\n- a bullet\n\n```swift\nlet x = 1\n```\n\nend"

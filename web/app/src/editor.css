@@ -317,6 +317,20 @@
 .cz-toc-link:hover {
   text-decoration: underline;
 }
+/* Done notes (F091): the mark of a hidden one, and the lines when they show. */
+.cz-done-mark {
+  margin-left: 0.4em;
+  color: var(--editor-secondary);
+  font-size: 0.8em;
+  cursor: help;
+  user-select: none;
+}
+#app .cm-editor .cm-line.cz-line-doneNote,
+.cz-row-line.cz-row-doneNote {
+  color: var(--editor-secondary);
+  font-size: 0.85em;
+  font-style: italic;
+}
 .cz-toc-none {
   color: var(--editor-secondary);
 }

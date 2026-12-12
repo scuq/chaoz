@@ -1,6 +1,7 @@
 // The text of a row of the outline that the user does not edit (ADR-038): HTML with the styles
 // of the editor, from the styler of the app. Only the row in the edit has an editor.
 import { style, fences } from "./styler.js";
+import { isDoneLine, doneText } from "./donenote.js";
 
 // The styles that change the space or the font of the whole line.
 const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule|rule)$/;
@@ -10,20 +11,31 @@ const cache = new Map();
 
 /// The HTML of the text of an item: one div for each line, with a span for each run of the same
 /// styles. With `hide`, the Markdown characters draw nothing, except the ">" of a quote
-/// (ADR-014), because the row has no cursor.
-export function rowHTML(text, hide) {
-  const key = (hide ? "1" : "0") + text;
+/// (ADR-014), because the row has no cursor. The done notes (F091), the lines "done: ..." after
+/// the first, hide behind a mark at the end, unless `doneNotes` is true.
+export function rowHTML(text, hide, doneNotes = false) {
+  const key = (hide ? "1" : "0") + (doneNotes ? "1" : "0") + text;
   let html = cache.get(key);
   if (html !== undefined) return html;
   html = "";
   const starts = new Set(fences(text));
   let fence = false;
   let at = 0;
-  for (const line of text.split("\n")) {
+  const notes = [];
+  text.split("\n").forEach((line, i) => {
     const isFence = starts.has(at);
+    at += line.length + 1;
+    if (i > 0 && !fence && isDoneLine(line)) {
+      if (doneNotes) html += lineHTML(line, false, hide, false).replace('class="cz-row-line', 'class="cz-row-line cz-row-doneNote');
+      else notes.push(doneText(line));
+      return;
+    }
     html += lineHTML(line, fence, hide, isFence);
     if (isFence) fence = !fence;
-    at += line.length + 1;
+  });
+  if (notes.length) {
+    const t = escape(notes.join("\n"));
+    html = `${html.slice(0, -"</div>".length)}<span class="cz-done-mark" title="${t}" aria-label="Done note: ${t}">✎</span></div>`;
   }
   if (cache.size > 20000) cache.clear();
   cache.set(key, html);

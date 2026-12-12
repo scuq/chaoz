@@ -15,6 +15,7 @@
   import HistoryDialog from "./HistoryDialog.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
   import ContextMenu from "./ContextMenu.svelte";
+  import { doneNotesShown, setDoneNotesShown, onDoneNotes } from "./lib/donenote.js";
   import * as appSettings from "./lib/settings.js";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
@@ -259,6 +260,24 @@
     ];
   }
 
+  /// Show Done Notes (F091): one switch for each editor and outline of the page.
+  let doneShown = $state(doneNotesShown());
+  onDoneNotes((on) => (doneShown = on));
+  const toggleDoneNotes = () => setDoneNotesShown(!doneNotesShown());
+
+  /// The menu of a right click in the text or on an item of the open note (F091).
+  function textContext(x, y, { task = true } = {}) {
+    if (!note || meta.readOnly) return;
+    context = {
+      x,
+      y,
+      items: [
+        ...(task ? [{ title: "Done with a Note", run: () => noteView?.command("doneNote") }] : []),
+        { title: doneShown ? "Hide Done Notes" : "Show Done Notes", run: toggleDoneNotes },
+      ],
+    };
+  }
+
   async function openContext(id, x, y) {
     if (id !== note?.id) await openRow(id, false);
     context = { x, y, items: noteCommands() };
@@ -350,8 +369,9 @@
     ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }] : []),
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
     // key of the page; the others are keys of the outline.
+    { title: doneShown ? "Hide the done notes" : "Show the done notes", key: key("J"), code: "KeyJ", run: toggleDoneNotes },
     ...(note?.outline
-      ? outlineCommands(mac).map((c) => ({
+      ? outlineCommands(mac).filter((c) => c.name !== "doneNotes").map((c) => ({
           title: c.title,
           key: c.key,
           ...(c.name === "hideDone" ? { code: "KeyD" } : {}),
@@ -371,6 +391,8 @@
           format("Normal text", "heading0", key("0"), "Digit0"),
           format("Task", "task", key("T"), "KeyT"),
           format("Done or open", "toggleDone", mac ? "⌘↩" : "Ctrl+Enter", "Enter", "cmd"),
+          // The key is a key of the editor and of the outline: the palette only names it.
+          ...(note.outline ? [] : [format("Done with a note", "doneNote", mac ? "⌘⇧↩" : "Ctrl+Shift+Enter")]),
           format("Bulleted list", "bulletList", key("8"), "Digit8"),
           format("Quote", "quote", key("Q"), "KeyQ"),
           format("Table", "table", key("G"), "KeyG"),
@@ -529,6 +551,7 @@
       onreread={async () => note?.outline && reloadOutline(await outlineRows(note.id))}
       onopen={(id) => select(id)}
       onback={() => (part = "list")}
+      oncontext={textContext}
     />
   </div>
   {#if dialog === "share" && note}
