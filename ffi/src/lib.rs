@@ -165,6 +165,8 @@ pub enum NoteFilter {
     Tag { tag: String },
     /// Notes that the user shares or that other users share with the user (F033).
     Shared,
+    /// AI memory notes: the notes with the tag ai-memory (ADR-044).
+    Memory,
 }
 
 impl From<NoteFilter> for core::NoteFilter {
@@ -179,6 +181,7 @@ impl From<NoteFilter> for core::NoteFilter {
             NoteFilter::Trash => core::NoteFilter::Trash,
             NoteFilter::Tag { tag } => core::NoteFilter::Tag(tag),
             NoteFilter::Shared => core::NoteFilter::Shared,
+            NoteFilter::Memory => core::NoteFilter::Memory,
         }
     }
 }

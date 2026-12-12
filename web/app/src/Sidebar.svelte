@@ -10,6 +10,8 @@
     ["pinned", "Pinned", "M9 4h6l-1 6 3 3H7l3-3zM12 13v7"],
     ["shared", "Shared", "M9 11a3 3 0 100-6 3 3 0 000 6zM3 19c0-3 3-5 6-5s6 2 6 5M17 11a2.5 2.5 0 100-5M21 19c0-2.500-1.500-4-4-4.500"],
     ["archived", "Archive", "M4 5h16v4H4zM5.500 9v10h13V9M10 13h4"],
+    // The notes of the agents, with the tag #ai-memory (ADR-044).
+    ["memory", "AI Memory", "M9 4a3 3 0 00-3 3 3 3 0 00-2 5 3 3 0 002 5 3 3 0 006 0V7a3 3 0 00-3-3zM15 4a3 3 0 013 3 3 3 0 012 5 3 3 0 01-2 5 3 3 0 01-6 0"],
     ["trash", "Trash", "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6"],
   ];
 </script>

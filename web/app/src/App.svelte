@@ -353,7 +353,7 @@
   const cmd = (letter) => (mac ? `⌘${letter}` : `Ctrl+${letter}`);
   /// A command of the editor: it works when a note is open.
   const format = (title, name, keyText, code, mod = "alt") => ({ title, key: keyText, code, mod, run: () => noteView?.command(name) });
-  const views = [["all", "All Notes"], ["untagged", "Untagged"], ["todo", "Todo"], ["today", "Today"], ["pinned", "Pinned"], ["shared", "Shared"], ["archived", "Archive"], ["trash", "Trash"]];
+  const views = [["all", "All Notes"], ["untagged", "Untagged"], ["todo", "Todo"], ["today", "Today"], ["pinned", "Pinned"], ["shared", "Shared"], ["archived", "Archive"], ["memory", "AI Memory"], ["trash", "Trash"]];
   let commands = $derived([
     { title: "New note", key: key("N"), code: "KeyN", run: create },
     { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },

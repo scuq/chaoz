@@ -306,6 +306,8 @@ With the right to create notes, also `create_note`.
 `guide` gives the agent the rules of the format of chaoz (`mcp/src/guide.md`), and the instructions of `initialize` tell the agent to read it first (F061).
 `create_note` with `outline` and `add_items` make many items in one call from a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, and `- [ ]` and `- [x]` are tasks. One call has at most 5000 items.
 `search` gives the title of the note of each hit. `create_note` makes nothing if a note in the scope has the same title, with no tags and in any case: it gives the id of that note, so that the agent changes it (F087). With `new: true` it makes the note all the same.
+
+AI memory (F092, ADR-044): a note with the tag `#ai-memory` (or a tag below it) is for the agents. The apps of the user leave it out of their lists, their tags and their search, and show it only in the view AI Memory. An agent sees it: `list_notes`, `search` and `read_note` include it with `memory: true`. The scope of the endpoint still applies: an endpoint for the tag `work` sees only the memory notes with `#work`. The guide tells the agent to read the memory at the start of a task and to keep one short memory note for each subject.
 A note out of the scope gives a tool error, as if the note does not exist.
 A note that the user can only read takes no change.
 A note that an agent creates goes into the scope of the endpoint: it gets the tag of the scope, or joins the selected notes.

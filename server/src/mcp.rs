@@ -595,7 +595,7 @@ impl ServerBackend {
                 }
                 v
             }
-            None => s.notes(&base, limit.max(1000))?,
+            None => s.notes_with(&base, limit.max(1000), true)?,
         };
         if let (Scope::Tag(_), Some(t)) = (&self.endpoint.scope, tag) {
             ids.retain(|n| s.note_has_tag(*n, t).unwrap_or(false));
@@ -665,7 +665,7 @@ impl Backend for ServerBackend {
             let s = lock(&store);
             for id in self.own_notes(self.scoped(&s, None, tag, limit)?)? {
                 let i = s.get(id)?;
-                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None });
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)? });
             }
         }
         for ((owner, name), notes) in self.shared_by_owner()? {
@@ -673,7 +673,7 @@ impl Backend for ServerBackend {
             let s = lock(&store);
             for id in self.scoped(&s, Some(&notes), tag, limit)? {
                 let i = s.get(id)?;
-                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: Some(name.clone()) });
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: Some(name.clone()), memory: s.is_memory(id)? });
             }
         }
         out.sort_by_key(|a| std::cmp::Reverse(a.changed_ms));
@@ -696,7 +696,7 @@ impl Backend for ServerBackend {
             }
             for id in ids {
                 let i = s.get(id)?;
-                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: name.cloned() });
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: name.cloned(), memory: s.is_memory(id)? });
             }
             Ok(())
         };
@@ -718,7 +718,7 @@ impl Backend for ServerBackend {
 
     fn search(&self, query: &str, limit: usize) -> chaoz_mcp::Result<Vec<Hit>> {
         let start = Instant::now();
-        let opts = SearchOptions { limit, ..SearchOptions::default() };
+        let opts = SearchOptions { limit, include_memory: true, ..SearchOptions::default() };
         let mut out = Vec::new();
         let mut collect = |s: &chaoz_core::Store, hits: Vec<chaoz_core::SearchHit>, allowed: &HashSet<ItemId>| -> chaoz_mcp::Result<()> {
             for h in hits {

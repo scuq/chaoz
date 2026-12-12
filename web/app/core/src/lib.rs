@@ -242,6 +242,7 @@ fn view(filter: &str, tag: &str, since: f64) -> Result<NoteFilter, JsValue> {
         "pinned" => NoteFilter::Pinned,
         "shared" => NoteFilter::Shared,
         "archived" => NoteFilter::Archived,
+        "memory" => NoteFilter::Memory,
         "trash" => NoteFilter::Trash,
         "tag" => NoteFilter::Tag(tag.to_string()),
         _ => return Err(err("not a filter")),

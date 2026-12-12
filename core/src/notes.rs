@@ -68,7 +68,13 @@ pub enum NoteFilter {
     Tag(String),
     /// Notes that the user shares, or that a different user shares with the user (F033).
     Shared,
+    /// AI memory notes: notes with the tag `ai-memory` or a tag below it (ADR-044). The other
+    /// filters, except Archived and Trash, leave them out unless the caller asks for them.
+    Memory,
 }
+
+/// The tag of an AI memory note (ADR-044).
+pub const MEMORY_TAG: &str = "ai-memory";
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS flags(item INTEGER NOT NULL, flag INTEGER NOT NULL, value INTEGER NOT NULL,
@@ -90,6 +96,16 @@ WITH RECURSIVE up(id, parent) AS (
     SELECT p.id, p.parent FROM up JOIN items p ON p.id = up.parent
     WHERE up.parent <> x'00000000000000000000000000000000'),
 note(id) AS (SELECT DISTINCT id FROM up WHERE parent = x'00000000000000000000000000000000')";
+
+/// The AI memory notes, as the CTEs `mup` and `memory(id)` (ADR-044).
+const MEMORY_OF: &str = "
+mup(id, parent) AS (
+    SELECT i.id, i.parent FROM items i WHERE i.rowid IN (
+        SELECT item FROM tags WHERE tag = 'ai-memory' OR (tag > 'ai-memory/' AND tag < 'ai-memory0'))
+    UNION ALL
+    SELECT p.id, p.parent FROM mup JOIN items p ON p.id = mup.parent
+    WHERE mup.parent <> x'00000000000000000000000000000000'),
+memory(id) AS (SELECT DISTINCT id FROM mup WHERE parent = x'00000000000000000000000000000000')";
 
 /// The items with the tag `?2` or a tag below it.
 const TAGGED: &str = "SELECT item FROM tags WHERE tag = ?2 OR lower(substr(tag, 1, length(?2) + 1)) = lower(?2) || '/'";
@@ -277,8 +293,14 @@ impl Store {
         })
     }
 
-    /// The notes of a filter, pinned notes first, then the newest change first.
+    /// The notes of a filter, pinned notes first, then the newest change first. AI memory
+    /// notes are only in Memory, Archived and Trash (ADR-044).
     pub fn notes(&self, filter: &NoteFilter, limit: usize) -> Result<Vec<ItemId>> {
+        self.notes_with(filter, limit, false)
+    }
+
+    /// The notes of a filter; with `memory`, the filter also gives the AI memory notes.
+    pub fn notes_with(&self, filter: &NoteFilter, limit: usize, memory: bool) -> Result<Vec<ItemId>> {
         let root = "x'00000000000000000000000000000000'";
         let trash = format!("x'{}'", hex(ItemId::TRASH));
         let (with, cond, parent) = match filter {
@@ -299,8 +321,17 @@ impl Store {
                 "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM note)".to_string(),
                 root.to_string(),
             ),
+            NoteFilter::Memory => ("", "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM memory)".to_string(), root.to_string()),
         };
-        let cte = if with.is_empty() { String::new() } else { NOTES_OF.replace("ITEMS", with) };
+        let hide = !memory && !matches!(filter, NoteFilter::Memory | NoteFilter::Archived | NoteFilter::Trash);
+        let cond = if hide { format!("{cond} AND i.id NOT IN (SELECT id FROM memory)") } else { cond };
+        let mem = hide || matches!(filter, NoteFilter::Memory);
+        let cte = match (with.is_empty(), mem) {
+            (true, false) => String::new(),
+            (true, true) => format!("WITH RECURSIVE {MEMORY_OF}"),
+            (false, false) => NOTES_OF.replace("ITEMS", with),
+            (false, true) => format!("{},{MEMORY_OF}", NOTES_OF.replace("ITEMS", with)),
+        };
         let sql = format!(
             "{cte} SELECT i.id FROM items i
              LEFT JOIN flags p ON p.item = i.rowid AND p.flag = 0
@@ -316,6 +347,19 @@ impl Store {
             _ => st.query_map(params![limit], |r| r.get(0))?.collect::<rusqlite::Result<Vec<ItemId>>>(),
         };
         Ok(rows?)
+    }
+
+    /// True if the note is an AI memory note: it or an item below it has the tag `ai-memory`.
+    pub fn is_memory(&self, note: ItemId) -> Result<bool> {
+        let mut st = self.db.prepare_cached(&format!("WITH RECURSIVE {MEMORY_OF} SELECT EXISTS(SELECT 1 FROM memory WHERE id = ?1)"))?;
+        Ok(st.query_row([note], |r| r.get(0))?)
+    }
+
+    /// The AI memory notes, in no order. The tag index finds them, so this is fast.
+    pub fn memory_notes(&self) -> Result<std::collections::HashSet<ItemId>> {
+        let mut st = self.db.prepare_cached(&format!("WITH RECURSIVE {MEMORY_OF} SELECT id FROM memory"))?;
+        let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
     }
 
     /// True if the note or an item below it has the tag or a tag below it. Case is ignored.
@@ -334,20 +378,21 @@ impl Store {
         Ok(false)
     }
 
-    /// Each tag of the notes that are not archived or in the trash, with the number of notes that
-    /// have it, sorted by name (case ignored).
+    /// Each tag of the notes that are not archived, in the trash or AI memory (ADR-044), with
+    /// the number of notes that have it, sorted by name (case ignored).
     pub fn tags(&self) -> Result<Vec<(String, u32)>> {
-        let mut st = self.db.prepare_cached(
+        let mut st = self.db.prepare_cached(&format!(
             "WITH RECURSIVE up(tag, id, parent) AS (
                  SELECT t.tag, i.id, i.parent FROM tags t JOIN items i ON i.rowid = t.item
                  UNION
                  SELECT up.tag, p.id, p.parent FROM up JOIN items p ON p.id = up.parent
-                 WHERE up.parent <> x'00000000000000000000000000000000')
+                 WHERE up.parent <> x'00000000000000000000000000000000'),{MEMORY_OF}
              SELECT min(up.tag), count(DISTINCT up.id) FROM up JOIN items n ON n.id = up.id
              LEFT JOIN flags a ON a.item = n.rowid AND a.flag = 1
              WHERE up.parent = x'00000000000000000000000000000000' AND coalesce(a.value, 0) = 0
-             GROUP BY up.tag COLLATE NOCASE ORDER BY up.tag COLLATE NOCASE",
-        )?;
+               AND up.id NOT IN (SELECT id FROM memory)
+             GROUP BY up.tag COLLATE NOCASE ORDER BY up.tag COLLATE NOCASE"
+        ))?;
         let v = st.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32)))?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
     }

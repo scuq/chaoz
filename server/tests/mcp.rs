@@ -135,6 +135,9 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let task = a.create(Position::LastIn(plan), "write the release notes")?;
     a.set_state(task, State::Open)?;
     let diary = a.create(Position::LastIn(ItemId::ROOT), "Diary\n\nsecret")?;
+    // F092: AI memory, one note in the scope #work and one out of it.
+    a.create(Position::LastIn(ItemId::ROOT), "Memory: work\n#ai-memory #work\n\n- the agents keep it")?;
+    a.create(Position::LastIn(ItemId::ROOT), "Memory: home\n#ai-memory\n\n- the agents keep it")?;
     send(&h2, &server, &laptop, &mut a).await;
     let mut b = Store::open(dir.path().join("b.db"))?;
     let team = b.create(Position::LastIn(ItemId::ROOT), "Team #work")?;
@@ -178,8 +181,17 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     // The scope: the notes #work of Alice and the shared note of Bob, not the diary.
     let (_, _, list, _) = post(&h2, &server, &path, &token, &call("list_notes", json!({}))).await;
     let titles: Vec<&str> = list["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
-    assert_eq!(titles.len(), 2, "{titles:?}");
-    assert!(titles.contains(&"Plan #work") && titles.contains(&"Team #work"));
+    assert_eq!(titles.len(), 3, "{titles:?}");
+    assert!(titles.contains(&"Plan #work") && titles.contains(&"Team #work") && titles.contains(&"Memory: work"));
+    // F092: the AI memory of the scope, and not the one out of it.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_notes", json!({ "tag": "ai-memory" }))).await;
+    let memory = out["result"]["structuredContent"]["notes"].as_array().unwrap().clone();
+    assert_eq!(memory.len(), 1, "{out}");
+    assert_eq!((memory[0]["title"].as_str(), memory[0]["memory"].as_bool()), (Some("Memory: work"), Some(true)));
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("search", json!({ "query": "agents keep" }))).await;
+    let hits = out["result"]["structuredContent"]["hits"].as_array().unwrap().clone();
+    assert_eq!(hits.len(), 1, "{out}");
+    assert_eq!(hits[0]["memory"], true);
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["isError"], true, "a call out of the scope fails");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("search", json!({ "query": "secret" }))).await;

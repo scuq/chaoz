@@ -3,10 +3,10 @@ import ChaozCore
 
 /// An entry of the sidebar: a fixed filter or a tag (F024).
 enum SidebarEntry: Hashable {
-    case all, untagged, todo, today, pinned, shared, archive, trash
+    case all, untagged, todo, today, pinned, shared, archive, aiMemory, trash
     case tag(String)
 
-    static let fixed: [SidebarEntry] = [.all, .untagged, .todo, .today, .pinned, .shared, .archive, .trash]
+    static let fixed: [SidebarEntry] = [.all, .untagged, .todo, .today, .pinned, .shared, .archive, .aiMemory, .trash]
 
     var title: String {
         switch self {
@@ -17,6 +17,7 @@ enum SidebarEntry: Hashable {
         case .pinned: "Pinned"
         case .shared: "Shared"
         case .archive: "Archive"
+        case .aiMemory: "AI Memory"
         case .trash: "Trash"
         case .tag(let t): String(t.split(separator: "/").last ?? Substring(t))
         }
@@ -31,6 +32,7 @@ enum SidebarEntry: Hashable {
         case .pinned: "pin"
         case .shared: "person.2"
         case .archive: "archivebox"
+        case .aiMemory: "brain"
         case .trash: "trash"
         case .tag: "number"
         }
@@ -46,6 +48,7 @@ enum SidebarEntry: Hashable {
         case .pinned: .pinned
         case .shared: .shared
         case .archive: .archived
+        case .aiMemory: .memory
         case .trash: .trash
         case .tag(let t): .tag(tag: t)
         }

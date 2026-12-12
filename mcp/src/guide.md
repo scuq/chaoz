@@ -87,6 +87,26 @@ first change.
   `get_image` gives an image up to 8 MB. You cannot add an attachment. Keep these lines when
   you replace a text.
 
+## AI memory
+
+AI memory is for agents of every kind (Claude, ChatGPT, others) to leave what the next agent
+must know. An AI memory note is a note with the tag `#ai-memory` (or a tag below it, such as
+`#ai-memory/chaoz`) in its tag line. The user does not see these notes in the lists, the tags
+or the search of the apps: only in the view AI Memory. You see them: `list_notes`, `search` and
+`read_note` give `memory: true` for them.
+
+- At the start of a task, call `list_notes` with `tag: "ai-memory"`, and read the notes that
+  apply to the task.
+- Write there what the next agent needs: decisions, conventions, the state of the work, open
+  points, where things are. Do not write secrets. Write what the user must read into a normal
+  note, not into AI memory.
+- One memory note for each project or subject, with a clear title, such as
+  `Memory: chaoz server #ai-memory`. Search first, and change the note that exists.
+- Add each entry as a short dated line with your name, such as
+  `- 2026-12-12 Claude Code: the deploy runs from ops_omni`. Correct or remove an entry that
+  is no longer true; keep the note short.
+- If your connection is limited to a tag, put that tag on the memory note too.
+
 ## Help requests
 
 The user can ask for help on a note ("Ask AI"). Then:

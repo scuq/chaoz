@@ -121,3 +121,17 @@ fn recent_notes_count_the_changes_of_their_items() {
     assert_eq!(s.recent_notes(10).unwrap(), [a], "not the trash");
     assert_eq!(s.recent_notes(1).unwrap(), [a]);
 }
+
+/// F092: the search of the user does not find an AI memory note; with include_memory it does.
+#[test]
+fn an_ai_memory_note_is_not_found_by_the_user() {
+    let (_d, mut s) = store();
+    let m = s.create(LastIn(ItemId::ROOT), "agents okapi #ai-memory").unwrap();
+    let c = s.create(LastIn(ItemId::ROOT), "user okapi").unwrap();
+    assert_eq!(found(&s, "okapi"), vec![c]);
+    let mut all: Vec<ItemId> = s.search("okapi", SearchOptions { include_memory: true, ..Default::default() }).unwrap().into_iter().map(|h| h.item).collect();
+    all.sort();
+    let mut e = vec![m, c];
+    e.sort();
+    assert_eq!(all, e);
+}

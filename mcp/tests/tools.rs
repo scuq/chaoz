@@ -206,3 +206,31 @@ fn an_agent_finds_the_note_that_exists_and_makes_no_second_one() {
     assert_eq!(r["isError"], false, "{r}");
     assert_eq!(count(), before + 2);
 }
+
+/// F092: an agent makes an AI memory note; list_notes with the tag and search give it with
+/// memory: true, read_note too, and a second note with the same title is refused.
+#[test]
+fn an_agent_finds_the_ai_memory_of_other_agents() {
+    let (_dir, store, _note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let made = tool(&b, "create_note", json!({ "text": "Memory: chaoz\n#ai-memory\n\n- 2026-12-12 Claude: the deploy runs from ops_omni" }));
+    assert_eq!(made["isError"], false, "{made}");
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    assert!(store.lock().unwrap().notes(&chaoz_core::NoteFilter::All, 50).unwrap().iter().all(|n| n.to_string() != id));
+
+    let list = tool(&b, "list_notes", json!({ "tag": "ai-memory" }));
+    let notes = list["structuredContent"]["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1, "{list}");
+    assert_eq!(notes[0]["id"], id.as_str());
+    assert_eq!(notes[0]["memory"], true);
+    let all = tool(&b, "list_notes", json!({}));
+    assert!(all["structuredContent"]["notes"].as_array().unwrap().iter().any(|n| n["id"] == id.as_str() && n["memory"] == true), "{all}");
+
+    let hits = tool(&b, "search", json!({ "query": "ops_omni" }));
+    assert_eq!(hits["structuredContent"]["hits"][0]["note"], id.as_str(), "{hits}");
+    assert_eq!(hits["structuredContent"]["hits"][0]["memory"], true);
+    assert_eq!(tool(&b, "read_note", json!({ "note": id }))["structuredContent"]["memory"], true);
+
+    let again = tool(&b, "create_note", json!({ "text": "Memory: chaoz #ai-memory" }));
+    assert_eq!(again["isError"], true, "{again}");
+}

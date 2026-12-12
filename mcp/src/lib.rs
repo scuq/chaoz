@@ -34,7 +34,7 @@ pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -84,6 +84,8 @@ pub struct NoteRef {
     pub changed_ms: u64,
     /// The name of the owner of a note of a different user.
     pub owner: Option<String>,
+    /// An AI memory note: it has the tag `ai-memory` (ADR-044).
+    pub memory: bool,
 }
 
 /// A match of a search in the scope.
@@ -206,7 +208,7 @@ pub fn tools(rights: Rights) -> Vec<Value> {
              schema(json!({}), &[]), true),
         tool("search", "Finds notes and items with each word of the query: each word must be in the item, and the last word can be the start of a word. Gives the note, its title, the item, and a snippet. Search for the title or the subject before you make a note: change the note that exists.",
              schema(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &["query"]), true),
-        tool("list_notes", "Lists the notes, the newest change first. With a tag, only the notes with that #tag or a tag below it, such as #area/project for #area.",
+        tool("list_notes", "Lists the notes, the newest change first. With a tag, only the notes with that #tag or a tag below it, such as #area/project for #area. With the tag ai-memory, the AI memory notes of the agents.",
              schema(json!({ "tag": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }), &[]), true),
         tool("read_note", "Reads a note: its text in Markdown, its items as an outline with ids, depths, and task states, and its attachments. A note with items is an outline: the apps show only the first line of its text, then the items.",
              schema(json!({ "note": id }), &["note"]), true),
@@ -296,8 +298,13 @@ fn title_key(text: &str) -> String {
 
 /// The title of a note in the scope of the connection.
 fn note_title(backend: &dyn Backend, note: ItemId) -> Result<String> {
-    let v = backend.read(note, &mut |s| Ok(json!(title(&s.get(note)?.text))))?;
-    Ok(v.as_str().unwrap_or_default().to_string())
+    Ok(note_head(backend, note)?.0)
+}
+
+/// The title of a note in the scope of the connection, and true if it is an AI memory note.
+fn note_head(backend: &dyn Backend, note: ItemId) -> Result<(String, bool)> {
+    let v = backend.read(note, &mut |s| Ok(json!([title(&s.get(note)?.text), s.is_memory(note)?])))?;
+    Ok((v[0].as_str().unwrap_or_default().to_string(), v[1].as_bool().unwrap_or(false)))
 }
 
 /// A note of the connection with the same title as `text`, found through the search (F087).
@@ -349,6 +356,7 @@ pub fn note_json(s: &Store, note: ItemId) -> Result<Value> {
         "changed_ms": top.changed_ms,
         "items": items,
         "attachments": attachments,
+        "memory": s.is_memory(note)?,
     }))
 }
 
@@ -385,11 +393,16 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
     match name {
         "search" => {
             let hits = backend.search(arg_text(args, "query")?, limit(args, 20, 100))?;
-            let mut titles = std::collections::HashMap::new();
+            let mut heads = std::collections::HashMap::new();
             for h in &hits {
-                titles.entry(h.note).or_insert_with(|| note_title(backend, h.note).unwrap_or_default());
+                heads.entry(h.note).or_insert_with(|| note_head(backend, h.note).unwrap_or_default());
             }
-            Ok(json!({ "hits": hits.iter().map(|h| json!({ "note": h.note.to_string(), "title": titles[&h.note], "item": h.item.to_string(), "snippet": h.snippet })).collect::<Vec<_>>() }))
+            Ok(json!({ "hits": hits.iter().map(|h| {
+                let (t, memory) = &heads[&h.note];
+                let mut v = json!({ "note": h.note.to_string(), "title": t, "item": h.item.to_string(), "snippet": h.snippet });
+                if *memory { v["memory"] = json!(true); }
+                v
+            }).collect::<Vec<_>>() }))
         }
         "list_notes" => {
             let tag = args.get("tag").and_then(Value::as_str).map(|t| t.trim_start_matches('#'));
@@ -397,6 +410,7 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
             Ok(json!({ "notes": notes.iter().map(|n| {
                 let mut v = json!({ "id": n.id.to_string(), "title": n.title, "changed_ms": n.changed_ms });
                 if let Some(o) = &n.owner { v["owner"] = json!(o); }
+                if n.memory { v["memory"] = json!(true); }
                 v
             }).collect::<Vec<_>>() }))
         }

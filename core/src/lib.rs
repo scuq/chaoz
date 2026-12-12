@@ -36,7 +36,7 @@ pub use help::{HelpRequest, RequestState};
 pub use hlc::{Clock, MAX_AHEAD_MS, Stamp, wall_ms};
 pub use id::ItemId;
 pub use outline_text::{OutlineLine, parse_outline};
-pub use notes::{Flag, NoteFilter, PersonalBatch, PersonalOp, PersonalValue};
+pub use notes::{Flag, MEMORY_TAG, NoteFilter, PersonalBatch, PersonalOp, PersonalValue};
 pub use peer::{PeerState, ShareMark, ShareRole};
 pub use search::{Order, Search, SearchHit, SearchOptions};
 pub use version::{Author, DiffLine, NoteContent, RestoreReport, VersionInfo, VersionItem, diff_lines};

@@ -101,7 +101,7 @@ impl Store {
 
     /// The notes of a backup: the notes not in the trash, then the archived notes (true).
     fn backup_notes(&self) -> Result<Vec<(ItemId, bool)>> {
-        let mut out: Vec<(ItemId, bool)> = self.notes(&NoteFilter::All, usize::MAX >> 1)?.into_iter().map(|n| (n, false)).collect();
+        let mut out: Vec<(ItemId, bool)> = self.notes_with(&NoteFilter::All, usize::MAX >> 1, true)?.into_iter().map(|n| (n, false)).collect();
         out.extend(self.notes(&NoteFilter::Archived, usize::MAX >> 1)?.into_iter().map(|n| (n, true)));
         Ok(out)
     }
@@ -312,6 +312,8 @@ mod tests {
         s.set_state(milk, State::Done).unwrap();
         let old = s.create(Position::LastIn(ItemId::ROOT), "Old").unwrap();
         s.set_flag(old, Flag::Archived, true).unwrap();
+        // F092: an AI memory note is in the backup too.
+        let memory = s.create(Position::LastIn(ItemId::ROOT), "Memory #ai-memory").unwrap();
         let gone = s.create(Position::LastIn(ItemId::ROOT), "Gone").unwrap();
         s.delete(gone).unwrap();
         let missing = "cd".repeat(32);
@@ -319,7 +321,7 @@ mod tests {
 
         let mut out = Vec::new();
         let sum = s.backup(&mut out, 1_797_000_000_000, &mut |h| s.attachment_bytes(h)).unwrap();
-        assert_eq!(sum, BackupSummary { notes: 4, attachments: 1, missing: 1, bytes: out.len() as u64 });
+        assert_eq!(sum, BackupSummary { notes: 5, attachments: 1, missing: 1, bytes: out.len() as u64 });
 
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap();
         let read = |z: &mut zip::ZipArchive<_>, name: &str| {
@@ -333,6 +335,7 @@ mod tests {
         assert!(names.contains(&trip), "{names:?}");
         assert!(names.contains(&format!("archive/old-{}.md", end(old))), "{names:?}");
         assert!(!names.iter().any(|n| n.contains("gone")), "{names:?}");
+        assert!(names.iter().any(|n| n.starts_with("notes/") && n.contains(&end(memory))), "{names:?}");
         let img = format!("attachments/{}.png", a.hash);
         assert!(names.contains(&img));
         assert_eq!(read(&mut z, &trip), format!("Trip \"Lisbon\"\n#travel\n![map](../{img})\n"));

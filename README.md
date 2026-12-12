@@ -126,12 +126,19 @@ while you type in an item. The mode is dim while the keys are in the sidebar, th
 search. On the right it shows whether Markdown characters and done items are hidden.
 
 The sidebar shows All Notes, Untagged, Todo (notes with an open task), Today, Pinned, Archive,
-and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
+AI Memory, and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
 the note list. View › Show or Hide the Sidebar (⌃⌘S) hides it. File › Pin Note (⌃⌘P)
 puts a note first in each list; File › Archive Note (⌃⌘A) moves it to the Archive; File › Put Back
 takes a note out of the Trash. Search does not find an archived note: open the Archive in the
 sidebar to see it. Right-click a note in the list for its menu: Pin, Archive, Share, Export, Move to
 Trash, or Put Back. The web client has the same menu and the same commands in its palette.
+
+AI Memory is for the agents (F092, ADR-044). A note with the tag `#ai-memory`, or a tag below it,
+is an AI memory note: agents of different kinds leave there what the next agent must know. The
+lists, the tags and the search of the apps do not show these notes; the view AI Memory does. To
+make a note AI memory, add the tag; to bring it back, remove the tag. The agents see these notes
+in `list_notes`, `search` and `read_note`, marked `memory: true`, within the scope of their
+connection.
 
 The note list shows the title, two lines of the text without Markdown marks, and the date of the
 last change. Drag its edge to change its width; the app keeps it.

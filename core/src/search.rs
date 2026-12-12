@@ -30,11 +30,14 @@ pub struct SearchOptions {
     /// Also give items of archived notes. The archive is for browsing only (F080), so the
     /// default leaves them out.
     pub include_archived: bool,
+    /// Also give items of AI memory notes (ADR-044). The user's clients leave them out; the
+    /// agents see them.
+    pub include_memory: bool,
 }
 
 impl Default for SearchOptions {
     fn default() -> Self {
-        SearchOptions { limit: 20, order: Order::Auto, include_trash: false, include_archived: false }
+        SearchOptions { limit: 20, order: Order::Auto, include_trash: false, include_archived: false, include_memory: false }
     }
 }
 
@@ -139,6 +142,7 @@ impl Store {
         };
         let mut st = self.db.prepare_cached(sql)?;
         let mut rows = st.query([&q])?;
+        let memory = if opts.include_memory { None } else { Some(self.memory_notes()?) };
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         while out.len() < opts.limit {
@@ -156,6 +160,12 @@ impl Store {
             if !opts.include_archived
                 && let Some(n) = note
                 && self.flag(n, crate::Flag::Archived)?.0
+            {
+                continue;
+            }
+            if let Some(m) = &memory
+                && let Some(n) = note
+                && m.contains(&n)
             {
                 continue;
             }

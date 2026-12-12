@@ -1018,6 +1018,34 @@ for (const name of names) {
       await page.waitForFunction(() => !chaoz.rows().includes("Okapi notes"));
     }
     step("a right click on a note opens its menu: pin, archive, trash, and put back; search does not find an archived note");
+
+    // AI memory (F092): a note with the tag #ai-memory is not in All Notes, the tags or the
+    // search; the view AI Memory shows it.
+    {
+      const memory = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Memory of the agents\n#ai-memory #agentsonly\n\n- a quokka fact");
+        await chaoz.refresh();
+        return id;
+      });
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+      await page.waitForFunction(() => chaoz.rows().length > 0);
+      assert.ok(!(await page.evaluate(() => chaoz.rows())).includes("Memory of the agents"));
+      const tags = await page.locator(".sidebar button").allTextContents();
+      assert.ok(!tags.some((t) => /ai-memory|agentsonly/.test(t)), tags.join(", "));
+      const search = page.locator(".list input[type=search]");
+      await search.fill("quokka");
+      await page.waitForFunction(() => document.querySelector(".list .none") && chaoz.count() === 0);
+      await search.fill("");
+      await page.locator(".sidebar button", { hasText: "AI Memory" }).click();
+      await page.waitForFunction(() => chaoz.rows().includes("Memory of the agents"));
+      await page.evaluate(async (id) => {
+        await chaoz.call("trash", id);
+        await chaoz.refresh();
+      }, memory);
+      await page.waitForFunction(() => !chaoz.rows().includes("Memory of the agents"));
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    }
+    step("a note with the tag #ai-memory is only in the view AI Memory, not in the lists, the tags or the search");
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
 

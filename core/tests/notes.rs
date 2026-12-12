@@ -99,3 +99,37 @@ fn an_old_store_gets_its_tags_at_open() {
     assert_eq!(s.notes(&Tag("tag".into()), 10).unwrap(), [n]);
     assert_eq!(s.notes(&Todo, 10).unwrap(), [n]);
 }
+
+/// F092: a note with the tag #ai-memory is only in the view Memory, in Archived when it is
+/// archived, and in a list of a caller that asks for it. Its tags are not in the tag list.
+#[test]
+fn an_ai_memory_note_is_only_in_its_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let plain = s.create(LastIn(ItemId::ROOT), "Plan #work\n- [ ] call").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let mem = s.create(LastIn(ItemId::ROOT), "Memory: chaoz\n#AI-Memory #work #agents\n- [ ] open point").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    // The tag in an item of an outline, and a tag below ai-memory, count too.
+    let outline = s.create(LastIn(ItemId::ROOT), "Outline memory").unwrap();
+    s.create(LastIn(outline), "entry #ai-memory/chaoz").unwrap();
+
+    assert!(s.is_memory(mem).unwrap() && s.is_memory(outline).unwrap() && !s.is_memory(plain).unwrap());
+    for f in [All, Todo, Tag("work".into()), ChangedSince(0)] {
+        assert_eq!(s.notes(&f, 10).unwrap(), [plain], "{f:?}");
+    }
+    assert!(s.notes(&Tag("ai-memory".into()), 10).unwrap().is_empty());
+    assert!(s.notes(&Untagged, 10).unwrap().is_empty());
+    assert_eq!(s.notes(&Memory, 10).unwrap(), [outline, mem]);
+    assert_eq!(s.notes_with(&All, 10, true).unwrap(), [outline, mem, plain]);
+    assert_eq!(s.notes_with(&Tag("ai-memory".into()), 10, true).unwrap(), [outline, mem]);
+    assert_eq!(s.tags().unwrap(), [("work".to_string(), 1)]);
+
+    s.set_flag(mem, Flag::Archived, true).unwrap();
+    assert_eq!(s.notes(&Memory, 10).unwrap(), [outline]);
+    assert_eq!(s.notes(&Archived, 10).unwrap(), [mem]);
+    s.delete(outline).unwrap();
+    assert!(s.notes(&Memory, 10).unwrap().is_empty());
+    assert_eq!(s.notes(&Trash, 10).unwrap(), [outline]);
+}
