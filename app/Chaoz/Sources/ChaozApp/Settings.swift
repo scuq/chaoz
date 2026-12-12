@@ -15,8 +15,9 @@ struct AppSettings: Equatable {
     /// 16 points with a line height of 1.5 in a column of 72 characters (F072).
     var fontSize: Double = 16
     var lineHeight: Double = 1.5
-    /// Characters; nil uses the full width. A centered column is the default (F022).
-    var lineWidth: Int? = 72
+    /// Characters; nil uses the full width, the default since F090. Before, a centered column of
+    /// 72 characters was the default (F022).
+    var lineWidth: Int? = nil
     var hidesMarkdown = false
     /// The two global keys of quick capture (F010); nil is a removed key.
     var captureKeys: [Shortcut?] = Shortcut.captureDefaults
@@ -28,6 +29,8 @@ struct AppSettings: Equatable {
         if d.object(forKey: "fontSize") != nil { s.fontSize = d.double(forKey: "fontSize") }
         if d.object(forKey: "lineHeight") != nil { s.lineHeight = d.double(forKey: "lineHeight") }
         if d.object(forKey: "lineWidth") != nil { s.lineWidth = d.integer(forKey: "lineWidth") > 0 ? d.integer(forKey: "lineWidth") : nil }
+        // Before F090 each save stored the old default of 72: it becomes the full width once.
+        if d.integer(forKey: "settingsVersion") < 2 && s.lineWidth == 72 { s.lineWidth = nil }
         s.hidesMarkdown = d.bool(forKey: "hidesMarkdown")
         if let data = d.data(forKey: "captureKeys"),
            let keys = try? JSONDecoder().decode([Shortcut?].self, from: data), keys.count == 2 {
@@ -42,6 +45,7 @@ struct AppSettings: Equatable {
         d.set(fontSize, forKey: "fontSize")
         d.set(lineHeight, forKey: "lineHeight")
         d.set(lineWidth ?? 0, forKey: "lineWidth")
+        d.set(2, forKey: "settingsVersion")
         d.set(hidesMarkdown, forKey: "hidesMarkdown")
         d.set(try? JSONEncoder().encode(captureKeys), forKey: "captureKeys")
     }

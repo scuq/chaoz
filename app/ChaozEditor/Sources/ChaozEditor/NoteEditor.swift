@@ -157,7 +157,7 @@ public struct ReadingSettings: Equatable, Sendable {
     /// Hides the marks of bold, italic, code, links, and headings outside the line of the cursor.
     public var hidesMarkdown: Bool
 
-    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = 72, hidesMarkdown: Bool = false) {
+    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false) {
         self.font = font
         self.fontSize = fontSize
         self.lineHeight = lineHeight

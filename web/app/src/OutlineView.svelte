@@ -1315,7 +1315,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-    max-width: var(--outline-width, 44em);
+    max-width: var(--outline-width, calc(100% - 2 * clamp(24px, 6vw, 96px) + 48px));
     width: 100%;
     margin: 0 auto;
     padding: 4px 24px 0;
@@ -1362,7 +1362,7 @@
 
   .space {
     position: relative;
-    max-width: var(--outline-width, 44em);
+    max-width: var(--outline-width, calc(100% - 2 * clamp(24px, 6vw, 96px) + 48px));
     margin: 0 auto;
   }
 
@@ -1463,7 +1463,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    max-width: var(--outline-width, 44em);
+    max-width: var(--outline-width, calc(100% - 2 * clamp(24px, 6vw, 96px) + 48px));
     width: 100%;
     margin: 0 auto;
     padding: 6px 24px;

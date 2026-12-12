@@ -20,6 +20,7 @@ import { mount, unmount } from "svelte";
 import OutlineView from "../OutlineView.svelte";
 import { Outline } from "../lib/outline.js";
 import { markdown, opml } from "../lib/export.js";
+import { widthValues } from "../lib/settings.js";
 
 const native = window.webkit?.messageHandlers?.chaoz;
 const send = (message) => (native ? native.postMessage(message) : Promise.resolve(false));
@@ -337,6 +338,8 @@ window.chaoz = {
   /// The colors and fonts (EditorTheme) and the reading settings as CSS values.
   async setLook(values, hide, reading) {
     for (const [k, v] of Object.entries(values)) document.documentElement.style.setProperty(k, v);
+    // The margin and the width of the outline come from the line width, as in the web client.
+    if (reading) for (const [k, v] of Object.entries(widthValues(reading.lineWidth))) document.documentElement.style.setProperty(k, v);
     editor.setHide(hide);
     look = { ...look, hide, reading: reading ?? look.reading };
     view().requestMeasure();

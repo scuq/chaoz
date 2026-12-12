@@ -136,8 +136,10 @@ Trash, or Put Back. The web client has the same menu and the same commands in it
 The note list shows the title, two lines of the text without Markdown marks, and the date of the
 last change. Drag its edge to change its width; the app keeps it.
 
-The editor shows a note as a centered column of 72 characters, in 16 points with a line height of
-1.5 (change them in Settings; Settings › Reset Text to Defaults goes back). The first line of a note
+The editor shows a note at the full width of the window, with a margin left and right that grows
+with the window (24 to 96 pixels), in 16 points with a line height of 1.5. Settings › Use the full
+width off gives a centered column of 72 characters, or the width that you set. Settings › Reset Text
+to Defaults goes back. The first line of a note
 is its title: larger and bold, unless it is a heading.
 The text is in Atkinson Hyperlegible Next, a font made so that similar letters differ; Aa › Font
 or Settings › Font changes it to IBM Plex Sans, the system font (SF Pro), or a serif. The web client

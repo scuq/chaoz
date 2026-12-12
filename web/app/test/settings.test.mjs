@@ -22,9 +22,21 @@ test("settings: the defaults, the limits, and the full width", () => {
   assert.deepEqual(load(s), { ...DEFAULTS });
 });
 
+test("settings: F090, the full width is the default, also for the old stored default of 72", () => {
+  assert.equal(DEFAULTS.lineWidth, null);
+  const s = memory();
+  s.setItem("chaoz-settings", JSON.stringify({ theme: "dark", fontSize: 16, lineHeight: 1.5, lineWidth: 72 }));
+  assert.equal(load(s).lineWidth, null);
+  s.setItem("chaoz-settings", JSON.stringify({ theme: "dark", lineWidth: 90 }));
+  assert.equal(load(s).lineWidth, 90);
+  save({ ...DEFAULTS, lineWidth: 72 }, s);
+  assert.equal(load(s).lineWidth, 72, "a column that the user chose after F090 stays");
+});
+
 test("settings: the CSS values give the look of the client before settings", () => {
-  assert.deepEqual(cssValues(DEFAULTS), { "--note-font": '"Atkinson Hyperlegible Next", system-ui, sans-serif', "--reading-size": "16px", "--reading-height": "1.5", "--reading-width": "36em", "--outline-width": "44em" });
-  assert.equal(cssValues({ ...DEFAULTS, lineWidth: null })["--reading-width"], "none");
+  assert.deepEqual(cssValues({ ...DEFAULTS, lineWidth: 72 }), { "--note-font": '"Atkinson Hyperlegible Next", system-ui, sans-serif', "--reading-size": "16px", "--reading-height": "1.5", "--reading-width": "36em", "--page-margin": "24px", "--outline-width": "44em" });
+  assert.equal(cssValues(DEFAULTS)["--reading-width"], "none");
+  assert.equal(cssValues(DEFAULTS)["--page-margin"], "clamp(24px, 6vw, 96px)");
 });
 
 test("endpoints: the scope, the rights, and the form", () => {

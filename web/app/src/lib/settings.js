@@ -23,7 +23,15 @@ export const FONTS = [
 ];
 
 /// The defaults: the look of the client before it had settings.
-export const DEFAULTS = Object.freeze({ theme: "system", font: "atkinson", fontSize: 16, lineHeight: 1.5, lineWidth: 72 });
+/// `lineWidth` null is the full width: the default since F090.
+export const DEFAULTS = Object.freeze({ theme: "system", font: "atkinson", fontSize: 16, lineHeight: 1.5, lineWidth: null });
+/// The width of the column when the user turns the full width off.
+export const COLUMN = 72;
+/// The margin left and right of a note at the full width: it grows with the window.
+export const PAGE_MARGIN = "clamp(24px, 6vw, 96px)";
+/// The version of the stored settings. Before 2, a column of 72 characters was the default, and
+/// each save stored it: load takes it as the new default, the full width.
+const VERSION = 2;
 export const LIMITS = Object.freeze({ fontSize: [11, 28], lineHeight: [1, 2], lineWidth: [40, 120] });
 
 const clamp = (v, [lo, hi], d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -37,20 +45,22 @@ export function clean(value) {
     font: FONTS.some(([f]) => f === v.font) ? v.font : DEFAULTS.font,
     fontSize: Math.round(clamp(Number(v.fontSize), LIMITS.fontSize, DEFAULTS.fontSize)),
     lineHeight: Math.round(clamp(Number(v.lineHeight), LIMITS.lineHeight, DEFAULTS.lineHeight) * 20) / 20,
-    lineWidth: v.lineWidth === null ? null : Math.round(clamp(Number(v.lineWidth ?? DEFAULTS.lineWidth), LIMITS.lineWidth, DEFAULTS.lineWidth)),
+    lineWidth: v.lineWidth === null || v.lineWidth === undefined ? null : Math.round(clamp(Number(v.lineWidth), LIMITS.lineWidth, COLUMN)),
   };
 }
 
 export function load(storage = globalThis.localStorage) {
   try {
-    return clean(JSON.parse(storage.getItem(KEY) ?? "{}"));
+    const v = JSON.parse(storage.getItem(KEY) ?? "{}") ?? {};
+    if (v.v !== VERSION && v.lineWidth === COLUMN) v.lineWidth = null;
+    return clean(v);
   } catch {
     return clean({});
   }
 }
 
 export function save(settings, storage = globalThis.localStorage) {
-  storage.setItem(KEY, JSON.stringify(clean(settings)));
+  storage.setItem(KEY, JSON.stringify({ ...clean(settings), v: VERSION }));
 }
 
 /// The CSS values of the settings. A character of the text font is about half its size: 72
@@ -60,10 +70,19 @@ export function cssValues(s) {
     "--note-font": (FONTS.find(([f]) => f === s.font) ?? FONTS[0])[2],
     "--reading-size": `${s.fontSize}px`,
     "--reading-height": String(s.lineHeight),
-    "--reading-width": s.lineWidth === null ? "none" : `${s.lineWidth / 2}em`,
-    // The outline has room for 16 more characters, for the indent of its items.
-    "--outline-width": s.lineWidth === null ? "none" : `${(s.lineWidth + 16) / 2}em`,
+    ...widthValues(s.lineWidth),
   };
+}
+
+/// The CSS values of the line width, for the web client and the page of the Mac app. At the full
+/// width the text keeps a margin of `PAGE_MARGIN` left and right (F090); the column has 24px.
+export function widthValues(lineWidth) {
+  if (lineWidth === null || lineWidth === undefined) {
+    // The outline has 24px of padding of its own.
+    return { "--reading-width": "none", "--page-margin": PAGE_MARGIN, "--outline-width": `calc(100% - 2 * ${PAGE_MARGIN} + 48px)` };
+  }
+  // The outline has room for 16 more characters, for the indent of its items.
+  return { "--reading-width": `${lineWidth / 2}em`, "--page-margin": "24px", "--outline-width": `${(lineWidth + 16) / 2}em` };
 }
 
 /// Puts the settings on the page: the theme as `data-theme` of the root, the rest as CSS values.
