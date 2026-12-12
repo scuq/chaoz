@@ -34,7 +34,7 @@ pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. Before you make a note, search for it: change the note that exists, do not make a second one. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]

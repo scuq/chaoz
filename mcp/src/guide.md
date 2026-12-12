@@ -55,7 +55,12 @@ first change.
 - The apps show headings (`#` to `######`), **bold**, *emphasis*, ***both***,
   ~~strikethrough~~, `code`, quotes (`>`), lists, links `[text](address)`, horizontal rules
   (`---`, `***`, `___`), and tables (a header line, then a line such as `|---|---|`).
-- A line `[[_TOC_]]` shows a table of contents: the headings of the note as links.
+- **Table of contents**: a line `[[_TOC_]]` shows the headings of the note as links. Each text
+  note with headings has this line: put it after the title line and the tag line, before the
+  first heading. Use only this syntax for a table of contents: do not write a list of links.
+- **Headings are short**: a few words, at most about 60 characters, such as `## HA audit`. A
+  heading names a part of the note. Put a sentence, an instruction, or a description in the text
+  below the heading, not in the heading.
 - **Code blocks**: fences of three backticks or three tildes (`~~~`), or lines indented by four
   spaces after an empty line. Put the language after the opening fence, such as ```` ```python ````:
   the apps then color the code. They know JavaScript, TypeScript, JSON, Python, shell, Go, Rust,
