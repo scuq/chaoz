@@ -276,7 +276,7 @@ To use a different file, give `--store PATH` or set `CHAOZ_STORE`.
 The app and the tool sync the store with a chaoz server (F031).
 In the app, open Settings (Command-,), type the address of the server under Account, and click Sign In.
 The browser opens the consent page of the server. Sign in there and approve the Mac.
-Then the app sends each change after a pause of 2 s and gets the changes of other devices at once, through the live channel.
+Then the app sends each change after a pause of 2 s and gets the changes of other devices and of AI agents at once, through the live channel. The connection to the live channel stays open; after a loss of the connection the app syncs at once.
 The status line shows the sync only if it fails or waits for more than 30 s.
 Sign Out asks if the notes on the Mac stay or go.
 
@@ -344,6 +344,7 @@ cargo run --release -p chaoz-bench -- --app app/Chaoz/.build/release/Chaoz   # a
 The agent reads and changes the notes of the store of the app. Add `--read-only` for an agent that only reads.
 The tool `guide` tells the agent how chaoz notes work: text notes and outlines, tags, tasks, and the layouts of notes about repositories and reference code.
 An agent makes an outline in one call: `create_note` with `outline`, a Markdown list.
+Before an agent makes a note, it searches for it: `create_note` refuses a title that a note has and gives the id of that note, so that the agent changes that note.
 For Claude Code, run this command once:
 
 ```sh

@@ -3,6 +3,9 @@
 //! - The tools are the commands of the user, written once: search, list and read notes, get an
 //!   image, create a note (with an outline in one call), change text, add (one or many), move,
 //!   check, and delete items, list versions, and list, take, and finish help requests (F036).
+//! - `search` gives the title of the note of each hit, and `create_note` refuses a title that a
+//!   note of the connection has, with the id of that note, so that an agent changes the note that
+//!   exists (F087). With `new: true` it makes the note all the same.
 //! - `guide` gives the rules of the format to the agent (F061, `guide.md`), and the instructions
 //!   of `initialize` tell the agent to read it.
 //! - A `Backend` gives the notes in the scope of one connection and decides the rights. The
@@ -31,7 +34,7 @@ pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. Before you make a note, search for it: change the note that exists, do not make a second one. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -201,7 +204,7 @@ pub fn tools(rights: Rights) -> Vec<Value> {
     let mut v = vec![
         tool("guide", "Gives the rules of chaoz for agents: text notes and outlines, titles, tags, tasks, Markdown, attachments, help requests, and the layouts of notes about code. Read it one time before your first change.",
              schema(json!({}), &[]), true),
-        tool("search", "Finds notes and items with each word of the query: each word must be in the item, and the last word can be the start of a word. Gives the note, the item, and a snippet.",
+        tool("search", "Finds notes and items with each word of the query: each word must be in the item, and the last word can be the start of a word. Gives the note, its title, the item, and a snippet. Search for the title or the subject before you make a note: change the note that exists.",
              schema(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &["query"]), true),
         tool("list_notes", "Lists the notes, the newest change first. With a tag, only the notes with that #tag or a tag below it, such as #area/project for #area.",
              schema(json!({ "tag": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }), &[]), true),
@@ -215,8 +218,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
              schema(json!({ "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }), &[]), true),
     ];
     if rights.create {
-        v.push(tool("create_note", "Makes a new note. The first line of the text is the title. With outline, the note is an outline: a Markdown list where each line is one item, an indent of 2 spaces or a tab is one level, \"- [ ] \" is an open task and \"- [x] \" a done task. For an outline, give only the title line and the tags as the text.",
-                    schema(json!({ "text": { "type": "string" }, "outline": { "type": "string", "description": "A Markdown list: one line is one item" } }), &["text"]), false));
+        v.push(tool("create_note", "Makes a new note. Search first: if a note on the subject exists, change it with change_text or add_items. If a note in the connection has the same title (the tags do not count), the call makes nothing and gives the id of that note; with new: true it makes the second note all the same. The first line of the text is the title. With outline, the note is an outline: a Markdown list where each line is one item, an indent of 2 spaces or a tab is one level, \"- [ ] \" is an open task and \"- [x] \" a done task. For an outline, give only the title line and the tags as the text.",
+                    schema(json!({ "text": { "type": "string" }, "outline": { "type": "string", "description": "A Markdown list: one line is one item" }, "new": { "type": "boolean", "description": "Make the note also if a note with the same title exists" } }), &["text"]), false));
     }
     if rights.write {
         v.extend([
@@ -279,6 +282,43 @@ fn state_name(st: State) -> &'static str {
 
 fn title(text: &str) -> String {
     text.lines().next().unwrap_or("").trim_start_matches('#').trim().chars().take(120).collect()
+}
+
+/// The title of a note for a match: no tags, small letters, one space between the words.
+fn title_key(text: &str) -> String {
+    title(text)
+        .split_whitespace()
+        .filter(|w| !(w.starts_with('#') && w[1..].starts_with(|c: char| c.is_alphanumeric())))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The title of a note in the scope of the connection.
+fn note_title(backend: &dyn Backend, note: ItemId) -> Result<String> {
+    let v = backend.read(note, &mut |s| Ok(json!(title(&s.get(note)?.text))))?;
+    Ok(v.as_str().unwrap_or_default().to_string())
+}
+
+/// A note of the connection with the same title as `text`, found through the search (F087).
+fn same_title(backend: &dyn Backend, text: &str) -> Option<(ItemId, String)> {
+    let want = title_key(text);
+    let query = want.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    if query.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for h in backend.search(&query, 100).ok()? {
+        if !seen.insert(h.note) {
+            continue;
+        }
+        if let Ok(t) = note_title(backend, h.note)
+            && title_key(&t) == want
+        {
+            return Some((h.note, t));
+        }
+    }
+    None
 }
 
 /// The note as the tool `read_note` gives it.
@@ -345,7 +385,11 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
     match name {
         "search" => {
             let hits = backend.search(arg_text(args, "query")?, limit(args, 20, 100))?;
-            Ok(json!({ "hits": hits.iter().map(|h| json!({ "note": h.note.to_string(), "item": h.item.to_string(), "snippet": h.snippet })).collect::<Vec<_>>() }))
+            let mut titles = std::collections::HashMap::new();
+            for h in &hits {
+                titles.entry(h.note).or_insert_with(|| note_title(backend, h.note).unwrap_or_default());
+            }
+            Ok(json!({ "hits": hits.iter().map(|h| json!({ "note": h.note.to_string(), "title": titles[&h.note], "item": h.item.to_string(), "snippet": h.snippet })).collect::<Vec<_>>() }))
         }
         "list_notes" => {
             let tag = args.get("tag").and_then(Value::as_str).map(|t| t.trim_start_matches('#'));
@@ -428,7 +472,15 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 Some(o) => outline_lines(o)?,
                 None => Vec::new(),
             };
-            let id = backend.create(arg_text(args, "text")?, &lines)?;
+            let text = arg_text(args, "text")?;
+            if !args.get("new").and_then(Value::as_bool).unwrap_or(false)
+                && let Some((id, t)) = same_title(backend, text)
+            {
+                return Err(Error::Other(format!(
+                    "a note with the title \"{t}\" exists: {id}. Read it with read_note and change it with change_text or add_items. To make a second note all the same, call create_note again with new: true."
+                )));
+            }
+            let id = backend.create(text, &lines)?;
             Ok(json!({ "id": id.to_string(), "items": lines.len() }))
         }
         "change_text" | "add_item" | "add_items" | "move_item" | "check_item" | "delete_item" if rights.write => {

@@ -183,3 +183,26 @@ fn a_reference_code_note_has_only_its_tags() {
     let tags: Vec<String> = store.lock().unwrap().tags().unwrap().into_iter().map(|(t, _)| t).collect();
     assert!(tags.contains(&"oidc".to_string()) && !tags.iter().any(|t| t.starts_with("include")), "{tags:?}");
 }
+
+/// F087: search gives the title of each note, and create_note refuses a title that a note has,
+/// with the id of that note. The tags and the case do not count. With new: true it makes the note.
+#[test]
+fn an_agent_finds_the_note_that_exists_and_makes_no_second_one() {
+    let (_dir, store, note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let hits = tool(&b, "search", json!({ "query": "train" }));
+    assert_eq!(hits["structuredContent"]["hits"][0]["title"], "Trip #travel", "{hits}");
+
+    let count = || store.lock().unwrap().children(ItemId::ROOT).unwrap().len();
+    let before = count();
+    let r = tool(&b, "create_note", json!({ "text": "trip #holiday\n\nLisbon" }));
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(r["content"][0]["text"].as_str().unwrap().contains(&note.to_string()), "{r}");
+    assert_eq!(count(), before);
+
+    let r = tool(&b, "create_note", json!({ "text": "Trip to Lisbon" }));
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(&b, "create_note", json!({ "text": "Trip", "new": true }));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(count(), before + 2);
+}

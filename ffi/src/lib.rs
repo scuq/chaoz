@@ -1105,14 +1105,14 @@ impl SyncLogin {
         let account = login.finish(std::time::Duration::from_secs(timeout_seconds.into()))?;
         let v = vault();
         v.save(&account).map_err(ChaozError::from)?;
-        Ok(Arc::new(SyncClient { client: chaoz_sync::Client::new(account, v, chaoz_sync::Tls::default())? }))
+        Ok(Arc::new(SyncClient::new(chaoz_sync::Client::new(account, v, chaoz_sync::Tls::default())?)))
     }
 }
 
 /// The client of the account in the keychain, or none with no sign-in.
 #[uniffi::export]
 pub fn sync_restore() -> Result<Option<Arc<SyncClient>>> {
-    Ok(chaoz_sync::Client::restore(vault(), chaoz_sync::Tls::default())?.map(|client| Arc::new(SyncClient { client })))
+    Ok(chaoz_sync::Client::restore(vault(), chaoz_sync::Tls::default())?.map(|client| Arc::new(SyncClient::new(client))))
 }
 
 /// The changes that `fetch` got, for `apply`.
@@ -1123,7 +1123,71 @@ pub struct SyncFetched(Mutex<Option<chaoz_sync::Fetched>>);
 /// thread, except `apply`, which only merges.
 #[derive(uniffi::Object)]
 pub struct SyncClient {
-    client: chaoz_sync::Client,
+    client: Arc<chaoz_sync::Client>,
+    /// The listener of the live channel, from the first `wait_change` on (F088).
+    live: Mutex<Option<Listener>>,
+    /// True after the first listener started.
+    started: std::sync::atomic::AtomicBool,
+}
+
+/// A message of the listener thread to `wait_change`.
+enum Heard {
+    Change,
+    Failed(chaoz_sync::Error),
+}
+
+/// A thread that keeps one connection to the live channel open and gives each change to
+/// `wait_change`. Before, each `wait_change` opened a new connection, and a change in the gap
+/// between two connections waited for the next timer of the app.
+struct Listener {
+    heard: std::sync::mpsc::Receiver<Heard>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Listener {
+    /// Starts the thread. After a connection that is not the first, it gives a change, so that
+    /// the app syncs the changes that came while it had no connection.
+    fn start(client: Arc<chaoz_sync::Client>, first: bool) -> Self {
+        use std::sync::atomic::Ordering;
+        let (tx, heard) = std::sync::mpsc::channel();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            let mut again = !first;
+            while !flag.load(Ordering::Relaxed) {
+                if again && tx.send(Heard::Change).is_err() {
+                    return;
+                }
+                again = true;
+                // The server sends a sign of life at each heartbeat, so the thread sees the stop.
+                let r = client.listen(&flag, std::time::Duration::from_secs(24 * 3600), |_| {
+                    let _ = tx.send(Heard::Change);
+                });
+                if let Err(e) = r {
+                    let _ = tx.send(Heard::Failed(e));
+                    return;
+                }
+            }
+        });
+        Listener { heard, stop }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl SyncClient {
+    fn new(client: chaoz_sync::Client) -> Self {
+        SyncClient { client: Arc::new(client), live: Mutex::new(None), started: Default::default() }
+    }
+
+    /// True if a listener started before. The first call gives false.
+    fn started(&self) -> bool {
+        self.started.swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[uniffi::export]
@@ -1169,15 +1233,28 @@ impl SyncClient {
     }
 
     /// Waits on the live channel for a change of a different device. True after a change,
-    /// false at the end of the time.
+    /// false at the end of the time. The connection stays open between two calls (F088). After
+    /// an error the next call opens a new connection and gives true at once, so that the app
+    /// syncs the changes that it missed.
     pub fn wait_change(&self, timeout_seconds: u32) -> Result<bool> {
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let mut heard = false;
-        self.client.listen(&stop, std::time::Duration::from_secs(timeout_seconds.into()), |_| {
-            heard = true;
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        })?;
-        Ok(heard)
+        use std::sync::mpsc::RecvTimeoutError;
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let l = match live.take() {
+            Some(l) => l,
+            None => Listener::start(self.client.clone(), !self.started()),
+        };
+        let r = match l.heard.recv_timeout(std::time::Duration::from_secs(timeout_seconds.into())) {
+            Ok(Heard::Change) => {
+                // Many changes in a row give one sync.
+                while let Ok(Heard::Change) = l.heard.try_recv() {}
+                Ok(true)
+            }
+            Ok(Heard::Failed(e)) => return Err(e.into()),
+            Err(RecvTimeoutError::Timeout) => Ok(false),
+            Err(RecvTimeoutError::Disconnected) => return Ok(true),
+        };
+        *live = Some(l);
+        r
     }
 
     /// Gets the attachments of the notes that this device does not have, up to 16 MB each.

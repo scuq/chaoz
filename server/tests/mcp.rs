@@ -197,6 +197,10 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     // A new note with no tag gets the tag of the scope, so the agent reads it after the call.
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "Notes of the call" }))).await;
     let untagged = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    // A second note with the same title: the call makes nothing and names the note (F087).
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("create_note", json!({ "text": "notes of the call #work" }))).await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+    assert!(out["result"]["content"][0]["text"].as_str().unwrap().contains(&untagged), "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": untagged }))).await;
     assert_eq!(out["result"]["isError"], false, "{out}");
     assert!(out["result"]["structuredContent"]["text"].as_str().unwrap().ends_with("\n#work"), "{out}");

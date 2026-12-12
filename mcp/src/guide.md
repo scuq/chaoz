@@ -16,6 +16,12 @@ first change.
 
 ## Make a note
 
+- **Search first.** Before you make a note, `search` for its title or subject, or call
+  `list_notes` with its tag. Each hit gives the title of its note. If a note on the subject
+  exists, read it and change it: `change_text`, `add_items`, or `add_item`. Do not make a second
+  note for the same subject.
+- `create_note` makes nothing if a note of your connection has the same title (the tags do not
+  count). It gives the id of that note. Give `new: true` only if the user wants a second note.
 - A text note: `create_note` with the text. Start with the title line.
 - An outline: `create_note` with the title line (and the tags) as `text`, and the items as
   `outline`. Make the whole outline in this one call:
