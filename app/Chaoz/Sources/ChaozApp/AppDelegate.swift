@@ -581,6 +581,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func exportMarkdown(_ sender: Any?) { export(ext: "md") }
     @objc func exportOPML(_ sender: Any?) { export(ext: "opml") }
 
+    /// Export as PDF (F095): the core typesets the note, with a table of contents, bookmarks, and
+    /// page numbers, in the background.
+    @objc func exportPDF(_ sender: Any?) {
+        guard let id = current else { return }
+        saveChanges()
+        queue.sync {}
+        guard let item = try? store.get(id: id) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = NotePreview.title(item.text).replacingOccurrences(of: "/", with: "-") + ".pdf"
+        panel.allowedContentTypes = [.pdf]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self, let store = self.store else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try store.exportPdf(note: id, path: url.path) }
+                DispatchQueue.main.async {
+                    guard case .failure(let e) = result else { return }
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = "The PDF could not be made"
+                    alert.informativeText = "\(e)"
+                    alert.beginSheetModal(for: self.window)
+                }
+            }
+        }
+    }
+
     /// Export (F017): the note with its outline to a file that the user picks. The page makes the
     /// file, with the code of the web client.
     private func export(ext: String) {
@@ -790,7 +816,7 @@ extension AppDelegate: NSMenuItemValidation {
             }
             return true
         }
-        if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) { return current != nil }
+        if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) || item.action == #selector(exportPDF(_:)) { return current != nil }
         if item.action == #selector(saveVersion(_:)) {
             return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
         }

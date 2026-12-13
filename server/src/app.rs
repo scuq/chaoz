@@ -88,6 +88,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sync::routes())
         .merge(crate::attach::routes())
         .merge(crate::versions::routes())
+        .merge(crate::pdf::routes())
         .merge(crate::share::routes())
         .merge(crate::mcp::routes())
         .merge(crate::admin::routes(state.clone()))

@@ -1,0 +1,18 @@
+[package]
+name = "chaoz-pdf"
+version = "0.3.7"
+edition.workspace = true
+license.workspace = true
+description = "A note of chaoz as a typeset PDF: Typst with the fonts of chaoz, a table of contents, page numbers, and links."
+
+[lib]
+name = "chaoz_pdf"
+
+[dependencies]
+chaoz-core = { path = "../core" }
+pulldown-cmark = { version = "0.13", default-features = false }
+typst = "0.15"
+typst-pdf = "0.15"
+typst-layout = "0.15"
+[dev-dependencies]
+tempfile = "3"

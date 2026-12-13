@@ -367,6 +367,7 @@ The variable `CHAOZ_WEB_CLIENT=required` at the build makes a missing `web/app/d
 | `PUT /v1/sync/attachments/HASH?note=ID&offset=N&total=N` | One part of an attachment of a note that the user can write. The first part has the offset 0. After the last part the server checks the SHA-256 and seals the bytes |
 | `GET /v1/sync/attachments/HASH?note=ID&offset=N&length=N` | A part of an attachment, with its size in the header `x-chaoz-total`. The length 0 gives only the header. The note must be readable for the user and must refer to the attachment |
 | `GET /v1/sync/notes/ID/versions` | `{"versions":[{"seq":N,"at_ms":N,"author":TEXT,"agent":BOOL,"summary":TEXT}...]}`: the versions of the note, the newest first |
+| `GET /v1/sync/notes/ID/pdf` | The note as a typeset PDF (`application/pdf`, `no-store`) for Export as PDF of the web client (F095). 404 for a note that the user cannot read, 422 `pdf_failed` if the layout fails |
 | `POST /v1/sync/notes/ID/versions` | Save Version: `{"seq":N,"new":BOOL}`. `new` is false if the note did not change after the last version. Needs the right to write |
 | `GET /v1/sync/notes/ID/versions/N` | The content of the version `N` in the binary form of the core, with the content type `application/vnd.chaoz.version` |
 | `GET /v1/sync/shared` | `{"with_me":[{"note":ID,"owner":NAME,"role":ROLE,"version":N}...],"by_me":[{"note":ID,"members":N}...]}`: the notes that other users share with the user, with the version of the store of the owner. Also the notes of the user with members |

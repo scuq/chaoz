@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # web/app/core is the core of the web client: its own workspace, with its own Cargo.lock.
-CORE_CRATES = ["core", "ffi", "sync", "mcp", "cli", "web/app/core"]
+CORE_CRATES = ["core", "ffi", "sync", "mcp", "cli", "pdf", "web/app/core"]
 FILES = {
     "server": [ROOT / "server" / "Cargo.toml"],
     "core": [ROOT / c / "Cargo.toml" for c in CORE_CRATES],

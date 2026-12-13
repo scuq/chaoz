@@ -12,6 +12,7 @@ pub mod connections;
 pub mod keys;
 pub mod mcp;
 pub mod oauth;
+pub mod pdf;
 pub mod serve;
 pub mod share;
 pub mod store;

@@ -37,7 +37,7 @@ import Testing
     @Test func aRightClickOnANoteHasAMenu() {
         let list = NoteList()
         _ = list.view
-        #expect(list.contextMenuTitles == ["Pin Note", "Archive Note", "-", "Share…", "Export as Markdown…", "Export as OPML…", "-", "Move Note to Trash", "Put Back"])
+        #expect(list.contextMenuTitles == ["Pin Note", "Archive Note", "-", "Share…", "Export as Markdown…", "Export as OPML…", "Export as PDF…", "-", "Move Note to Trash", "Put Back"])
     }
 
     @Test func theDateIsShortForRecentChanges() {

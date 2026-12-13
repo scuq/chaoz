@@ -62,13 +62,17 @@ enum Command {
         #[arg(long)]
         trash: bool,
     },
-    /// Export items and their children as Markdown: to stdout, or one file for each item.
+    /// Export items and their children as Markdown: to stdout, or one file for each item. With
+    /// --pdf, one note as a typeset PDF (F095).
     Export {
         /// The item. The default is each top-level item.
         id: Option<String>,
         /// Write one .md file for each item into this folder.
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
+        /// Write the note as a PDF to this file: A4, a table of contents, and page numbers.
+        #[arg(long, value_name = "FILE", conflicts_with = "dir")]
+        pdf: Option<PathBuf>,
     },
     /// Back up all notes and their attachments as one zip file, as the apps do (F079).
     Backup {
@@ -341,7 +345,20 @@ fn run(cli: &Cli) -> Res<()> {
                 }
             }
         }
-        Command::Export { id: of, dir } => {
+        Command::Export { id: of, pdf: Some(file), .. } => {
+            let Some(i) = of else { return Err("--pdf needs the id of a note".into()) };
+            let note = id(i)?;
+            let note = s.note_of(note)?.unwrap_or(note);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+            let bytes = chaoz_pdf::note_pdf(s, note, &mut |h| s.attachment_bytes(h).ok().flatten(), now)?;
+            std::fs::write(file, &bytes)?;
+            if cli.json {
+                println!("{}", json!({ "id": note.to_string(), "path": file.to_string_lossy(), "bytes": bytes.len() }));
+            } else {
+                println!("{}", file.display());
+            }
+        }
+        Command::Export { id: of, dir, .. } => {
             let roots = match of {
                 Some(i) => vec![id(i)?],
                 None => s.children(ItemId::ROOT)?,

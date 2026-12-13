@@ -360,6 +360,15 @@ export async function saveVersion(note) {
   return answer?.new ? answer.seq : null;
 }
 
+/// Export as PDF (F095): the server typesets the note as it has it, so the changes of this device
+/// go first. Gives the bytes of the PDF.
+export async function pdf(note) {
+  kick(0);
+  await new Promise((ok) => setTimeout(ok, 0));
+  while (running) await running;
+  return (await json("GET", `/v1/sync/notes/${note}/pdf`)).body;
+}
+
 // ---------- AI endpoints (F064, ADR-030), as Settings › AI Endpoints of the app ----------
 
 /// The address of the server of the account, or "".

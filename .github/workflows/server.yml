@@ -18,6 +18,7 @@ on:
       - "server/**"
       - "sync/**"
       - "mcp/**"
+      - "pdf/**"
       - "web/app/**"
       - "app/Chaoz/Resources/Fonts/**"
       - ".dockerignore"
@@ -29,6 +30,7 @@ on:
       - "server/**"
       - "sync/**"
       - "mcp/**"
+      - "pdf/**"
       - "web/app/**"
       - ".github/workflows/server.yml"
   workflow_dispatch:

@@ -988,7 +988,7 @@ for (const name of names) {
       await menu("Pin Note");
       await page.waitForFunction(() => chaoz.rows()[0] === "Okapi notes");
       await row.click({ button: "right" });
-      assert.deepEqual(await page.locator(".context button").allTextContents(), ["Unpin Note", "Archive Note", "Export as Markdown", "Export as OPML", "Move Note to Trash"]);
+      assert.deepEqual(await page.locator(".context button").allTextContents(), ["Unpin Note", "Archive Note", "Export as Markdown", "Export as OPML", "Export as PDF", "Move Note to Trash"]);
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => !document.querySelector(".context"));
       await menu("Archive Note");

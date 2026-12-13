@@ -72,6 +72,7 @@ const api = {
   version: (note, seq) => sync.version(note, seq),
   restore: (note, seq) => sync.restore(note, seq),
   saveVersion: (note) => sync.saveVersion(note),
+  pdf: (note) => sync.pdf(note),
   server: () => sync.server(),
   endpoints: () => sync.endpoints(),
   createEndpoint: (spec) => sync.createEndpoint(spec),

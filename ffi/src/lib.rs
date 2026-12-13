@@ -736,6 +736,23 @@ impl ChaozStore {
         }
     }
 
+    /// Writes a note as a typeset PDF to the path (F095): A4, a table of contents with links, PDF
+    /// bookmarks, and page numbers. Gives the number of bytes.
+    pub fn export_pdf(&self, note: String, path: String) -> Result<u64> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let bytes = {
+            let s = self.lock();
+            let note = id(&note)?;
+            let note = s.note_of(note)?.unwrap_or(note);
+            chaoz_pdf::note_pdf(&s, note, &mut |h| s.attachment_bytes(h).ok().flatten(), now).map_err(|e| match e {
+                chaoz_pdf::Error::Store(e) => ChaozError::from(e),
+                e => ChaozError::from(core::Error::Text(e.to_string())),
+            })?
+        };
+        std::fs::write(&path, &bytes).map_err(|e| ChaozError::from(core::Error::Text(format!("PDF: {e}"))))?;
+        Ok(bytes.len() as u64)
+    }
+
     /// The hashes of the attachments of a note and its items.
     pub fn attachments_of(&self, note: String) -> Result<Vec<String>> {
         Ok(self.lock().attachments_of(id(&note)?)?)

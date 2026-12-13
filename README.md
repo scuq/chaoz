@@ -237,6 +237,17 @@ Items opens each item again for the next use. Share the note, and each person ti
 A paste in the command mode makes an item of each line: the indentation gives the hierarchy, list
 marks go, and `[ ]` and `[x]` make open and done tasks. File › Export as Markdown and Export as
 OPML write the note with its outline: in Markdown the items follow the text as a list.
+
+File › Export as PDF… writes the note as a typeset PDF (F095). The page is A4 with the fonts of
+chaoz. A title block shows the title, the tags, and the date of the last change. A table of
+contents with dot leaders and page numbers comes at `[[_TOC_]]`, or after the title block if the
+note has two or more headings. Each entry and each web address is a link, and each heading is
+a PDF bookmark. From page 2 the header shows the title, and each footer shows "Page 3 of 12".
+Tasks show as check boxes, code blocks with the colors of their language, and images at their
+size up to the width of the page. Done notes stay out, as in the apps. An outline becomes nested
+lists with its task states. The web client has the same item in the menu of a note and in its
+palette; the server typesets the PDF, so the web client needs an account. On the Mac and with
+`chaoz export ID --pdf FILE` the PDF is made on the device, with no network.
 Outline › Focus on the Branch (⇧→) shows only the selected item and its items, with the path to it
 over them; Focus on the Parent (⇧←) goes back one level. The depth keys 1–9 count from the branch.
 
@@ -277,6 +288,7 @@ chaoz list                      # the top-level items; `--recent 20`, `--trash`
 chaoz show ID
 chaoz search oat milk
 chaoz export --dir notes/       # one Markdown file for each top-level item
+chaoz export ID --pdf plan.pdf  # one note as a typeset PDF (F095)
 chaoz backup notes.zip          # all notes and attachments in one zip, as the apps make it
 chaoz mcp                       # the tools for an AI agent on this Mac, over stdio
 ```

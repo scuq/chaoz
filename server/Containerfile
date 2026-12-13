@@ -16,6 +16,7 @@ COPY bench bench
 COPY server server
 COPY sync sync
 COPY mcp mcp
+COPY pdf pdf
 COPY web/app web/app
 # The fonts of the macOS app.
 COPY app/Chaoz/Resources/Fonts app/Chaoz/Resources/Fonts
@@ -33,6 +34,9 @@ COPY bench bench
 COPY server server
 COPY sync sync
 COPY mcp mcp
+COPY pdf pdf
+# The fonts of the PDF export (F095): the pdf crate embeds them.
+COPY app/Chaoz/Resources/Fonts app/Chaoz/Resources/Fonts
 COPY --from=web /src/web/app/dist web/app/dist
 # The icons that the server serves (F082): include_bytes! in server/src/web.rs.
 COPY web/app/public web/app/public

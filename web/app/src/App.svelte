@@ -255,6 +255,7 @@
       "-",
       { title: "Export as Markdown", run: () => exportNote("md") },
       { title: "Export as OPML", run: () => exportNote("opml") },
+      { title: "Export as PDF", run: () => exportNote("pdf") },
       "-",
       { title: "Move Note to Trash", run: trashNote },
     ];
@@ -322,6 +323,23 @@
   async function exportNote(kind) {
     if (!note) return;
     await Promise.all([save.idle(), note.outline?.idle()]);
+    if (kind === "pdf") {
+      // The server typesets the PDF (F095): it needs an account.
+      if (!(await call("server"))) {
+        notice = "Export as PDF needs an account on a server: sign in under Settings › Account.";
+        return;
+      }
+      notice = "Making the PDF…";
+      try {
+        const bytes = await call("pdf", note.id);
+        const text = await call("text", note.id).catch(() => "");
+        download(fileName(text || "note", "pdf"), bytes, "application/pdf");
+        notice = "";
+      } catch (e) {
+        notice = `The PDF could not be made: ${e?.message ?? e}`;
+      }
+      return;
+    }
     const m = new Outline(await outlineRows(note.id), outlineEdit);
     const text = m.noteText;
     if (kind === "opml") download(fileName(text, "opml"), opml(text, m.note.children), "text/x-opml");
@@ -366,7 +384,7 @@
     ...(note && !meta.readOnly ? [{ title: note.outline ? "Make the note a text note" : "Make the note an outline", key: key("O"), code: "KeyO", run: convert }] : []),
     { title: "Back up all notes", run: () => backupAll(call).then((m) => (notice = m), (e) => (notice = `The backup failed: ${e.message ?? e}`)) },
     ...noteCommands().filter((c) => c !== "-" && !c.title.startsWith("Export")),
-    ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }] : []),
+    ...(note ? [{ title: "Export the note as Markdown", run: () => exportNote("md") }, { title: "Export the note as OPML", run: () => exportNote("opml") }, { title: "Export the note as PDF", run: () => exportNote("pdf") }] : []),
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
     // key of the page; the others are keys of the outline.
     { title: doneShown ? "Hide the done notes" : "Show the done notes", key: key("J"), code: "KeyJ", run: toggleDoneNotes },

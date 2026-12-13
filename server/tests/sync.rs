@@ -480,3 +480,27 @@ async fn the_history_of_a_note_has_a_version_for_each_author_and_around_an_agent
     server.stop().await;
     Ok(())
 }
+
+/// F095: Export as PDF of the web client. The server typesets a note that the user can read; a
+/// different user gets 404, as for a note that does not exist.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_gives_a_note_as_a_pdf_only_to_a_reader() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server"), &MasterKey::generate()?, |_| {}).await;
+    let alice = account(&server, "alice");
+    let bob = account(&server, "bob");
+    let mut laptop = Device::new(&server, dir.path(), "laptop", connect(&server, &alice, "Laptop"));
+    let bobs = Device::new(&server, dir.path(), "bob", connect(&server, &bob, "Laptop"));
+    let note = laptop.store.create(Position::LastIn(ItemId::ROOT), "Plan #trip\n\n## Day 1\n\nVienna\n\n## Day 2\n\nGraz")?;
+    laptop.sync().await;
+
+    let res = laptop.http.get(laptop.url(&format!("/v1/sync/notes/{note}/pdf"))).bearer_auth(&laptop.token).send().await?;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.headers()["content-type"], "application/pdf");
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    assert!(res.bytes().await?.starts_with(b"%PDF-"));
+    assert_eq!(bobs.get(&format!("/v1/sync/notes/{note}/pdf")).await.0, 404);
+    let res = laptop.http.get(laptop.url(&format!("/v1/sync/notes/{note}/pdf"))).send().await?;
+    assert_eq!(res.status(), 401);
+    Ok(())
+}

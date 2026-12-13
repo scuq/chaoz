@@ -159,6 +159,7 @@ final class NoteList: NSViewController, NSTableViewDataSource, NSTableViewDelega
             ("Share…", #selector(AppDelegate.shareNote(_:))),
             ("Export as Markdown…", #selector(AppDelegate.exportMarkdown(_:))),
             ("Export as OPML…", #selector(AppDelegate.exportOPML(_:))),
+            ("Export as PDF…", #selector(AppDelegate.exportPDF(_:))),
             ("-", #selector(AppDelegate.togglePinned(_:))),
             ("Move Note to Trash", #selector(AppDelegate.deleteNote(_:))),
             ("Put Back", #selector(AppDelegate.putBack(_:))),
