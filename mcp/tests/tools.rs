@@ -234,3 +234,32 @@ fn an_agent_finds_the_ai_memory_of_other_agents() {
     let again = tool(&b, "create_note", json!({ "text": "Memory: chaoz #ai-memory" }));
     assert_eq!(again["isError"], true, "{again}");
 }
+
+/// F093: a text of an agent keeps one table of contents, gets one if it has a heading, and is
+/// refused if it holds the note twice.
+#[test]
+fn an_agent_keeps_one_table_of_contents() {
+    use chaoz_mcp::tidy_text;
+    let twice = "Memo\n#ai-memory\n\n[[_TOC_]]\n\n## A\n\nx\n\n[[_TOC_]]\n\n## B\n\ny";
+    assert_eq!(tidy_text(twice).unwrap(), "Memo\n#ai-memory\n\n[[_TOC_]]\n\n## A\n\nx\n\n## B\n\ny");
+    assert_eq!(tidy_text("Memo\n#ai\n\n## A\n\nx").unwrap(), "Memo\n#ai\n\n[[_TOC_]]\n\n## A\n\nx");
+    assert_eq!(tidy_text("Memo\n\n## A").unwrap(), "Memo\n\n[[_TOC_]]\n\n## A");
+    // No heading, no table of contents; a heading in code does not count.
+    assert_eq!(tidy_text("Memo\n\n```\n## not\n[[_TOC_]]\n```").unwrap(), "Memo\n\n```\n## not\n[[_TOC_]]\n```");
+    assert_eq!(tidy_text("Memo\n#tag-only").unwrap(), "Memo\n#tag-only");
+
+    let (_dir, store, _note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let made = tool(&b, "create_note", json!({ "text": "Memory: login gate\n#ai-memory\n\n## Problem\n\nx" }));
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    let read = |id: &str| tool(&b, "read_note", json!({ "note": id }))["structuredContent"]["text"].as_str().unwrap().to_string();
+    assert_eq!(read(&id), "Memory: login gate\n#ai-memory\n\n[[_TOC_]]\n\n## Problem\n\nx");
+    // A text built with a replace that expanded "$`": the note is in it twice.
+    let bad = format!("{}\n\n## More\n\nfrom `^a{{3}}{}`", read(&id), read(&id));
+    let r = tool(&b, "change_text", json!({ "note": id, "text": bad }));
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(read(&id), "Memory: login gate\n#ai-memory\n\n[[_TOC_]]\n\n## Problem\n\nx");
+    let r = tool(&b, "change_text", json!({ "note": id, "text": format!("{}\n\n[[_TOC_]]\n\n## State\n\ndone", read(&id)) }));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(read(&id).matches("[[_TOC_]]").count(), 1);
+}

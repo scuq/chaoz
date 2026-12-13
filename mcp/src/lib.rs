@@ -34,7 +34,7 @@ pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -225,7 +225,7 @@ pub fn tools(rights: Rights) -> Vec<Value> {
     }
     if rights.write {
         v.extend([
-            tool("change_text", "Replaces the full text of a note, or of one item with item. Send the complete new text: the text that you leave out goes. Keep each ![name](att:HASH) line of an attachment.",
+            tool("change_text", "Replaces the full text of a note, or of one item with item. Send the complete new text, as literal text and not built with a string replace: the text that you leave out goes. Keep each ![name](att:HASH) line of an attachment. Keep the one [[_TOC_]] line; the tool removes a second one and refuses a text that holds the note twice.",
                  schema(json!({ "note": id, "item": id, "text": { "type": "string" } }), &["note", "text"]), false),
             tool("add_item", "Adds one item to the outline of a note: below a parent (the note by default), at the end or after an item. With task, the item is an open task. The text can have more than one line. For many items, use add_items.",
                  schema(json!({ "note": id, "parent": id, "after": id, "text": { "type": "string" }, "task": { "type": "boolean" } }), &["note", "text"]), false),
@@ -326,6 +326,62 @@ fn same_title(backend: &dyn Backend, text: &str) -> Option<(ItemId, String)> {
         }
     }
     None
+}
+
+/// The line of the table of contents.
+const TOC: &str = "[[_TOC_]]";
+
+/// The text of a note that an agent writes (F093). It refuses a text in which the title line
+/// and the line after it are there more than once: the note was put into its own text, for
+/// example by a string replace that expands `$`. It keeps one table of contents: the first
+/// `[[_TOC_]]` line stays where it is, and the others go. A text with a heading and no table of
+/// contents gets one after the title and the tag line.
+pub fn tidy_text(text: &str) -> Result<String> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines.len() > 1 && lines[0].trim().len() >= 8 && !lines[1].trim().is_empty() {
+        let head = format!("{}\n{}", lines[0], lines[1]);
+        if text.matches(&head).count() > 1 {
+            return Err(Error::Invalid(
+                "the text has the title and the line after it more than once, so it holds the note twice. Send the full text once, as literal text: do not build it with a string replace, because `$` in the new text can insert the old text. Read the note again with read_note. The note did not change.".into(),
+            ));
+        }
+    }
+    let mut fence: Option<char> = None;
+    let mut heading = false;
+    let mut out: Vec<&str> = Vec::new();
+    let mut toc = false;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim_start();
+        if let Some(c) = t.chars().next().filter(|c| (*c == '`' || *c == '~') && t.starts_with(&c.to_string().repeat(3))) {
+            fence = match fence { Some(f) if f == c => None, None => Some(c), f => f };
+        } else if fence.is_none() && i > 0 {
+            if line.trim().eq_ignore_ascii_case(TOC) {
+                if toc {
+                    // A second table of contents goes, with one empty line around it.
+                    if out.last().is_some_and(|l| l.trim().is_empty()) && lines.get(i + 1).is_none_or(|l| l.trim().is_empty()) {
+                        out.pop();
+                    }
+                    continue;
+                }
+                toc = true;
+            }
+            let hashes = t.chars().take_while(|c| *c == '#').count();
+            if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
+                heading = true;
+            }
+        }
+        out.push(line);
+    }
+    if heading && !toc {
+        let at = if out.len() > 1 && chaoz_core::markdown::is_tag_line(out[1]) { 2 } else { 1 };
+        let mut rest = out.split_off(at.min(out.len()));
+        while rest.first().is_some_and(|l| l.trim().is_empty()) {
+            rest.remove(0);
+        }
+        out.extend(["", TOC, ""]);
+        out.extend(rest);
+    }
+    Ok(out.join("\n"))
 }
 
 /// The note as the tool `read_note` gives it.
@@ -486,7 +542,7 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 Some(o) => outline_lines(o)?,
                 None => Vec::new(),
             };
-            let text = arg_text(args, "text")?;
+            let text = &tidy_text(arg_text(args, "text")?)?;
             if !args.get("new").and_then(Value::as_bool).unwrap_or(false)
                 && let Some((id, t)) = same_title(backend, text)
             {
@@ -515,7 +571,9 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
         "change_text" => {
             let item = arg_id(args, "item")?.unwrap_or(note);
             in_note(s, note, item)?;
-            s.save_text(item, TextChange::Replace(arg_text(args, "text")?))?;
+            let text = arg_text(args, "text")?;
+            let text = if item == note { tidy_text(text)? } else { text.to_string() };
+            s.save_text(item, TextChange::Replace(&text))?;
             Ok(json!({ "changed": item.to_string() }))
         }
         "add_item" => {

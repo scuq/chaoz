@@ -44,7 +44,12 @@ first change.
 
 - Call `read_note` first. Use the ids that it gives.
 - `change_text` replaces the full text of the note, or of one item with `item`. Send the
-  complete new text: the text that you leave out goes.
+  complete new text: the text that you leave out goes. Write the text out as literal text. Do
+  not build it with a string replace in code: a `$` in the new text, as in a regex, can insert
+  the old text again. The tool refuses a text that holds the note twice.
+- The tool keeps one table of contents: the first `[[_TOC_]]` line stays, the others go. Do
+  not add a second one; if the note has headings and no `[[_TOC_]]`, the tool adds it after the
+  title and the tag line.
 - `move_item` moves an item with its items in the same note. `check_item` marks a task done or
   open. `delete_item` moves an item to the trash. No tool deletes a note.
 - Each call that changes a note is one version. The user can see and restore each version. Use
