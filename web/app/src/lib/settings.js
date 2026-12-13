@@ -14,8 +14,9 @@ export const THEMES = [
 ];
 
 /// The fonts of the text of notes and outlines (F071), with their CSS font stacks. The app has the
-/// same choice. Atkinson Hyperlegible Next is the default of both (ADR-043).
+/// same choice. Lexend is the default of both (ADR-045): it has a plain zero.
 export const FONTS = [
+  ["lexend", "Lexend", '"Lexend", system-ui, sans-serif'],
   ["atkinson", "Atkinson Hyperlegible", '"Atkinson Hyperlegible Next", system-ui, sans-serif'],
   ["plex", "IBM Plex Sans", '"IBM Plex Sans", system-ui, sans-serif'],
   ["system", "System", '-apple-system, system-ui, "Segoe UI", Roboto, sans-serif'],
@@ -24,14 +25,15 @@ export const FONTS = [
 
 /// The defaults: the look of the client before it had settings.
 /// `lineWidth` null is the full width: the default since F090.
-export const DEFAULTS = Object.freeze({ theme: "system", font: "atkinson", fontSize: 16, lineHeight: 1.5, lineWidth: null });
+export const DEFAULTS = Object.freeze({ theme: "system", font: "lexend", fontSize: 16, lineHeight: 1.5, lineWidth: null });
 /// The width of the column when the user turns the full width off.
 export const COLUMN = 72;
 /// The margin left and right of a note at the full width: it grows with the window.
 export const PAGE_MARGIN = "clamp(24px, 6vw, 96px)";
 /// The version of the stored settings. Before 2, a column of 72 characters was the default, and
-/// each save stored it: load takes it as the new default, the full width.
-const VERSION = 2;
+/// each save stored it: load takes it as the new default, the full width. Before 3, Atkinson
+/// Hyperlegible Next was the default font, and each save stored it: it becomes Lexend once (ADR-045).
+const VERSION = 3;
 export const LIMITS = Object.freeze({ fontSize: [11, 28], lineHeight: [1, 2], lineWidth: [40, 120] });
 
 const clamp = (v, [lo, hi], d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -52,7 +54,8 @@ export function clean(value) {
 export function load(storage = globalThis.localStorage) {
   try {
     const v = JSON.parse(storage.getItem(KEY) ?? "{}") ?? {};
-    if (v.v !== VERSION && v.lineWidth === COLUMN) v.lineWidth = null;
+    if ((v.v ?? 0) < 2 && v.lineWidth === COLUMN) v.lineWidth = null;
+    if ((v.v ?? 0) < 3 && v.font === "atkinson") v.font = "lexend";
     return clean(v);
   } catch {
     return clean({});

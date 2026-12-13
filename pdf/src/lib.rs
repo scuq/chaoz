@@ -44,8 +44,9 @@ impl From<chaoz_core::Error> for Error {
     }
 }
 
-/// The fonts in the PDF: the fonts of the apps (ADR-043).
+/// The fonts in the PDF: the fonts of the apps (ADR-045).
 static FONTS: &[&[u8]] = &[
+    include_bytes!("../../app/Chaoz/Resources/Fonts/Lexend-Variable.ttf"),
     include_bytes!("../../app/Chaoz/Resources/Fonts/AtkinsonHyperlegibleNext-Variable.ttf"),
     include_bytes!("../../app/Chaoz/Resources/Fonts/AtkinsonHyperlegibleNext-VariableItalic.ttf"),
     include_bytes!("../../app/Chaoz/Resources/Fonts/IBMPlexMono-Regular.otf"),
@@ -82,8 +83,14 @@ const TEMPLATE: &str = r##"
     [Page #counter(page).display() of #counter(page).final().first()]
   },
 )
-#set text(font: ("Atkinson Hyperlegible Next", "IBM Plex Sans"), size: 10.5pt, fill: cz-text, lang: "en", hyphenate: false)
+#set text(font: ("Lexend", "IBM Plex Sans"), size: 10.5pt, fill: cz-text, lang: "en", hyphenate: false)
 #set par(leading: 0.72em, spacing: 1.05em, justify: false)
+// Lexend has no italic, and Typst makes none: each word of an emphasis leans, so a line can still
+// break between the words.
+#show emph: it => {
+  show regex("\\S+"): w => box(skew(ax: -11deg, reflow: false, w))
+  it.body
+}
 #set heading(numbering: none)
 #show heading: set text(fill: cz-red, weight: "bold")
 #show heading.where(level: 1): set text(16pt)

@@ -31,6 +31,24 @@ import Testing
         #expect(AppSettings.load(d).captureKeys == s.captureKeys)
     }
 
+    /// ADR-045: Lexend is the default; the old stored default Atkinson becomes Lexend once, and a
+    /// later choice of Atkinson stays.
+    @Test func theOldDefaultFontBecomesLexendOnce() throws {
+        let name = "chaoz-test-\(UUID().uuidString)"
+        let d = try #require(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        #expect(AppSettings.load(d).font == .lexend)
+        d.set("atkinson", forKey: "noteFont")
+        d.set(2, forKey: "settingsVersion")
+        #expect(AppSettings.load(d).font == .lexend)
+        d.set("plex", forKey: "noteFont")
+        #expect(AppSettings.load(d).font == .plex)
+        var s = AppSettings()
+        s.font = .atkinson
+        s.save(d)
+        #expect(AppSettings.load(d).font == .atkinson)
+    }
+
     /// macOS accepts the keys with no Accessibility permission, and gives them back.
     @Test func macOSAcceptsTheKeys() {
         let keys = GlobalKeys.shared

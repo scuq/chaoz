@@ -148,8 +148,8 @@ with the window (24 to 96 pixels), in 16 points with a line height of 1.5. Setti
 width off gives a centered column of 72 characters, or the width that you set. Settings › Reset Text
 to Defaults goes back. The first line of a note
 is its title: larger and bold, unless it is a heading.
-The text is in Atkinson Hyperlegible Next, a font made so that similar letters differ; Aa › Font
-or Settings › Font changes it to IBM Plex Sans, the system font (SF Pro), or a serif. The web client
+The text is in Lexend, a font made for easy reading, with a plain zero (ADR-045); Aa › Font
+or Settings › Font changes it to Atkinson Hyperlegible Next, IBM Plex Sans, the system font (SF Pro), or a serif. A PDF export uses Lexend too. The web client
 has the same font and the same choice in Settings. The dark theme shows the text in a soft gray
 (#D4D4D4), not in white, so that it does not glow on the black background.
 Headings are larger and in the accent color, and #tags show as pills. A Markdown table (a header

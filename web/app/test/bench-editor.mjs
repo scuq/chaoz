@@ -144,8 +144,10 @@ for (const name of names) {
           page.evaluate(() => {
             const v = chaoz.view();
             const sel = v.state.selection.main;
-            return { x: v.coordsAtPos(sel.head)?.left, rowEnd: v.moveToLineBoundary(sel, true, true).head === sel.head };
+            return { x: v.coordsAtPos(sel.head, sel.assoc < 0 ? -1 : 1)?.left, rowEnd: v.moveToLineBoundary(sel, true, true).head === sel.head };
           });
+        // Start inside a row, not at its end, with any font: the start of the row, then 3 letters.
+        await page.keyboard.press("Home");
         for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
         const x0 = (await place()).x;
         let drift = 0;

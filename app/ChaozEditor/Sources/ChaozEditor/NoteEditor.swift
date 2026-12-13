@@ -126,10 +126,11 @@ public struct EditorTheme: Equatable, Sendable {
 /// The reading settings of principle 6.
 /// The font of the text of notes and outlines (F071).
 public enum ReadingFont: String, CaseIterable, Sendable {
-    case atkinson, plex, system, serif
+    case lexend, atkinson, plex, system, serif
 
     public var title: String {
         switch self {
+        case .lexend: "Lexend"
         case .atkinson: "Atkinson Hyperlegible"
         case .plex: "IBM Plex Sans"
         case .system: "System"
@@ -140,6 +141,7 @@ public enum ReadingFont: String, CaseIterable, Sendable {
     /// The CSS font stack, as FONTS of web/app/src/lib/settings.js.
     public var css: String {
         switch self {
+        case .lexend: #""Lexend", system-ui, sans-serif"#
         case .atkinson: #""Atkinson Hyperlegible Next", system-ui, sans-serif"#
         case .plex: #""IBM Plex Sans", system-ui, sans-serif"#
         case .system: #"-apple-system, system-ui, "Segoe UI", Roboto, sans-serif"#
@@ -164,7 +166,7 @@ public struct ReadingSettings: Equatable, Sendable {
     /// Shows the bar of the common commands at the bottom of a text note (F096).
     public var showsFormatBar: Bool
 
-    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false, showsDoneNotes: Bool = false, showsFormatBar: Bool = true) {
+    public init(font: ReadingFont = .lexend, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false, showsDoneNotes: Bool = false, showsFormatBar: Bool = true) {
         self.font = font
         self.fontSize = fontSize
         self.lineHeight = lineHeight

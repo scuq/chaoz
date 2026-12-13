@@ -1,10 +1,10 @@
 ---
 id: ADR-043
 title: Midnight text is Soft Gray D4D4D4, and the note font is Atkinson Hyperlegible Next by default
-status: accepted
+status: superseded
 date: 2026-12-09
 tags: [app, theme, design, web]
-superseded_by:
+superseded_by: ADR-045
 files: []
 ---
 

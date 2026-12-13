@@ -565,7 +565,9 @@ export const fenceStarts = (state) => state.field(fenceField);
 let goal = null;
 const vertical = (forward) => (view) => {
   const sel = view.state.selection.main;
-  const at = view.coordsAtPos(sel.head);
+  // At the point where a line wraps, the cursor is at the end of the upper row or at the start of
+  // the lower one: its side says which.
+  const at = view.coordsAtPos(sel.head, sel.assoc < 0 ? -1 : 1);
   if (!at) return false;
   const x = goal && goal.view === view && goal.head === sel.head ? goal.x : at.left;
   const next = view.moveVertically(sel, forward);

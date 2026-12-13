@@ -311,7 +311,7 @@ import Testing
                     ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
                     const x = ctx.measureText("x");
                     const base = g.top + x.fontBoundingBoxAscent;
-                    const loaded = [...document.fonts].some((f) => f.family.replaceAll('"', "") === "Atkinson Hyperlegible Next" && f.status === "loaded");
+                    const loaded = Object.fromEntries(["Lexend", "Atkinson Hyperlegible Next"].map((n) => [n, [...document.fonts].some((f) => f.family.replaceAll('"', "") === n && f.status === "loaded")]));
                     return { loaded, family: getComputedStyle(document.querySelector(".cm-scroller")).fontFamily,
                              size: box.height / parseFloat(cs.fontSize), above: (base - (box.top + box.bottom) / 2) / parseFloat(cs.fontSize) };
                     """) as? [String: Any] ?? [:]
@@ -319,8 +319,10 @@ import Testing
                 // A computed font family keeps the quotes in some versions of WebKit and not in others.
                 let unquoted = { (t: String) in t.replacingOccurrences(of: "\"", with: "") }
                 #expect(unquoted(m["family"] as? String ?? "").hasPrefix(String(unquoted(font.css).prefix(8))), "\(font)")
-                // The page loads the font file of Atkinson Hyperlegible Next (ADR-043).
-                if font == .atkinson { #expect(m["loaded"] as? Bool == true) }
+                // The page loads the font files of Lexend (ADR-045) and Atkinson Hyperlegible Next.
+                let loaded = m["loaded"] as? [String: Bool] ?? [:]
+                if font == .lexend { #expect(loaded["Lexend"] == true) }
+                if font == .atkinson { #expect(loaded["Atkinson Hyperlegible Next"] == true) }
                 #expect(abs(((m["size"] as? NSNumber)?.doubleValue ?? 0) - 0.8) < 0.02, "\(font)")
                 // The middle of the box at about 0.3em over the baseline.
                 #expect(abs(((m["above"] as? NSNumber)?.doubleValue ?? 0) - 0.3) < 0.06, "\(font)")

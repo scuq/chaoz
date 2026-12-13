@@ -10,8 +10,8 @@ struct AppSettings: Equatable {
 
     /// Dark is the default: Midnight, of ADR-018.
     var theme: Theme = .dark
-    /// The font of the text: Atkinson Hyperlegible Next by default (F071, ADR-043).
-    var font: ReadingFont = .atkinson
+    /// The font of the text: Lexend by default (F071, ADR-045).
+    var font: ReadingFont = .lexend
     /// 16 points with a line height of 1.5 in a column of 72 characters (F072).
     var fontSize: Double = 16
     var lineHeight: Double = 1.5
@@ -29,7 +29,9 @@ struct AppSettings: Equatable {
     static func load(_ d: UserDefaults = .standard) -> AppSettings {
         var s = AppSettings()
         s.theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .dark
-        s.font = ReadingFont(rawValue: d.string(forKey: "noteFont") ?? "") ?? .atkinson
+        s.font = ReadingFont(rawValue: d.string(forKey: "noteFont") ?? "") ?? .lexend
+        // Before version 3 each save stored the old default Atkinson: it becomes Lexend once (ADR-045).
+        if d.integer(forKey: "settingsVersion") < 3 && s.font == .atkinson { s.font = .lexend }
         if d.object(forKey: "fontSize") != nil { s.fontSize = d.double(forKey: "fontSize") }
         if d.object(forKey: "lineHeight") != nil { s.lineHeight = d.double(forKey: "lineHeight") }
         if d.object(forKey: "lineWidth") != nil { s.lineWidth = d.integer(forKey: "lineWidth") > 0 ? d.integer(forKey: "lineWidth") : nil }
@@ -51,7 +53,7 @@ struct AppSettings: Equatable {
         d.set(fontSize, forKey: "fontSize")
         d.set(lineHeight, forKey: "lineHeight")
         d.set(lineWidth ?? 0, forKey: "lineWidth")
-        d.set(2, forKey: "settingsVersion")
+        d.set(3, forKey: "settingsVersion")
         d.set(hidesMarkdown, forKey: "hidesMarkdown")
         d.set(showsDoneNotes, forKey: "showsDoneNotes")
         d.set(showsFormatBar, forKey: "showsFormatBar")
