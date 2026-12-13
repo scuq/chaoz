@@ -29,7 +29,10 @@ mod version;
 mod wire;
 
 pub use backup::BackupSummary;
-pub use attach::{ATTACHMENT_SCHEME, Attachment, AttachmentFiles, DirectoryFiles, attachment_refs, sniff_mime, valid_attachment_hash};
+pub use attach::{
+    ATTACHMENT_SCHEME, Attachment, AttachmentFiles, DirectoryFiles, Expired, archive_kind, archive_names, attachment_refs, expiring_line, expiring_refs,
+    sniff_mime, utc_minute, valid_attachment_hash,
+};
 pub use batch::{Batch, ImportReport, Source, StateOp, TakeBack, TextOp};
 pub use error::{Error, Result};
 pub use help::{HelpRequest, RequestState};

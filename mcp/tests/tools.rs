@@ -324,3 +324,98 @@ fn a_cover_line_is_found_and_replaced_as_in_the_web_client() {
     assert_eq!(chaoz_mcp::unbase64("aGk=\n").unwrap(), b"hi");
     assert_eq!(chaoz_mcp::unbase64("aGk").unwrap(), b"hi");
 }
+
+/// A zip file with one empty entry: the local file header, the central directory, and its end.
+fn zip(seed: u8) -> Vec<u8> {
+    let mut b = vec![b'P', b'K', 3, 4];
+    b.extend([seed; 26]);
+    b.extend([b'P', b'K', 5, 6]);
+    b.extend([0; 18]);
+    b
+}
+
+fn tar(seed: u8) -> Vec<u8> {
+    let mut b = vec![seed; 512];
+    b[257..263].copy_from_slice(b"ustar\0");
+    b.extend([0; 1024]);
+    b
+}
+
+#[test]
+fn an_agent_exchanges_a_zip_and_a_tar_file_on_ai_memory_and_they_expire() {
+    let (_dir, store, note, item) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let made = tool(&b, "create_note", json!({ "text": "Memory: code\n#ai-memory" }));
+    let mem = made["structuredContent"]["id"].as_str().unwrap().to_string();
+
+    let z = tool(&b, "add_file", json!({ "note": mem, "data": chaoz_mcp::base64(&zip(1)), "name": "src/fix.zip" }));
+    assert_eq!(z["isError"], false, "{z}");
+    let hz = z["structuredContent"]["hash"].as_str().unwrap().to_string();
+    let expires = z["structuredContent"]["expires_ms"].as_u64().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let five = 5 * 24 * 3600 * 1000;
+    assert!(expires >= now + five - 60_000 && expires <= now + five + 60_000);
+    assert_eq!(z["structuredContent"]["mime"], "application/zip");
+    let mem_id: ItemId = mem.parse().unwrap();
+    let text = store.lock().unwrap().get(mem_id).unwrap().text;
+    let line = format!("[fix.zip](att:{hz}) (expires {} UTC)", chaoz_core::utc_minute(expires));
+    assert!(text.ends_with(&format!("\n{line}")), "{text}");
+    assert_eq!(chaoz_core::expiring_refs(&text), vec![(hz.clone(), expires / 60_000 * 60_000)]);
+
+    let t = tool(&b, "add_file", json!({ "note": mem, "data": chaoz_mcp::base64(&tar(2)), "name": "snippets.tar", "days": 1 }));
+    assert_eq!(t["isError"], false, "{t}");
+    let ht = t["structuredContent"]["hash"].as_str().unwrap().to_string();
+
+    // get_file gives the bytes back as a resource.
+    let got = tool(&b, "get_file", json!({ "note": mem, "hash": format!("att:{hz}") }));
+    assert_eq!(got["content"][1]["resource"]["blob"], chaoz_mcp::base64(&zip(1)), "{got}");
+    assert_eq!(got["content"][1]["resource"]["mimeType"], "application/zip");
+
+    // Refused: a note that is no AI memory, not an archive, a name of another kind, bad days.
+    for args in [
+        json!({ "note": note.to_string(), "data": chaoz_mcp::base64(&zip(3)), "name": "a.zip" }),
+        json!({ "note": mem, "data": chaoz_mcp::base64(b"plain text"), "name": "a.zip" }),
+        json!({ "note": mem, "data": chaoz_mcp::base64(&zip(3)), "name": "a.tar.gz" }),
+        json!({ "note": mem, "data": chaoz_mcp::base64(&zip(3)), "name": "a.zip", "days": 31 }),
+        json!({ "note": mem, "data": chaoz_mcp::base64(&zip(3)), "name": ".zip" }),
+        json!({ "note": mem, "item": item.to_string(), "data": chaoz_mcp::base64(&zip(3)), "name": "a.zip" }),
+    ] {
+        assert_eq!(tool(&b, "add_file", args.clone())["isError"], true, "{args}");
+    }
+
+    // After its time the line and the bytes go; the other file stays.
+    let mut s = store.lock().unwrap();
+    let e = s.expire_files(now + 2 * 24 * 3600 * 1000).unwrap();
+    assert_eq!((e.notes, e.gone), (vec![mem_id], vec![ht.clone()]));
+    let text = s.get(mem_id).unwrap().text;
+    assert!(!text.contains(&ht) && text.contains(&hz), "{text}");
+    assert!(s.attachment(&ht).unwrap().is_none() && s.attachment(&hz).unwrap().is_some());
+    // A file that a second text refers to loses its line but keeps its bytes.
+    s.save_text(note, chaoz_core::TextChange::Replace(&format!("Trip #travel\n[copy](att:{hz})"))).unwrap();
+    let e = s.expire_files(now + 6 * 24 * 3600 * 1000).unwrap();
+    assert!(e.gone.is_empty() && !s.get(mem_id).unwrap().text.contains(&hz));
+    assert!(s.attachment(&hz).unwrap().is_some());
+    drop(s);
+
+    // A read-only connection has get_file and no add_file.
+    let ro = LocalBackend::new(store.clone(), Rights { write: false, create: false });
+    let list = rpc(&ro, 2, "tools/list", json!({}));
+    let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"get_file") && !names.contains(&"add_file"), "{names:?}");
+}
+
+#[test]
+fn the_local_backend_removes_expired_files_at_the_next_call() {
+    let (_dir, store, _note, _) = setup();
+    let hash = store.lock().unwrap().put_attachment(&tar(9)).unwrap().hash;
+    let mem = {
+        let mut s = store.lock().unwrap();
+        let line = chaoz_core::expiring_line("old.tar", &hash, 60_000);
+        s.create(Position::LastIn(ItemId::ROOT), &format!("Memory: old\n#ai-memory\n{line}")).unwrap()
+    };
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    tool(&b, "list_notes", json!({}));
+    let s = store.lock().unwrap();
+    assert_eq!(s.get(mem).unwrap().text, "Memory: old\n#ai-memory");
+    assert!(s.attachment(&hash).unwrap().is_none());
+}

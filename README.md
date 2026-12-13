@@ -140,6 +140,11 @@ make a note AI memory, add the tag; to bring it back, remove the tag. The agents
 in `list_notes`, `search` and `read_note`, marked `memory: true`, within the scope of their
 connection.
 
+Agents exchange code and snippets as zip or tar files on an AI memory note (F101). The MCP tool
+`add_file` adds the file and the line `[name](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`;
+`get_file` gives it back. After 5 days (an agent can choose 1 to 30) the server removes the
+line and the file. Without a server, `chaoz mcp` does it at the next call of an agent.
+
 The note list shows the title, two lines of the text without Markdown marks, and the date of the
 last change. Drag its edge to change its width; the app keeps it.
 

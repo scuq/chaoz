@@ -31,6 +31,11 @@ pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26
 pub const MAX_IMAGE: usize = 8 * 1024 * 1024;
 /// The largest image that `add_image` takes, in bytes (F098).
 pub const MAX_ADD_IMAGE: usize = 10 * 1024 * 1024;
+/// The largest zip or tar file that `add_file` takes and `get_file` gives, in bytes (F101).
+pub const MAX_FILE: usize = 10 * 1024 * 1024;
+/// The days after which a file of `add_file` is deleted, by default and at most (F101).
+pub const FILE_DAYS: u64 = 5;
+pub const MAX_FILE_DAYS: u64 = 30;
 /// The kinds of image that `add_image` takes: the apps show them. No SVG: it can hold a script.
 pub const IMAGE_KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// The most items that one call of `create_note` or `add_items` makes.
@@ -38,7 +43,7 @@ pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. To exchange code or snippets with other agents, call add_file with a zip or tar file on an AI memory note: the file is deleted after 5 days; get_file gives it back. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -142,7 +147,10 @@ pub trait Backend {
     fn versions(&self, note: ItemId) -> Result<Vec<VersionInfo>>;
     /// Keeps an image as an attachment for a note that the connection can change, and gives its
     /// hash (F098). The text does not change: the caller adds the address.
-    fn put_image(&self, note: ItemId, bytes: &[u8]) -> Result<String>;
+    /// Keeps bytes as an attachment of the note, for `add_image` and `add_file`. Gives the hash.
+    fn put_attachment(&self, note: ItemId, bytes: &[u8]) -> Result<String>;
+    /// Removes the files that expired (F101), before a call. The server does it on its own clock.
+    fn sweep(&self) {}
     /// The bytes at an https address, for `add_image`. A backend that cannot fetch refuses.
     fn fetch(&self, _url: &str) -> Result<Vec<u8>> {
         Err(Error::Invalid("this connection cannot fetch an address: send the image as data in Base64".into()))
@@ -225,6 +233,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
              schema(json!({ "note": id }), &["note"]), true),
         tool("get_image", "Gets an image attachment of a note by its hash, from the address att:HASH in the text.",
              schema(json!({ "note": id, "hash": { "type": "string" } }), &["note", "hash"]), true),
+        tool("get_file", "Gets a file attachment of a note by its hash, from the address att:HASH in the text, such as a zip or tar file that an agent added with add_file. The bytes come as an embedded resource in Base64. At most 10 MB.",
+             schema(json!({ "note": id, "hash": { "type": "string" } }), &["note", "hash"]), true),
         tool("list_versions", "Lists the versions of a note: the author, the time, and a summary of each change.",
              schema(json!({ "note": id }), &["note"]), true),
         tool("open_requests", "Lists the help requests that wait for an agent: the note, its title, the request, and who asked. Take a request before you work on it.",
@@ -248,6 +258,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": id, "item": id, "done": { "type": "boolean" } }), &["note", "item", "done"]), false),
             tool("add_image", "Adds an image to an item or to the note: from url, an https address that the server downloads, or from data, the bytes in Base64. PNG, JPEG, GIF or WebP, at most 10 MB. With an item, the image is the cover of the item by default: the line ![Cover](att:HASH) in its text, which the Cards and Watch Tracker views show as the poster; a second cover replaces the first. With cover false, or on the note, the tool adds a line ![name](att:HASH) at the end of the text.",
                  schema(json!({ "note": id, "item": id, "url": { "type": "string", "description": "An https address of the image" }, "data": { "type": "string", "description": "The image bytes in Base64" }, "name": { "type": "string", "description": "The text of the image, if not a cover" }, "cover": { "type": "boolean", "description": "Default: true with an item, false on the note" } }), &["note"]), false),
+            tool("add_file", "Adds a zip or tar file to an AI memory note (a note with #ai-memory), to give code or snippets to the next agent: data is the bytes in Base64, name the file name with its extension (.zip, .tar, .tar.gz, .tgz, .tar.bz2, .tar.xz or .tar.zst). At most 10 MB. The tool adds the line [name](att:HASH) (expires YYYY-MM-DD HH:MM UTC) at the end of the note, or of an item with item. After days (default 5, at most 30) the line and the file are deleted. get_file gives the file back.",
+                 schema(json!({ "note": id, "item": id, "data": { "type": "string", "description": "The bytes of the file in Base64" }, "name": { "type": "string", "description": "The file name, such as fix.tar.gz" }, "days": { "type": "integer", "minimum": 1, "maximum": MAX_FILE_DAYS, "description": "The days until the file is deleted, default 5" } }), &["note", "data", "name"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": id, "item": id }), &["note", "item"]), false),
             tool("take_request", "Takes the open help request of a note, so that no other agent works on it. Gives the request and the note. Then do the work with the other tools, and call finish_request.",
@@ -450,6 +462,7 @@ fn fail(e: &Error) -> Value {
 pub fn call(backend: &dyn Backend, name: &str, args: &Value) -> Value {
     let note = arg_id(args, "note").ok().flatten();
     backend.audit(name, note);
+    backend.sweep();
     match run(backend, name, args) {
         Ok(v) if v.get("content").is_some() => v,
         Ok(v) => ok(v),
@@ -569,7 +582,7 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 Some(i) => in_note(s, note, i).map(|_| Value::Null),
                 None => Ok(Value::Null),
             })?;
-            let hash = backend.put_image(note, &bytes)?;
+            let hash = backend.put_attachment(note, &bytes)?;
             backend.change(note, "add_image", &mut |s| {
                 let target = match item {
                     Some(i) => {
@@ -582,6 +595,66 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 let new = if cover { with_cover(&text, &hash) } else { format!("{}\n![{name}](att:{hash})", text.trim_end_matches('\n')) };
                 s.save_text(target, TextChange::Replace(&new))?;
                 Ok(json!({ "hash": hash, "mime": mime, "bytes": bytes.len(), "cover": cover, "item": target.to_string() }))
+            })
+        }
+        "get_file" => {
+            let note = need_id(args, "note")?;
+            let hash = arg_text(args, "hash")?.trim_start_matches("att:").to_ascii_lowercase();
+            let (bytes, mime) = backend.attachment(note, &hash)?.ok_or_else(|| Error::Invalid("the note has no such attachment".into()))?;
+            if bytes.len() > MAX_FILE {
+                return Err(Error::Invalid(format!("the file has more than {MAX_FILE} bytes")));
+            }
+            Ok(json!({ "content": [
+                { "type": "text", "text": format!("att:{hash}: {mime}, {} bytes, in the resource as Base64", bytes.len()) },
+                { "type": "resource", "resource": { "uri": format!("att:{hash}"), "mimeType": mime, "blob": base64(&bytes) } },
+            ], "isError": false }))
+        }
+        "add_file" => {
+            if !rights.write {
+                return Err(Error::Denied("the connection cannot write".into()));
+            }
+            let note = need_id(args, "note")?;
+            let item = arg_id(args, "item")?;
+            let data = arg_text(args, "data")?;
+            let name = file_name(arg_text(args, "name")?)?;
+            let days = match args.get("days") {
+                None | Some(Value::Null) => FILE_DAYS,
+                Some(d) => d.as_u64().filter(|d| (1..=MAX_FILE_DAYS).contains(d)).ok_or_else(|| Error::Invalid(format!("days is a number from 1 to {MAX_FILE_DAYS}")))?,
+            };
+            let bytes = unbase64(data).ok_or_else(|| Error::Invalid("data is not Base64".into()))?;
+            if bytes.len() > MAX_FILE {
+                return Err(Error::Invalid(format!("the file has more than {MAX_FILE} bytes")));
+            }
+            let kind = chaoz_core::archive_kind(&bytes).ok_or_else(|| Error::Invalid("not a zip or tar file".into()))?;
+            let lower = name.to_ascii_lowercase();
+            if !chaoz_core::archive_names(kind).iter().any(|ext| lower.ends_with(ext)) {
+                return Err(Error::Invalid(format!("the file is {kind}: its name ends with {}", chaoz_core::archive_names(kind).join(" or "))));
+            }
+            // Only on AI memory: the file is for agents, and the sweep looks there.
+            backend.read(note, &mut |s| {
+                if !s.is_memory(note)? {
+                    return Err(Error::Invalid("add_file works only on an AI memory note: a note with the tag #ai-memory".into()));
+                }
+                match item {
+                    Some(i) => in_note(s, note, i).map(|_| Value::Null),
+                    None => Ok(Value::Null),
+                }
+            })?;
+            let hash = backend.put_attachment(note, &bytes)?;
+            let expires = now_ms() + days * 24 * 3600 * 1000;
+            let line = chaoz_core::expiring_line(&name, &hash, expires);
+            backend.change(note, "add_file", &mut |s| {
+                let target = match item {
+                    Some(i) => {
+                        in_note(s, note, i)?;
+                        i
+                    }
+                    None => note,
+                };
+                let text = s.get(target)?.text;
+                s.save_text(target, TextChange::Replace(&format!("{}\n{line}", text.trim_end_matches('\n'))))?;
+                Ok(json!({ "hash": hash, "mime": kind, "bytes": bytes.len(), "item": target.to_string(),
+                           "expires": format!("{} UTC", chaoz_core::utc_minute(expires)), "expires_ms": expires }))
             })
         }
         "list_versions" => {
@@ -749,6 +822,21 @@ pub fn with_cover(text: &str, hash: &str) -> String {
         }
         None => format!("{text}\n{line}"),
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The name of a file of `add_file`: the last part of a path, one line, no brackets.
+fn file_name(name: &str) -> Result<String> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let n: String = base.chars().filter(|c| !matches!(c, '[' | ']' | '(' | ')' | '\n' | '\r')).take(120).collect();
+    let n = n.trim();
+    if n.is_empty() || n.starts_with('.') {
+        return Err(Error::Invalid("name is a file name, such as fix.tar.gz".into()));
+    }
+    Ok(n.to_string())
 }
 
 /// The text of an image: one line, no brackets.

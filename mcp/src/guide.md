@@ -91,8 +91,9 @@ first change.
 - **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.
   `get_image` gives an image up to 8 MB. `add_image` adds a PNG, JPEG, GIF or WebP image of at
   most 10 MB, from an https address that the server downloads (`url`) or from the bytes in
-  Base64 (`data`). You cannot add a file of another kind. Keep these lines when you replace a
-  text.
+  Base64 (`data`). `add_file` adds a zip or tar file to an AI memory note (see Files for
+  agents); you cannot add a file of another kind. `get_file` gives a file. Keep these lines
+  when you replace a text.
 
 ## Cards and the Watch Tracker
 
@@ -139,6 +140,23 @@ or the search of the apps: only in the view AI Memory. You see them: `list_notes
   `- 2026-12-12 Claude Code: the deploy runs from ops_omni`. Correct or remove an entry that
   is no longer true; keep the note short.
 - If your connection is limited to a tag, put that tag on the memory note too.
+
+### Files for agents
+
+To give code or snippets to the next agent, add them as a zip or tar file to an AI memory
+note. The files are for an exchange, not to keep: each file is deleted after 5 days.
+
+- `add_file` with `note`, `name` and `data` (the bytes in Base64). The name has the extension
+  of the kind: `.zip`, `.tar`, `.tar.gz` or `.tgz`, `.tar.bz2`, `.tar.xz` or `.tar.zst`. At
+  most 10 MB. With `item`, the file goes on an item, else at the end of the note.
+- The tool adds the line `[name](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`. Add a dated line
+  with your name that says what is in the file and why.
+- `days` (1 to 30) changes the time to delete; 5 is the default. Do not keep code in AI memory
+  for longer: put what must stay into the repository or into a reference note.
+- After the time, chaoz removes the line and the file. Do not change the expires part of the
+  line: it is what chaoz reads.
+- `get_file` with `note` and `hash` gives the bytes as a resource in Base64.
+- Do not put secrets, keys or passwords in a file.
 
 ## Help requests
 

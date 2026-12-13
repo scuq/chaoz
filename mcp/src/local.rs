@@ -129,13 +129,20 @@ impl Backend for LocalBackend {
         Ok(Some((bytes, a.mime)))
     }
 
-    fn put_image(&self, note: ItemId, bytes: &[u8]) -> Result<String> {
+    fn put_attachment(&self, note: ItemId, bytes: &[u8]) -> Result<String> {
         if !self.rights.write {
             return Err(Error::Denied("the connection cannot write".into()));
         }
         let mut s = self.lock();
         is_note(&s, note)?;
         Ok(s.put_attachment(bytes)?.hash)
+    }
+
+    /// With no server, the files of `add_file` expire here, at the next call of an agent (F101).
+    fn sweep(&self) {
+        if self.rights.write {
+            let _ = self.lock().expire_files(now_ms());
+        }
     }
 
     fn agent(&self) -> String {

@@ -30,6 +30,11 @@ pub trait AttachmentFiles: Send {
     fn path(&self, _hash: &str) -> Option<PathBuf> {
         None
     }
+    /// Removes the bytes, for a file that expired (F101). A missing file is no error. The default
+    /// keeps the bytes.
+    fn remove(&self, _hash: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// The attachments as files in a directory of the file system: `<dir>/<first two characters>/<hash>`.
@@ -74,6 +79,13 @@ impl AttachmentFiles for DirectoryFiles {
         let p = self.file(hash);
         p.exists().then_some(p)
     }
+
+    fn remove(&self, hash: &str) -> Result<()> {
+        match std::fs::remove_file(self.file(hash)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The scheme of the address of an attachment in a text.
@@ -102,9 +114,114 @@ pub fn sniff_mime(b: &[u8]) -> &'static str {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
         [_, _, _, _, b'f', b't', b'y', b'p', b'h', b'e', b'i', b'c', ..] => "image/heic",
         [b'%', b'P', b'D', b'F', ..] => "application/pdf",
+        _ if archive_kind(b).is_some() => archive_kind(b).unwrap_or_default(),
         _ if std::str::from_utf8(&b[..b.len().min(4096)]).is_ok() && !b.is_empty() => "text/plain",
         _ => "application/octet-stream",
     }
+}
+
+/// The media type of an archive by its first bytes: zip, tar, or a tar that gzip, bzip2, xz or
+/// zstd compressed (F101). None for other bytes.
+pub fn archive_kind(b: &[u8]) -> Option<&'static str> {
+    match b {
+        [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] => Some("application/zip"),
+        [0x1f, 0x8b, ..] => Some("application/gzip"),
+        [b'B', b'Z', b'h', ..] => Some("application/x-bzip2"),
+        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => Some("application/x-xz"),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Some("application/zstd"),
+        _ if b.len() >= 263 && &b[257..262] == b"ustar" => Some("application/x-tar"),
+        _ => None,
+    }
+}
+
+/// The file names that each archive kind has, in lowercase.
+pub fn archive_names(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "application/zip" => &[".zip"],
+        "application/x-tar" => &[".tar"],
+        "application/gzip" => &[".tar.gz", ".tgz"],
+        "application/x-bzip2" => &[".tar.bz2", ".tbz2"],
+        "application/x-xz" => &[".tar.xz", ".txz"],
+        "application/zstd" => &[".tar.zst", ".tzst"],
+        _ => &[],
+    }
+}
+
+/// The end of the line of a file that expires (F101): `[name](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`.
+const EXPIRES: &str = ") (expires ";
+
+/// The line of a file that is deleted at `expires_ms`: a Markdown link and the time in UTC.
+pub fn expiring_line(name: &str, hash: &str, expires_ms: u64) -> String {
+    format!("[{name}](att:{hash}{EXPIRES}{} UTC)", utc_minute(expires_ms))
+}
+
+/// The hash and the time of each file that expires in a text.
+pub fn expiring_refs(text: &str) -> Vec<(String, u64)> {
+    text.split('\n').filter_map(expiring_in_line).collect()
+}
+
+fn expiring_in_line(line: &str) -> Option<(String, u64)> {
+    let at = line.find("](att:")?;
+    let after = &line[at + 6..];
+    let hash = after.get(..64)?.to_ascii_lowercase();
+    let rest = after[64..].strip_prefix(EXPIRES)?;
+    let when = rest.get(..16)?;
+    if !valid_attachment_hash(&hash) || !rest[16..].starts_with(" UTC)") {
+        return None;
+    }
+    Some((hash, parse_utc_minute(when)?))
+}
+
+/// `YYYY-MM-DD HH:MM` in UTC.
+pub fn utc_minute(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs % 86_400 / 3600, secs % 3600 / 60)
+}
+
+fn parse_utc_minute(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() != 16 || b[4] != b'-' || b[7] != b'-' || b[10] != b' ' || b[13] != b':' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, m, d, h, min) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || min > 59 {
+        return None;
+    }
+    let days = days_from_civil(y, m, d);
+    u64::try_from((days * 86_400 + h * 3600 + min * 60) * 1000).ok()
+}
+
+/// The date of a day since 1970-01-01 (H. Hinnant).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// What `expire_files` did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Expired {
+    /// The notes with a line that went.
+    pub notes: Vec<ItemId>,
+    /// The hashes of the files that went, with no other reference in the store.
+    pub gone: Vec<String>,
 }
 
 /// The hash of each attachment address in a text, in the order of the text, each once.
@@ -198,6 +315,80 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Removes the line of each file whose time passed from the AI memory notes, and the bytes of
+    /// a file that no other text refers to (F101). The changes sync as edits of the text.
+    pub fn expire_files(&mut self, now_ms: u64) -> Result<Expired> {
+        let notes: Vec<ItemId> = self.memory_notes()?.into_iter().collect();
+        self.expire_files_in(&notes, now_ms)
+    }
+
+    /// `expire_files` for these notes only. A note that is gone or no AI memory note is left out.
+    pub fn expire_files_in(&mut self, notes: &[ItemId], now_ms: u64) -> Result<Expired> {
+        self.batch(|s| {
+            let mut out = Expired::default();
+            let mut removed = BTreeSet::new();
+            for &note in notes {
+                let Ok(head) = s.get(note) else { continue };
+                if s.note_of(note)? != Some(note) || !s.is_memory(note)? {
+                    continue;
+                }
+                let mut texts = vec![(note, head.text)];
+                texts.extend(s.subtree(note)?.into_iter().map(|(id, _, text, _)| (id, text)));
+                let mut changed = false;
+                for (id, text) in texts {
+                    let mut gone = Vec::new();
+                    let kept: Vec<&str> = text
+                        .split('\n')
+                        .filter(|l| match expiring_in_line(l) {
+                            Some((hash, at)) if at <= now_ms => {
+                                gone.push(hash);
+                                false
+                            }
+                            _ => true,
+                        })
+                        .collect();
+                    if !gone.is_empty() {
+                        s.save_text(id, crate::TextChange::Replace(&kept.join("\n")))?;
+                        removed.extend(gone);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    out.notes.push(note);
+                }
+            }
+            for hash in removed {
+                if !s.attachment_in_use(&hash)? {
+                    s.remove_attachment(&hash)?;
+                    out.gone.push(hash);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// True if a text of a note, also in the trash, refers to the attachment.
+    pub fn attachment_in_use(&self, hash: &str) -> Result<bool> {
+        for top in [ItemId::ROOT, ItemId::TRASH] {
+            if self.subtree(top)?.iter().any(|(_, _, text, _)| attachment_refs(text).iter().any(|h| h == hash)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Removes the bytes of an attachment and its row.
+    pub fn remove_attachment(&mut self, hash: &str) -> Result<()> {
+        if !valid_attachment_hash(hash) {
+            return Ok(());
+        }
+        self.files.remove(hash)?;
+        self.db.prepare_cached("DELETE FROM attachments WHERE hash=?1")?.execute([hash])?;
+        Ok(())
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -217,6 +408,26 @@ mod tests {
         assert_eq!(attachment_refs(&text), vec![h, "cd".repeat(32)]);
         assert_eq!(sniff_mime(&[0x89, b'P', b'N', b'G', 1]), "image/png");
         assert_eq!(sniff_mime(&[0, 159, 146, 150]), "application/octet-stream");
+    }
+
+    #[test]
+    fn a_file_line_keeps_its_time_and_archives_are_known_by_their_bytes() {
+        let h = "ab".repeat(32);
+        // 2026-12-18 14:30 UTC, and a leap day.
+        for (ms, text) in [(1_797_604_200_000u64, "2026-12-18 14:30"), (1_709_164_800_000, "2024-02-29 00:00"), (0, "1970-01-01 00:00")] {
+            assert_eq!(utc_minute(ms), text);
+            let line = expiring_line("a.zip", &h, ms + 59_000);
+            assert_eq!(line, format!("[a.zip](att:{h}) (expires {text} UTC)"));
+            assert_eq!(expiring_refs(&format!("x\n- {line}\ny")), vec![(h.clone(), ms)]);
+        }
+        assert!(expiring_refs(&format!("[a](att:{h}) (expires 2026-13-01 00:00 UTC)")).is_empty());
+        assert!(expiring_refs(&format!("[a](att:{h})")).is_empty());
+        assert_eq!(archive_kind(b"PK\x03\x04rest"), Some("application/zip"));
+        assert_eq!(archive_kind(&[0x1f, 0x8b, 8]), Some("application/gzip"));
+        let mut tar = vec![b'a'; 600];
+        tar[257..262].copy_from_slice(b"ustar");
+        assert_eq!(sniff_mime(&tar), "application/x-tar");
+        assert_eq!(archive_kind(b"plain text"), None);
     }
 
     /// Attachments in memory, as a store with no file system has them.

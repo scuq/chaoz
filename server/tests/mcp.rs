@@ -373,3 +373,65 @@ async fn a_changed_endpoint_keeps_its_address_and_marks_each_note_of_its_agent()
     server.stop().await;
     Ok(())
 }
+
+/// F101: agents exchange zip and tar files on AI memory notes. A file from the endpoint and a
+/// file that a device wrote with the sync both go after their time, with their lines.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_on_ai_memory_expire_on_the_server() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server")).await;
+    let alice = account(&server, "alice");
+    let laptop = connect(&server, &alice, "Laptop", oauth::SCOPE_ACCOUNT);
+    let h2 = http(&server, false);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    let day = 24 * 3600 * 1000;
+
+    // A device writes a memory note with a tar file that expires in 2 days, and uploads the bytes.
+    let mut tar = vec![1u8; 512];
+    tar[257..263].copy_from_slice(b"ustar\0");
+    let mut a = Store::open(dir.path().join("a.db"))?;
+    let tar_hash = a.put_attachment(&tar)?.hash;
+    let line = chaoz_core::expiring_line("snip.tar", &tar_hash, now + 2 * day);
+    let snippets = a.create(Position::LastIn(ItemId::ROOT), &format!("Memory: snippets\n#ai-memory\n{line}"))?;
+    let code = a.create(Position::LastIn(ItemId::ROOT), "Memory: code\n#ai-memory")?;
+    let plain = a.create(Position::LastIn(ItemId::ROOT), "Plain")?;
+    send(&h2, &server, &laptop, &mut a).await;
+    let res = h2.put(url(&server, &format!("/v1/sync/attachments/{tar_hash}?note={snippets}&offset=0&total={}", tar.len()))).bearer_auth(&laptop).body(tar.clone()).send().await?;
+    assert_eq!(res.status(), 200);
+
+    let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "Claude", "write": true })).send().await?;
+    let id = res.json::<Value>().await?["id"].as_str().unwrap().to_string();
+    let res = h2.post(url(&server, &format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop).send().await?;
+    let token = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    let path = format!("/mcp/{id}");
+
+    // The agent adds a zip for 1 day; a note that is no AI memory takes none.
+    let zip = [&b"PK\x03\x04"[..], &[2u8; 26][..], &b"PK\x05\x06"[..], &[0u8; 18][..]].concat();
+    let args = json!({ "note": code.to_string(), "data": chaoz_mcp::base64(&zip), "name": "fix.zip", "days": 1 });
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_file", args)).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let zip_hash = out["result"]["structuredContent"]["hash"].as_str().unwrap().to_string();
+    let args = json!({ "note": plain.to_string(), "data": chaoz_mcp::base64(&zip), "name": "fix.zip" });
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_file", args)).await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("get_file", json!({ "note": snippets.to_string(), "hash": tar_hash }))).await;
+    assert_eq!(out["result"]["content"][1]["resource"]["blob"], chaoz_mcp::base64(&tar), "{out}");
+
+    // Before their time nothing goes; after it, the lines and the sealed bytes go.
+    let state = server.state.clone();
+    let gone = tokio::task::spawn_blocking(move || chaoz_server::attach::expire_files(&state, now + day / 2)).await??;
+    assert_eq!(gone, 0);
+    let state = server.state.clone();
+    let gone = tokio::task::spawn_blocking(move || chaoz_server::attach::expire_files(&state, now + 3 * day)).await??;
+    assert_eq!(gone, 2);
+    for (note, hash) in [(code, &zip_hash), (snippets, &tar_hash)] {
+        let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": note.to_string() }))).await;
+        let text = out["result"]["structuredContent"]["text"].as_str().unwrap().to_string();
+        assert!(!text.contains(hash.as_str()) && text.contains("#ai-memory"), "{text}");
+        let res = h2.get(url(&server, &format!("/v1/sync/attachments/{hash}?note={note}&length=1000"))).bearer_auth(&laptop).send().await?;
+        assert_eq!(res.status(), 404);
+        assert!(server.state.store.attachment(&alice, hash)?.is_none());
+    }
+    server.stop().await;
+    Ok(())
+}

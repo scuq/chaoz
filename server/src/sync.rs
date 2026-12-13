@@ -665,6 +665,7 @@ pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: 
     crate::versions::before_merge(state, &mut s, &notes, author)?;
     let report = s.import_batch(batch)?;
     crate::versions::after_merge(state, &mut s, &notes, author)?;
+    crate::attach::register_expiring(state, &owner, &s, &notes)?;
     Ok(report)
 }
 

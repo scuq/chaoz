@@ -782,6 +782,7 @@ impl Backend for ServerBackend {
             });
             if r.is_ok() {
                 crate::versions::after_merge(&self.state, &mut s, &[note], &self.author)?;
+                crate::attach::register_expiring(&self.state, &owner, &s, &[note]).map_err(other)?;
             }
             (r, s.version()?)
         };
@@ -844,7 +845,7 @@ impl Backend for ServerBackend {
         Ok(Some((bytes, mime)))
     }
 
-    fn put_image(&self, note: ItemId, bytes: &[u8]) -> chaoz_mcp::Result<String> {
+    fn put_attachment(&self, note: ItemId, bytes: &[u8]) -> chaoz_mcp::Result<String> {
         if !self.endpoint.write {
             return Err(chaoz_mcp::Error::Denied("the endpoint cannot write".into()));
         }

@@ -300,8 +300,8 @@ A new token replaces the old one.
 If the endpoint is off or ended, or the administrator locked the account, a call gets 403 and the error `endpoint_off`.
 The removal of an endpoint revokes its OAuth connections.
 
-The tools are `guide`, `search`, `list_notes`, `read_note`, `get_image`, `list_versions`, and `open_requests`.
-With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `add_image`, `delete_item`, `take_request`, and `finish_request`.
+The tools are `guide`, `search`, `list_notes`, `read_note`, `get_image`, `get_file`, `list_versions`, and `open_requests`.
+With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `add_image`, `add_file`, `delete_item`, `take_request`, and `finish_request`.
 With the right to create notes, also `create_note`.
 `guide` gives the agent the rules of the format of chaoz (`mcp/src/guide.md`), and the instructions of `initialize` tell the agent to read it first (F061).
 `create_note` with `outline` and `add_items` make many items in one call from a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, and `- [ ]` and `- [x]` are tasks. One call has at most 5000 items.
@@ -318,6 +318,9 @@ Each text that an agent writes with `create_note` or `change_text` keeps one tab
 - the bytes must be one of the four image kinds: no SVG, which can hold a script.
 
 The server trusts the root certificates of `webpki-roots`, built into the binary. The attachment counts against the storage of the owner, as an upload does.
+
+`add_file` (F101) adds a zip or tar file of at most 10 MB to an AI memory note, for agents that exchange code and snippets. The kind comes from the bytes: zip, tar, or a tar compressed with gzip, bzip2, xz or zstd; the name must have the extension of that kind. Only a note with `#ai-memory` takes a file. The tool writes the line `[name](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`, by default 5 days after the call, 1 to 30 days with `days`. `get_file` gives an attachment of a note as an embedded resource in Base64, at most 10 MB.
+The time is in the text, so a line that an agent on a device wrote comes with the sync. After each change of an AI memory note, from a sync or from an agent, the server notes each such line in the table `expiring`. Each hour it removes the lines whose time passed, as a change that syncs to the devices, and deletes the sealed attachment when no other text of the owner refers to it. A version from before the removal still has the line, but its file is gone. On a device the bytes stay in the attachment files until the core removes them: `chaoz mcp` with no server removes the line and the file at the next call of an agent.
 A note out of the scope gives a tool error, as if the note does not exist.
 A note that the user can only read takes no change.
 A note that an agent creates goes into the scope of the endpoint: it gets the tag of the scope, or joins the selected notes.

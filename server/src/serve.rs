@@ -93,7 +93,7 @@ pub async fn start(config: Config, master: &MasterKey) -> Result<Running> {
 }
 
 /// Removes the old rows of the connection log at the start and then each hour (F063), and
-/// writes the waiting counts each minute.
+/// writes the waiting counts each minute. Each hour, the files of agents that expired go (F101).
 async fn prune_connections(state: crate::app::AppState, mut stopped: watch::Receiver<bool>) {
     let mut tick = 0u64;
     loop {
@@ -105,6 +105,14 @@ async fn prune_connections(state: crate::app::AppState, mut stopped: watch::Rece
         };
         if let Err(e) = result {
             eprintln!("chaoz-server: the connection log: {e}");
+        }
+        if tick % 60 == 0 {
+            let s = state.clone();
+            match tokio::task::spawn_blocking(move || crate::attach::expire_files(&s, now as u64)).await {
+                Ok(Err(e)) => eprintln!("chaoz-server: the files that expire: {e}"),
+                Err(e) => eprintln!("chaoz-server: the files that expire: {e}"),
+                Ok(Ok(_)) => {}
+            }
         }
         tick += 1;
         tokio::select! {

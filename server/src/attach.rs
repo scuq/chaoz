@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS attachments (
     size INTEGER NOT NULL,
     created_ms INTEGER NOT NULL,
     PRIMARY KEY (owner, hash)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS expiring (
+    owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    expires_ms INTEGER NOT NULL,
+    PRIMARY KEY (owner, note, hash)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS expiring_due ON expiring(expires_ms);
 ";
 
 /// The bytes of all uploads that wait for their last part, in memory. A part never touches the
@@ -72,6 +79,36 @@ impl Store {
         Ok(())
     }
 
+    /// Removes one attachment of an owner with its sealed file.
+    pub fn delete_attachment(&self, owner: &str, hash: &str) -> Result<bool> {
+        let Some((blob, _)) = self.attachment(owner, hash)? else { return Ok(false) };
+        self.db().execute("DELETE FROM attachments WHERE owner = ?1 AND hash = ?2", params![owner, hash])?;
+        self.delete_blob(&blob)?;
+        Ok(true)
+    }
+
+    /// Notes when a file of a note expires (F101). The same file of the note again gets the new time.
+    fn set_expiring(&self, owner: &str, note: ItemId, hash: &str, expires_ms: u64) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO expiring (owner, note, hash, expires_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (owner, note, hash) DO UPDATE SET expires_ms = excluded.expires_ms",
+            params![owner, note.to_string(), hash, expires_ms as i64],
+        )?;
+        Ok(())
+    }
+
+    /// The owners and notes with a file whose time passed.
+    fn due_expiring(&self, now_ms: u64) -> Result<Vec<(String, String)>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT DISTINCT owner, note FROM expiring WHERE expires_ms <= ?1 ORDER BY owner")?;
+        Ok(q.query_map([now_ms as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn forget_expiring(&self, owner: &str, note: &str, now_ms: u64) -> Result<()> {
+        self.db().execute("DELETE FROM expiring WHERE owner = ?1 AND note = ?2 AND expires_ms <= ?3", params![owner, note, now_ms as i64])?;
+        Ok(())
+    }
+
     /// Removes the attachments of an owner with their sealed files.
     pub fn delete_attachments(&self, owner: &str) -> Result<usize> {
         let blobs: Vec<String> = {
@@ -102,6 +139,56 @@ pub fn keep(state: &AppState, owner: &str, bytes: &[u8]) -> std::result::Result<
     let blob = state.store.put_blob(bytes)?;
     state.store.add_attachment(owner, &hash, &blob, bytes.len() as u64)?;
     Ok(hash)
+}
+
+/// After a change of notes of an owner: notes the time of each file that expires in an AI memory
+/// note, so that `expire_files` finds it (F101). An agent on a device writes the line, and the
+/// line comes with a sync.
+pub fn register_expiring(state: &AppState, owner: &str, s: &chaoz_core::Store, notes: &[ItemId]) -> Result<()> {
+    for &note in notes {
+        let Ok(head) = s.get(note) else { continue };
+        if !s.is_memory(note)? {
+            continue;
+        }
+        let mut refs = chaoz_core::expiring_refs(&head.text);
+        for (_, _, text, _) in s.subtree(note)? {
+            refs.extend(chaoz_core::expiring_refs(&text));
+        }
+        for (hash, at) in refs {
+            state.store.set_expiring(owner, note, &hash, at)?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes the files whose time passed: their lines in the AI memory notes, which sync to the
+/// devices as a change, and the sealed bytes when no other text of the owner refers to them
+/// (F101). Gives the number of files that went.
+pub fn expire_files(state: &AppState, now_ms: u64) -> Result<usize> {
+    let author = chaoz_core::Author { id: "server:expiry".into(), name: "chaoz".into(), agent: false };
+    let mut gone = 0;
+    for (owner, note) in state.store.due_expiring(now_ms)? {
+        if let Ok(id) = ItemId::from_str(&note) {
+            let store = state.stores.get(&owner)?;
+            let (expired, version) = {
+                let mut s = lock(&store);
+                crate::versions::before_merge(state, &mut s, &[id], &author)?;
+                let e = s.expire_files_in(&[id], now_ms)?;
+                crate::versions::after_merge(state, &mut s, &e.notes, &author)?;
+                (e, s.version()?)
+            };
+            for hash in &expired.gone {
+                if state.store.delete_attachment(&owner, hash)? {
+                    gone += 1;
+                }
+            }
+            for n in &expired.notes {
+                crate::share::tell(state, &owner, *n, "", version);
+            }
+        }
+        state.store.forget_expiring(&owner, &note, now_ms)?;
+    }
+    Ok(gone)
 }
 
 pub fn routes() -> Router<AppState> {
