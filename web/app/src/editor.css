@@ -40,6 +40,7 @@
 }
 
 #app .cm-editor {
+  position: relative;
   height: 100%;
   background: var(--background);
   color: var(--text);
@@ -126,6 +127,73 @@
 .cz-listMark, .cz-tableRule { color: var(--editor-syntax); }
 .cz-task, .cz-taskDone { font-family: var(--mono); font-size: 0.92em; color: var(--blood-red); }
 .cz-link { color: var(--blood-red); }
+/* Links (F096): with hidden Markdown the text of a link and a web address open on a click. The
+   pencil and "(…)" show the address to edit. */
+#app .cm-editor .cz-url { color: var(--blood-red); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+#app .cm-editor .cz-link { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+#app .cm-editor .cz-link .cz-syntax { text-decoration: none; }
+#app .cm-editor .cz-link, #app .cm-editor .cz-url { cursor: pointer; }
+.cz-link-edit, .cz-link-fold {
+  color: var(--editor-syntax);
+  cursor: pointer;
+  font-size: 0.82em;
+  padding: 0 0.2em;
+  border-radius: 4px;
+}
+.cz-link-edit:hover, .cz-link-fold:hover { color: var(--blood-red); background: var(--editor-pill); }
+
+/* The format bar (F096): it floats at the bottom of the note. */
+#app .cm-editor.cz-has-formatbar .cm-content { padding-bottom: 96px; }
+.cz-formatbar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: linear-gradient(var(--editor-code), var(--editor-code)), var(--background);
+  border: 1px solid var(--editor-pill);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.18);
+  font: 13px var(--sans);
+}
+.cz-formatbar[hidden] { display: none; }
+.cz-formatbar button {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--editor-secondary);
+  cursor: pointer;
+}
+.cz-formatbar button:hover, .cz-formatbar button:focus-visible { color: var(--text); background: var(--editor-pill); outline: none; }
+.cz-formatbar svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.cz-formatbar-gap { width: 1px; height: 18px; margin: 0 5px; background: var(--editor-pill); }
+.cz-formatbar-levels {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 130px;
+  padding: 4px;
+  border-radius: 8px;
+  background: linear-gradient(var(--editor-code), var(--editor-code)), var(--background);
+  border: 1px solid var(--editor-pill);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.18);
+}
+.cz-formatbar-levels[hidden] { display: none; }
+.cz-formatbar-levels button { width: auto; justify-content: start; padding: 4px 10px; text-align: left; color: var(--text); }
+.cz-formatbar-levels .heading1 { font-size: 1.25em; font-weight: 700; }
+.cz-formatbar-levels .heading2 { font-size: 1.1em; font-weight: 700; }
+.cz-formatbar-levels .heading3 { font-weight: 700; }
 .cz-tag { color: var(--blood-red); background: var(--editor-pill); border-radius: 0.6em; padding: 0.05em 0.35em; }
 .cz-syntax { color: var(--editor-syntax); font-weight: 400; }
 

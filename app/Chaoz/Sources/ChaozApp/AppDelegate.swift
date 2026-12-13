@@ -742,6 +742,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func toggleDoneNotes(_ sender: Any?) {
         change { $0.showsDoneNotes.toggle() }
     }
+    /// Show Format Bar (F096): the bar of the common commands at the bottom of a text note.
+    @objc func toggleFormatBar(_ sender: Any?) {
+        change { $0.showsFormatBar.toggle() }
+    }
     @objc func toggleHideMarkdown(_ sender: NSMenuItem) {
         change { $0.hidesMarkdown.toggle() }
     }
@@ -792,6 +796,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
 extension AppDelegate: NSMenuItemValidation {
     /// The check mark of the switches in the menus.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleFormatBar(_:)) {
+            item.state = settings.showsFormatBar ? .on : .off
+            return true
+        }
         if item.action == #selector(toggleDoneNotes(_:)) {
             item.state = settings.showsDoneNotes ? .on : .off
             return true

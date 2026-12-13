@@ -84,6 +84,7 @@ enum MainMenu {
             .keyEquivalentModifierMask = [.command, .shift]
         view.addItem(withTitle: "Show Done Notes", action: #selector(AppDelegate.toggleDoneNotes(_:)), keyEquivalent: "j")
             .keyEquivalentModifierMask = [.command, .shift]
+        view.addItem(withTitle: "Show Format Bar", action: #selector(AppDelegate.toggleFormatBar(_:)), keyEquivalent: "")
         // ADR-023: the note converts between text and outline; back from an item to the outline of its parent.
         view.addItem(withTitle: "Convert to Outline", action: #selector(AppDelegate.toggleOutline(_:)), keyEquivalent: "o")
             .keyEquivalentModifierMask = [.command, .shift]

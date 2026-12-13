@@ -22,6 +22,7 @@ import { Outline } from "../lib/outline.js";
 import { markdown, opml } from "../lib/export.js";
 import { widthValues } from "../lib/settings.js";
 import { setDoneNotesShown } from "../lib/donenote.js";
+import { setFormatBarShown } from "../lib/formatbar.js";
 
 const native = window.webkit?.messageHandlers?.chaoz;
 const send = (message) => (native ? native.postMessage(message) : Promise.resolve(false));
@@ -121,6 +122,9 @@ const editor = createEditor({
   label: "Note",
   title: true,
   extensions: [bridge],
+  formatBar: true,
+  // A link opens in the default browser of the Mac (F096): the page cannot navigate.
+  openLink: (url) => send({ type: "open", url }),
   // A pasted or dropped file goes to the app, which keeps it and gives the Markdown for it.
   async attach(bytes, file) {
     const markdown = await send({ type: "attach", name: file?.name || "file", data: base64(bytes) });
@@ -343,6 +347,7 @@ window.chaoz = {
     if (reading) for (const [k, v] of Object.entries(widthValues(reading.lineWidth))) document.documentElement.style.setProperty(k, v);
     // Show Done Notes (F091): the app keeps the setting.
     if (reading) setDoneNotesShown(!!reading.doneNotes, false);
+    if (reading) setFormatBarShown(reading.formatBar !== false, false);
     editor.setHide(hide);
     look = { ...look, hide, reading: reading ?? look.reading };
     view().requestMeasure();

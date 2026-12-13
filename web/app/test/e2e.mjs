@@ -570,6 +570,76 @@ for (const name of names) {
     await page.waitForFunction((n) => chaoz.count() === n, before);
     step("a new note that stays empty is used again for the next new note, and goes to the trash when the user leaves it");
 
+    // Links (F096): with hidden Markdown a click on the text of a link opens it, the pencil
+    // selects its address, a long address is short, a paste of an address makes a link, and the
+    // format bar runs the commands.
+    {
+      const long = "https://www.amazon.de/-/en/YU-YUSING-Floating-Shelves-Gaming/dp/B0HDSFW8L5/ref=sr_1_7?crid=L7F66J3O7NS7";
+      const text = `Links\n\nBuy [amazon](${long}) now\n\nBare ${long} here\n\nlast`;
+      const id = await page.evaluate((t) => chaoz.call("create", t), text);
+      await page.evaluate(() => chaoz.refresh());
+      await page.evaluate((i) => chaoz.select(i), id);
+      await page.waitForFunction((t) => chaoz.text() === t, text);
+      await page.evaluate(() => {
+        window.opened = [];
+        window.open = (url) => window.opened.push(url);
+      });
+      await page.keyboard.press("Alt+h");
+      await page.evaluate(() => chaoz.view().dispatch({ selection: { anchor: chaoz.view().state.doc.length } }));
+      await page.waitForFunction(() => document.querySelector(".cm-content .cz-link-edit"));
+      const shown = await page.evaluate(() => ({
+        link: [...document.querySelectorAll(".cm-line")].find((l) => l.textContent.startsWith("Buy")).textContent,
+        bare: document.querySelector(".cm-content .cz-url")?.textContent,
+      }));
+      assert.equal(shown.link, "Buy amazon✎ now");
+      assert.equal(shown.bare, "amazon.de/-/en/YU-YUSING-Floating-Shelves…");
+      await page.locator(".cm-content .cz-link", { hasText: "amazon" }).first().click();
+      await page.locator(".cm-content .cz-url").first().click();
+      assert.deepEqual(await page.evaluate(() => window.opened), [long, long]);
+      assert.equal(await page.evaluate(() => chaoz.text()), text, "a click opens and changes nothing");
+      await page.locator(".cm-content .cz-link-edit").first().click();
+      const sel = await page.evaluate(() => {
+        const s = chaoz.view().state.selection.main;
+        return chaoz.view().state.sliceDoc(s.from, s.to);
+      });
+      assert.equal(sel, long, "the pencil selects the address");
+      // A paste of an address at the end makes a link with a short text.
+      const pasted = await page.evaluate((url) => {
+        const v = chaoz.view();
+        v.focus();
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+        const data = new DataTransfer();
+        data.setData("text/plain", url);
+        const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+        // Firefox gives a paste event of a script no clipboard data: a real paste has it.
+        if (event.clipboardData?.getData("text/plain") !== url) return null;
+        v.contentDOM.dispatchEvent(event);
+        return chaoz.text();
+      }, "https://example.org/a/very/long/path/that/goes/on/and/on/for/ever?x=1");
+      if (pasted !== null) assert.ok(pasted.endsWith("last[example.org/a/very/long/path/that/goes…](https://example.org/a/very/long/path/that/goes/on/and/on/for/ever?x=1)"), pasted);
+      // The format bar: Bold on a selected word.
+      assert.equal(await page.locator(".cz-formatbar").isVisible(), true);
+      await page.evaluate(() => {
+        const v = chaoz.view();
+        const at = v.state.doc.toString().indexOf("Links");
+        v.dispatch({ selection: { anchor: at, head: at + 5 } });
+      });
+      await page.locator(".cz-formatbar button[data-command=bold]").click();
+      await page.waitForFunction(() => chaoz.text().startsWith("**Links**"));
+      await page.locator(".cz-formatbar button[data-command=heading]").click();
+      await page.locator(".cz-formatbar-levels button", { hasText: "Heading 2" }).click();
+      await page.waitForFunction(() => chaoz.text().startsWith("## **Links**"));
+      await page.keyboard.press("Alt+h");
+      // The store has the last change before the note goes to the trash.
+      await page.waitForFunction(async (i) => (await chaoz.call("text", i)) === chaoz.text(), id);
+      await page.evaluate(async (i) => {
+        await chaoz.call("trash", i);
+        await chaoz.refresh();
+      }, id);
+      await page.waitForFunction(() => !chaoz.rows().includes("## **Links**") && !chaoz.rows().includes("Links"));
+    }
+    step("links: a click on a link opens it, the pencil selects the address, a long address is short, a paste of an address makes a short link, and the format bar makes bold and a heading");
+
     // A column breaks only between words (F081): "AUC*" and "0.80" stay on one line.
     {
       const wide = await page.evaluate(async () => {

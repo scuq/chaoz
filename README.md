@@ -223,6 +223,20 @@ search in an item of an outline opens that outline, with the match selected. Out
 Items makes an item of each line of the note text after the first; the indentation gives the
 hierarchy.
 Outline › Hide Done Items hides done items in each outline, until you turn it off.
+Links (F096): with hidden Markdown, a link shows as its underlined text and a pencil ✎. A click
+on the text opens the address in the default browser; a click on ✎ selects the address to edit
+it. On the line of the cursor a long address shows as `(…)` until the cursor is in it. A web
+address with no Markdown is a link too; a long one shows short, such as
+`amazon.de/-/en/YU-YUSING-Floating-Shelves…`. With the Markdown shown, ⌘-click (Ctrl-click) opens
+a link. A paste of a web address makes a link with a short text,
+`[amazon.de/-/en/YU-YUSING-Floating…](address)`; with text selected, that text becomes the text
+of the link. In the address of a link and in code, a paste stays as it is.
+
+The format bar at the bottom of a text note has Heading (levels 1 to 3 and Text), Task, List,
+Bold, Italic, Strikethrough, Code, Link, Quote, Table, and Image. A button keeps the selection.
+View › Show Format Bar turns it off and on; in the web client it is in Settings and in the
+palette.
+
 A done task can have a done note: a remark with the date and time, such as `done: 2026-12-12 14:03 — no IoC found` (F091).
 Format › Done with Note (⇧⌘↩, or Ctrl+Shift+Enter in the web client) marks the task done and puts the cursor at the end of a new done note; in the command mode of an outline the key is Shift+Space.
 A right click on a task opens a menu with Done with Note and Show Done Notes.

@@ -16,6 +16,7 @@
   import SettingsDialog from "./SettingsDialog.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import { doneNotesShown, setDoneNotesShown, onDoneNotes } from "./lib/donenote.js";
+  import { formatBarShown, setFormatBarShown, onFormatBar } from "./lib/formatbar.js";
   import * as appSettings from "./lib/settings.js";
   import Sidebar from "./Sidebar.svelte";
   import NoteList from "./NoteList.svelte";
@@ -265,6 +266,9 @@
   let doneShown = $state(doneNotesShown());
   onDoneNotes((on) => (doneShown = on));
   const toggleDoneNotes = () => setDoneNotesShown(!doneNotesShown());
+  // The format bar of a text note (F096).
+  let barShown = $state(formatBarShown());
+  onFormatBar((on) => (barShown = on));
 
   /// The menu of a right click in the text or on an item of the open note (F091).
   function textContext(x, y, { task = true } = {}) {
@@ -388,6 +392,7 @@
     // The commands of the outline (F059), with the key of each in the command mode. Alt+D is a
     // key of the page; the others are keys of the outline.
     { title: doneShown ? "Hide the done notes" : "Show the done notes", key: key("J"), code: "KeyJ", run: toggleDoneNotes },
+    { title: barShown ? "Hide the format bar" : "Show the format bar", run: () => setFormatBarShown(!formatBarShown()) },
     ...(note?.outline
       ? outlineCommands(mac).filter((c) => c.name !== "doneNotes").map((c) => ({
           title: c.title,

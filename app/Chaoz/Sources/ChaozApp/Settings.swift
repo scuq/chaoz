@@ -21,6 +21,8 @@ struct AppSettings: Equatable {
     var hidesMarkdown = false
     /// The done notes of tasks show (F091).
     var showsDoneNotes = false
+    /// The format bar of a text note shows (F096).
+    var showsFormatBar = true
     /// The two global keys of quick capture (F010); nil is a removed key.
     var captureKeys: [Shortcut?] = Shortcut.captureDefaults
 
@@ -35,6 +37,7 @@ struct AppSettings: Equatable {
         if d.integer(forKey: "settingsVersion") < 2 && s.lineWidth == 72 { s.lineWidth = nil }
         s.hidesMarkdown = d.bool(forKey: "hidesMarkdown")
         s.showsDoneNotes = d.bool(forKey: "showsDoneNotes")
+        if d.object(forKey: "showsFormatBar") != nil { s.showsFormatBar = d.bool(forKey: "showsFormatBar") }
         if let data = d.data(forKey: "captureKeys"),
            let keys = try? JSONDecoder().decode([Shortcut?].self, from: data), keys.count == 2 {
             s.captureKeys = keys
@@ -51,11 +54,12 @@ struct AppSettings: Equatable {
         d.set(2, forKey: "settingsVersion")
         d.set(hidesMarkdown, forKey: "hidesMarkdown")
         d.set(showsDoneNotes, forKey: "showsDoneNotes")
+        d.set(showsFormatBar, forKey: "showsFormatBar")
         d.set(try? JSONEncoder().encode(captureKeys), forKey: "captureKeys")
     }
 
     var reading: ReadingSettings {
-        ReadingSettings(font: font, fontSize: fontSize, lineHeight: lineHeight, lineWidth: lineWidth, hidesMarkdown: hidesMarkdown, showsDoneNotes: showsDoneNotes)
+        ReadingSettings(font: font, fontSize: fontSize, lineHeight: lineHeight, lineWidth: lineWidth, hidesMarkdown: hidesMarkdown, showsDoneNotes: showsDoneNotes, showsFormatBar: showsFormatBar)
     }
 
     /// The appearance of the whole app; nil follows the system.

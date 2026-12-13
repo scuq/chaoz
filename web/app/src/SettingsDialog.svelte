@@ -2,6 +2,7 @@
   // Settings (F064), as the settings window of the app: the theme and the text, the account,
   // and the AI endpoints of the user on the server (ADR-030). Each change applies at once.
   import { onMount } from "svelte";
+  import { formatBarShown, setFormatBarShown, onFormatBar } from "./lib/formatbar.js";
   import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
   import { backupAll } from "./lib/export.js";
   import { scopeText, rightsText, endpointSpec, endpointForm, callLine, endOfDay } from "./lib/endpoints.js";
@@ -9,6 +10,8 @@
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
   /// option. `sync`: the state of the sync. `openNote`: the id of the open note, or null.
   let { settings, onchange, hide, onhide, sync, openNote = null, call, onsignin, onsignout, onclose } = $props();
+  let bar = $state(formatBarShown());
+  onMount(() => onFormatBar((on) => (bar = on)));
   let dialog = $state(null);
 
   const set = (change) => onchange({ ...settings, ...change });
@@ -194,6 +197,10 @@
 
       <span class="label">Markdown</span>
       <label class="check"><input type="checkbox" checked={hide} onchange={onhide} /> Hide outside the line of the cursor</label>
+      <span></span>
+
+      <span class="label">Format bar</span>
+      <label class="check"><input type="checkbox" checked={bar} onchange={(e) => setFormatBarShown(e.currentTarget.checked)} /> Show the bar of the common commands under a note</label>
       <span></span>
     </div>
   </section>

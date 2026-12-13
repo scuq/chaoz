@@ -8,7 +8,7 @@
 // - An image of an attachment shows under its line.
 // - Each change of the user goes to `onchange` as splices in UTF-16 units, as the core takes them.
 
-import { Annotation, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, Facet, Prec, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
 import { search, openSearchPanel, closeSearchPanel, findNext, findPrevious } from "@codemirror/search";
@@ -19,6 +19,8 @@ import { tagLineOf, addTag, removeTag, cleanTag } from "./tagline.js";
 import { edit as commandEdit, newline } from "./commands.js";
 import { address } from "./files.js";
 import { doneBlocks, doneNotesShown, onDoneNotes } from "./donenote.js";
+import { bareUrls, linkAt, markdownLinks, openable, pasteLink, pastedUrl, shortUrl } from "./links.js";
+import { formatBarShown, onFormatBar } from "./formatbar.js";
 import "../editor.css";
 
 /// A change that came from the store, not from the user: it is not saved again.
@@ -154,6 +156,95 @@ class TaskWidget extends WidgetType {
   }
 }
 
+// ---------- links (F096) ----------
+
+/// Opens a web address: a new tab of the browser, or what a host gives (the Mac app opens the
+/// default browser).
+const linkOpener = Facet.define({ combine: (v) => v[0] ?? ((url) => window.open(url, "_blank", "noopener,noreferrer")) });
+
+/// An address longer than this shows short where its line has no cursor.
+const LONG_URL = 45;
+
+/// Selects the address of the link at `pos`, so that the user edits it.
+function editLinkAt(view, pos) {
+  const line = view.state.doc.lineAt(pos);
+  const l = linkAt(line.text, pos - line.from);
+  if (!l || l.urlFrom === undefined) return;
+  view.dispatch({ selection: { anchor: line.from + l.urlFrom, head: line.from + l.urlTo }, scrollIntoView: true });
+  view.focus();
+}
+
+/// Opens the link at `pos` if it has a web address. True if it did.
+function openLinkAt(view, pos) {
+  const line = view.state.doc.lineAt(pos);
+  const l = linkAt(line.text, pos - line.from);
+  if (!l || !openable(l.url)) return false;
+  view.state.facet(linkOpener)(l.url);
+  return true;
+}
+
+// A small widget that takes its own clicks: the pencil of a link, "(…)", a short address.
+class LinkPartWidget extends WidgetType {
+  constructor(kind, url) {
+    super();
+    this.kind = kind;
+    this.url = url;
+  }
+  eq(other) {
+    return other.kind === this.kind && other.url === this.url;
+  }
+  toDOM(view) {
+    const el = document.createElement("span");
+    if (this.kind === "edit") {
+      // The end "](address)" of a link with hidden Markdown: a pencil that shows the address.
+      el.className = "cz-link-edit";
+      el.textContent = "✎";
+      el.title = `Edit the link: ${this.url}`;
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", "Edit the link");
+    } else if (this.kind === "fold") {
+      // A long address of a link on the line of the cursor.
+      el.className = "cz-link-fold";
+      el.textContent = "(…)";
+      el.title = `Edit the address: ${this.url}`;
+    } else {
+      // A long web address with no Markdown, where its line has no cursor.
+      el.className = "cz-url";
+      el.textContent = shortUrl(this.url, LONG_URL);
+      el.title = this.url;
+    }
+    el.addEventListener("mousedown", (e) => e.preventDefault());
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (this.kind === "url") {
+        if (!e.altKey && !e.shiftKey) view.state.facet(linkOpener)(this.url);
+      } else editLinkAt(view, view.posAtDOM(el));
+    });
+    return el;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/// With hidden Markdown, a click on the text of a link opens it; with the Markdown shown, a
+/// click with Cmd (Ctrl) does. A click with Shift or Option places the cursor as before.
+const linkClicks = (hide) =>
+  EditorView.domEventHandlers({
+    mousedown(e, view) {
+      if (e.button !== 0 || e.shiftKey || e.altKey) return false;
+      if (!hide && !(e.metaKey || e.ctrlKey)) return false;
+      const target = e.target instanceof Element ? e.target.closest(".cz-link, .cz-url") : null;
+      if (!target || !view.contentDOM.contains(target)) return false;
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.posAtDOM(target);
+      if (!openLinkAt(view, pos)) return false;
+      e.preventDefault();
+      return true;
+    },
+  });
+
+const urlMark = Decoration.mark({ class: "cz-url" });
+
 // The mark of a bullet with hidden Markdown.
 class BulletWidget extends WidgetType {
   eq() {
@@ -276,6 +367,25 @@ function styled(view, hide) {
         if (!colors.has(open)) colors.set(open, blockTokens(doc, open, line.from, lastVisible, starts[at + 1]));
         for (const [a, b, kind] of colors.get(open).get(line.from) ?? []) out.push(mark(`tok-${kind}`).range(line.from + a, line.from + b));
       }
+      // Links (F096): where the line has no cursor, the address of a link is a pencil, and a long
+      // web address is short. On the line of the cursor a long address is "(…)", unless the
+      // cursor is in it.
+      const tails = new Set();
+      if (hide && !code) {
+        const sel = selection.main;
+        for (const l of markdownLinks(text)) {
+          if (quiet) {
+            hideRange(line.from + l.textTo, line.from + l.to, new LinkPartWidget("edit", l.url));
+            tails.add(l.textTo);
+          } else if (l.url.length > 24 && !(sel.to >= line.from + l.urlFrom && sel.from <= line.from + l.urlTo)) {
+            hideRange(line.from + l.textTo + 1, line.from + l.to, new LinkPartWidget("fold", l.url));
+          }
+        }
+        for (const u of bareUrls(text)) {
+          if (quiet && u.url.length > LONG_URL) hideRange(line.from + u.from, line.from + u.to, new LinkPartWidget("url", u.url));
+          else out.push(urlMark.range(line.from + u.from, line.from + u.to));
+        }
+      }
       if (quiet && !code && !isRule(text)) {
         const t = taskLine.exec(text);
         const b = t ? null : bulletLine.exec(text);
@@ -284,6 +394,8 @@ function styled(view, hide) {
       }
       style(text, code, (from, to, name) => {
         if (from === to) return;
+        // The end of a link that a pencil replaces.
+        if (name === "syntax" && tails.has(from)) return;
         // A ">" of a quote stays: it is the only sign of the quote.
         if (quiet && name === "syntax" && text.charCodeAt(from) !== 62) {
           hideRange(line.from + from, line.from + to);
@@ -312,6 +424,135 @@ const styler = (hide) =>
       decorations: (v) => v.decorations,
       // The cursor does not stop inside characters that draw nothing.
       provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.hides || Decoration.none),
+    },
+  );
+
+// ---------- the format bar (F096) ----------
+
+const ICONS = {
+  heading: "M5 5v14M14 5v14M5 12h9M18 10l2-1v10",
+  task: "M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5",
+  bulletList: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  bold: "M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z",
+  italic: "M11 5h7M6 19h7M14.5 5l-5 14",
+  strikethrough: "M5 12h14M16 7.5c-.6-1.5-2.2-2.5-4-2.5-2.5 0-4 1.3-4 3 0 1.4 1 2.3 3 3M8 16.5c.6 1.5 2.2 2.5 4 2.5 2.5 0 4-1.3 4-3",
+  code: "M9 8l-4 4 4 4M15 8l4 4-4 4",
+  link: "M10 14a4 4 0 006 .5l2.5-2.5a4 4 0 00-5.7-5.7L11.5 7.6M14 10a4 4 0 00-6-.5L5.5 12a4 4 0 005.7 5.7l1.3-1.3",
+  quote: "M6 17h3l2-4V7H5v6h3zM14 17h3l2-4V7h-6v6h3z",
+  table: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01",
+};
+
+/// The buttons of the bar: [command, title]. "heading" opens the levels.
+const BAR = [
+  ["heading", "Heading"],
+  ["task", "Task"],
+  ["bulletList", "List"],
+  null,
+  ["bold", "Bold"],
+  ["italic", "Italic"],
+  ["strikethrough", "Strikethrough"],
+  ["code", "Code"],
+  null,
+  ["link", "Link"],
+  ["quote", "Quote"],
+  ["table", "Table"],
+  ["image", "Image"],
+];
+
+function icon(path) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", path);
+  svg.append(p);
+  return svg;
+}
+
+/// A small bar at the bottom of the note with the common Markdown commands, for a user who does
+/// not know the keys. A button keeps the selection; the switch of View hides the bar.
+const formatBarPlugin = (pickFiles) =>
+  ViewPlugin.fromClass(
+    class {
+      constructor(view) {
+        this.view = view;
+        const bar = (this.bar = document.createElement("div"));
+        bar.className = "cz-formatbar";
+        bar.setAttribute("role", "toolbar");
+        bar.setAttribute("aria-label", "Format");
+        const levels = (this.levels = document.createElement("div"));
+        levels.className = "cz-formatbar-levels";
+        levels.hidden = true;
+        for (const [n, t] of [["heading1", "Heading 1"], ["heading2", "Heading 2"], ["heading3", "Heading 3"], ["heading0", "Text"]]) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = t;
+          b.className = n;
+          b.addEventListener("mousedown", (e) => e.preventDefault());
+          b.addEventListener("click", () => {
+            levels.hidden = true;
+            this.run(n);
+          });
+          levels.append(b);
+        }
+        for (const item of BAR) {
+          if (!item) {
+            const gap = document.createElement("span");
+            gap.className = "cz-formatbar-gap";
+            bar.append(gap);
+            continue;
+          }
+          const [name, title] = item;
+          if (name === "image" && !pickFiles) continue;
+          const b = document.createElement("button");
+          b.type = "button";
+          b.title = title;
+          b.setAttribute("aria-label", title);
+          b.dataset.command = name;
+          b.append(icon(ICONS[name]));
+          // The editor keeps the focus and the selection.
+          b.addEventListener("mousedown", (e) => e.preventDefault());
+          b.addEventListener("click", () => {
+            if (name === "heading") levels.hidden = !levels.hidden;
+            else if (name === "image") this.pick();
+            else this.run(name);
+          });
+          bar.append(b);
+        }
+        bar.append(levels);
+        view.dom.append(bar);
+        this.stop = onFormatBar(() => this.show());
+        this.show();
+      }
+      run(name) {
+        runCommand(this.view, name);
+        this.view.focus();
+      }
+      pick() {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = "image/*";
+        input.multiple = true;
+        input.addEventListener("change", () => {
+          if (input.files?.length) pickFiles(this.view, [...input.files]);
+        });
+        input.click();
+      }
+      show() {
+        const on = formatBarShown() && !this.view.state.readOnly;
+        this.bar.hidden = !on;
+        this.view.dom.classList.toggle("cz-has-formatbar", on);
+      }
+      update(u) {
+        if (u.startState.readOnly !== u.state.readOnly) this.show();
+      }
+      destroy() {
+        this.stop();
+        this.bar.remove();
+        this.view.dom.classList.remove("cz-has-formatbar");
+      }
     },
   );
 
@@ -374,7 +615,7 @@ const taskMargin = EditorView.domEventHandlers({
   },
 });
 
-const hideExtensions = (hide) => (hide ? [styler(true), verticalKeys, taskMargin] : [styler(false)]);
+const hideExtensions = (hide) => (hide ? [styler(true), verticalKeys, taskMargin, linkClicks(true)] : [styler(false), linkClicks(false)]);
 
 // The address of the bytes of an attachment for an image: the files of the browser, or what a
 // host gives (the Mac app, F066).
@@ -965,7 +1206,9 @@ const tagBar = EditorView.decorations.compute(["doc", "selection"], (state) => {
 ///   outline (F058). `label`: the name of the text for a screen reader.
 /// - `extensions`: more extensions of CodeMirror, for example the bridge of the Mac app (F065).
 /// `title`: the first line shows as the title of the note (F072); not for the rows of an outline.
-export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note", title = false, extensions = [] }) {
+/// `formatBar`: the bar of the common commands at the bottom (F096). `openLink(url)`: opens a web
+/// address; the default is a new tab of the browser.
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note", title = false, extensions = [], formatBar = false, openLink = null }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -988,6 +1231,18 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
   const files = EditorView.domEventHandlers({
     paste(e, view) {
       const list = [...(e.clipboardData?.files || [])];
+      // A web address becomes a link with a short text, or the selected text as its text (F096).
+      if (!list.length && !view.state.readOnly) {
+        const url = pastedUrl(e.clipboardData?.getData("text/plain"));
+        const sel = view.state.selection.main;
+        const line = view.state.doc.lineAt(sel.from);
+        const md = url && !inCode(view.state, line) && pasteLink(view.state.doc.sliceString(line.from, sel.from), view.state.sliceDoc(sel.from, sel.to), url);
+        if (md) {
+          e.preventDefault();
+          view.dispatch({ changes: { from: sel.from, to: sel.to, insert: md }, selection: { anchor: sel.from + md.length }, userEvent: "input.paste", scrollIntoView: true });
+          return true;
+        }
+      }
       if (!attach || !list.length || view.state.readOnly) return false;
       e.preventDefault();
       insertFiles(view, list, view.state.selection.main.head);
@@ -1036,6 +1291,8 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true", autocapitalize: "sentences" }),
     files,
     listener,
+    openLink ? linkOpener.of(openLink) : [],
+    formatBar ? formatBarPlugin(attach ? (view, picked) => insertFiles(view, picked, view.state.selection.main.head) : null) : [],
     ...extensions,
   ];
   const stateOf = (doc, from, to) => EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: all() });

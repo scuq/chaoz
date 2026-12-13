@@ -441,6 +441,14 @@ public final class WebEditor: NSObject, NoteEditor {
             default: nil
             }
             reply(key.map { delegate?.editor(self, didPress: $0) ?? false } ?? false, nil)
+        case "open":
+            // A click on a link (F096): a web address opens in the default browser. The page
+            // itself cannot navigate.
+            if let text = m["url"] as? String, let url = URL(string: text),
+               let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+                NSWorkspace.shared.open(url)
+            }
+            reply(nil, nil)
         case "attach":
             guard let data = (m["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return reply(nil, nil) }
             reply(delegate?.editor(self, attach: data, name: m["name"] as? String ?? "file"), nil)
@@ -508,7 +516,7 @@ public final class WebEditor: NSObject, NoteEditor {
             "--reading-height": "\(r.lineHeight)",
             "--reading-width": r.lineWidth.map { "\(Double($0) / 2)em" } ?? "none",
         ]
-        let numbers: [String: Any] = ["fontSize": r.fontSize, "lineHeight": r.lineHeight, "lineWidth": r.lineWidth.map { $0 as Any } ?? NSNull(), "doneNotes": r.showsDoneNotes]
+        let numbers: [String: Any] = ["fontSize": r.fontSize, "lineHeight": r.lineHeight, "lineWidth": r.lineWidth.map { $0 as Any } ?? NSNull(), "doneNotes": r.showsDoneNotes, "formatBar": r.showsFormatBar]
         call("return await chaoz.setLook(values, hide, reading)", ["values": values, "hide": r.hidesMarkdown, "reading": numbers])
     }
 }

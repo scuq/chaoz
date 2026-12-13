@@ -161,14 +161,17 @@ public struct ReadingSettings: Equatable, Sendable {
     public var hidesMarkdown: Bool
     /// Shows the done notes of the tasks (F091); else a mark after each task stands for them.
     public var showsDoneNotes: Bool
+    /// Shows the bar of the common commands at the bottom of a text note (F096).
+    public var showsFormatBar: Bool
 
-    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false, showsDoneNotes: Bool = false) {
+    public init(font: ReadingFont = .atkinson, fontSize: Double = 16, lineHeight: Double = 1.4, lineWidth: Int? = nil, hidesMarkdown: Bool = false, showsDoneNotes: Bool = false, showsFormatBar: Bool = true) {
         self.font = font
         self.fontSize = fontSize
         self.lineHeight = lineHeight
         self.lineWidth = lineWidth
         self.hidesMarkdown = hidesMarkdown
         self.showsDoneNotes = showsDoneNotes
+        self.showsFormatBar = showsFormatBar
     }
 }
 

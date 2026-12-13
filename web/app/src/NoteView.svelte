@@ -36,6 +36,7 @@
       readOnly: untrack(() => meta.readOnly),
       attach,
       title: true,
+      formatBar: true,
       onchange: (changes) => onedit(opened.id, changes, mine.text),
     });
     editor = mine;
