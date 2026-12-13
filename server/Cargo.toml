@@ -31,7 +31,7 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
-hyper = { version = "1.13.0", features = ["server", "http1", "http2"] }
+hyper = { version = "1.13.0", features = ["server", "client", "http1", "http2"] }
 hyper-util = { version = "0.1.21", features = ["server-auto", "tokio", "service"] }
 ipnet = "2.12.3"
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
@@ -54,6 +54,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["cors", "limit"] }
 url = "2.5.9"
 uuid = "1"
+webpki-roots = "1"
 webauthn-rs = { version = "0.6.2", features = ["conditional-ui"] }
 
 [dev-dependencies]

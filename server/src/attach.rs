@@ -87,6 +87,23 @@ impl Store {
     }
 }
 
+/// Keeps whole bytes as an attachment of the owner, after the checks of an upload: the size and
+/// the room of the account. Gives the hash. For `add_image` of an agent (F098).
+pub fn keep(state: &AppState, owner: &str, bytes: &[u8]) -> std::result::Result<String, Refusal> {
+    let hash: String = Sha256::digest(bytes).iter().map(|x| format!("{x:02x}")).collect();
+    if state.store.attachment(owner, &hash)?.is_some() {
+        return Ok(hash);
+    }
+    let limits = &state.config.limits;
+    if bytes.len() as u64 > limits.attachment_bytes {
+        return Err(refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large", format!("an attachment has at most {} bytes", limits.attachment_bytes)));
+    }
+    crate::sync::check_room(state, owner, bytes.len() as u64)?;
+    let blob = state.store.put_blob(bytes)?;
+    state.store.add_attachment(owner, &hash, &blob, bytes.len() as u64)?;
+    Ok(hash)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new().route("/v1/sync/attachments/{hash}", get(download).put(upload))
 }

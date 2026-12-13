@@ -89,8 +89,36 @@ first change.
 - **Views**: Todo shows each note with an open task (a `- [ ]` line or an open task item).
   Today shows the notes that changed today. Pinned and Archived are set by the user only. search does not find an archived note.
 - **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.
-  `get_image` gives an image up to 8 MB. You cannot add an attachment. Keep these lines when
-  you replace a text.
+  `get_image` gives an image up to 8 MB. `add_image` adds a PNG, JPEG, GIF or WebP image of at
+  most 10 MB, from an https address that the server downloads (`url`) or from the bytes in
+  Base64 (`data`). You cannot add a file of another kind. Keep these lines when you replace a
+  text.
+
+## Cards and the Watch Tracker
+
+The user can show an outline as **Cards** or as **Watch Tracker** (the View menu above the
+outline, on each device). You cannot choose the view; you give the outline the form that the
+views read. The items and their task states stay the same in all views.
+
+- **Cover**: the line `![Cover](att:HASH)` in the text of an item is the picture of its card.
+  Call `add_image` with `note`, `item` and `url` (or `data`): the tool writes this line, and a
+  second cover replaces the first. Use an image that the user may keep, such as the official
+  poster from the page of the series or the movie, and give its direct image address, not the
+  address of the web page.
+- **Cards**: each top item is a card. The first line is the title; the other lines and the items
+  below are the details.
+- **Watch Tracker**: two top items, `TV series` and `Movies`.
+  - Below `TV series`, one item for each series: `Title · Platform · more`, with the parts
+    separated by ` · `. Below it, one task item for each season: `Season N · 10 episodes ·
+    status`. A done season is watched. The first open season is the next one to watch. A series
+    with each season done goes into the folded section Fully watched.
+  - The status of a season comes from these words in its line: `Available`, `Releasing weekly`,
+    `Completed airing`, `Announced`, `Confirmed`, `Renewed`, `Premiere`, `Release date TBA`.
+    Put the release date and the region in the season line or in an item below it.
+  - Below `Movies`, one task item for each movie: `Title (Year) · Platform`. Done is watched.
+  - Other top items show as Other items. Keep sources and notes as items below the series.
+- Change an existing tracker in place: keep the items and their task states, add covers with
+  `add_image`, and add or rename items so that they have this form.
 
 ## AI memory
 

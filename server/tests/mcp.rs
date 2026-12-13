@@ -246,6 +246,23 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let changed: Value = res.json().await?;
     assert!(changed["notes"].as_array().unwrap().iter().any(|n| n == &json!(created)));
 
+    // F098: a cover for an item from bytes, which a device of the owner then downloads. An
+    // address into the network of the server is refused, and a note out of the scope takes none.
+    let png = [&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..], &[7u8; 64][..]].concat();
+    let cover = json!({ "note": plan.to_string(), "item": task.to_string(), "data": chaoz_mcp::base64(&png) });
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_image", cover)).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let hash = out["result"]["structuredContent"]["hash"].as_str().unwrap().to_string();
+    let res = h2.get(url(&server, &format!("/v1/sync/attachments/{hash}?note={plan}&length=1000"))).bearer_auth(&laptop).send().await?;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.bytes().await?.to_vec(), png);
+    for addr in ["https://127.0.0.1/a.png", "https://169.254.169.254/latest/meta-data", "https://localhost/a.png", "http://example.com/a.png"] {
+        let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_image", json!({ "note": plan.to_string(), "item": task.to_string(), "url": addr }))).await;
+        assert_eq!(out["result"]["isError"], true, "{addr}: {out}");
+    }
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_image", json!({ "note": diary.to_string(), "data": chaoz_mcp::base64(&png) }))).await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+
     // A read-only endpoint has no tool that writes, and the note does not change.
     let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "Reader" })).send().await?;
     let reader: Value = res.json().await?;
@@ -255,6 +272,9 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let oauth_token = connect(&server, &alice, "ChatGPT", &format!("mcp:{rid}"));
     let rpath = format!("/mcp/{rid}");
     let (_, _, out, _) = post(&h2, &server, &rpath, &oauth_token, &call("change_text", json!({ "note": plan.to_string(), "text": "x" }))).await;
+    assert_eq!(out["error"]["code"], -32602);
+    let ro = json!({ "note": plan.to_string(), "data": chaoz_mcp::base64(b"\x89PNG") });
+    let (_, _, out, _) = post(&h2, &server, &rpath, &oauth_token, &call("add_image", ro)).await;
     assert_eq!(out["error"]["code"], -32602);
     let (_, _, out, _) = post(&h2, &server, &rpath, &oauth_token, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["structuredContent"]["text"], "Diary\n\nsecret");

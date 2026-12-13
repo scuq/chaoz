@@ -175,6 +175,7 @@ Use View in an outline to select Cards or Watch Tracker. The app remembers the v
 Cards shows the top-level items with optional covers and expandable details.
 Watch Tracker groups the children of TV series and Movies. Put season items under each series and mark them as watched in Outline.
 On a card, select Add cover to choose an image. You can also paste or drop an image on that button. The cover syncs with the note.
+An AI agent sets a cover with the MCP tool `add_image`, from the address of the image or from its bytes (F098).
 
 The Mac app and the web client show the same outline (ADR-042). The Outline menu of the Mac app
 lists its commands with their keys.

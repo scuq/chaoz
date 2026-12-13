@@ -844,6 +844,23 @@ impl Backend for ServerBackend {
         Ok(Some((bytes, mime)))
     }
 
+    fn put_image(&self, note: ItemId, bytes: &[u8]) -> chaoz_mcp::Result<String> {
+        if !self.endpoint.write {
+            return Err(chaoz_mcp::Error::Denied("the endpoint cannot write".into()));
+        }
+        let owner = self.owner(note)?;
+        if !can_write(&self.state, &self.user.id, note, &owner)? {
+            return Err(chaoz_mcp::Error::Denied("the user can only read this note".into()));
+        }
+        crate::attach::keep(&self.state, &owner, bytes).map_err(|r| chaoz_mcp::Error::Denied(r.reason))
+    }
+
+    /// The image at an https address, through the guarded fetch of `fetch.rs` (F098).
+    fn fetch(&self, url: &str) -> chaoz_mcp::Result<Vec<u8>> {
+        let handle = tokio::runtime::Handle::current();
+        handle.block_on(crate::fetch::image(url)).map_err(chaoz_mcp::Error::Invalid)
+    }
+
     fn versions(&self, note: ItemId) -> chaoz_mcp::Result<Vec<VersionInfo>> {
         let owner = self.owner(note)?;
         let store = self.store_of(&owner)?;

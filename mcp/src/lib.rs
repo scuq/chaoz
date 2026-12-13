@@ -29,12 +29,16 @@ use std::str::FromStr;
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 /// The largest image that `get_image` gives, in bytes: a model takes no larger image.
 pub const MAX_IMAGE: usize = 8 * 1024 * 1024;
+/// The largest image that `add_image` takes, in bytes (F098).
+pub const MAX_ADD_IMAGE: usize = 10 * 1024 * 1024;
+/// The kinds of image that `add_image` takes: the apps show them. No SVG: it can hold a script.
+pub const IMAGE_KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// The most items that one call of `create_note` or `add_items` makes.
 pub const MAX_OUTLINE_ITEMS: usize = 5000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call list_notes with tag ai-memory and read what applies; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -136,6 +140,13 @@ pub trait Backend {
     /// The bytes and the media type of an attachment of a note in the scope.
     fn attachment(&self, note: ItemId, hash: &str) -> Result<Option<(Vec<u8>, String)>>;
     fn versions(&self, note: ItemId) -> Result<Vec<VersionInfo>>;
+    /// Keeps an image as an attachment for a note that the connection can change, and gives its
+    /// hash (F098). The text does not change: the caller adds the address.
+    fn put_image(&self, note: ItemId, bytes: &[u8]) -> Result<String>;
+    /// The bytes at an https address, for `add_image`. A backend that cannot fetch refuses.
+    fn fetch(&self, _url: &str) -> Result<Vec<u8>> {
+        Err(Error::Invalid("this connection cannot fetch an address: send the image as data in Base64".into()))
+    }
     /// The notes in the scope with an open help request, the oldest request first.
     fn requests(&self, limit: usize) -> Result<Vec<NoteRef>>;
     /// The name of the agent, which a help request shows.
@@ -235,6 +246,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": id, "item": id, "parent": id, "after": id }), &["note", "item"]), false),
             tool("check_item", "Marks a task item done, or open again. A plain item becomes a task. To keep why the task is done, add a done note to the item text with change_text: a line \"done: YYYY-MM-DD HH:MM — remark\" (see the guide).",
                  schema(json!({ "note": id, "item": id, "done": { "type": "boolean" } }), &["note", "item", "done"]), false),
+            tool("add_image", "Adds an image to an item or to the note: from url, an https address that the server downloads, or from data, the bytes in Base64. PNG, JPEG, GIF or WebP, at most 10 MB. With an item, the image is the cover of the item by default: the line ![Cover](att:HASH) in its text, which the Cards and Watch Tracker views show as the poster; a second cover replaces the first. With cover false, or on the note, the tool adds a line ![name](att:HASH) at the end of the text.",
+                 schema(json!({ "note": id, "item": id, "url": { "type": "string", "description": "An https address of the image" }, "data": { "type": "string", "description": "The image bytes in Base64" }, "name": { "type": "string", "description": "The text of the image, if not a cover" }, "cover": { "type": "boolean", "description": "Default: true with an item, false on the note" } }), &["note"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": id, "item": id }), &["note", "item"]), false),
             tool("take_request", "Takes the open help request of a note, so that no other agent works on it. Gives the request and the note. Then do the work with the other tools, and call finish_request.",
@@ -529,6 +542,48 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
             }
             Ok(json!({ "content": [{ "type": "image", "data": base64(&bytes), "mimeType": mime }], "isError": false }))
         }
+        "add_image" => {
+            if !rights.write {
+                return Err(Error::Denied("the connection cannot write".into()));
+            }
+            let note = need_id(args, "note")?;
+            let item = arg_id(args, "item")?;
+            let url = args.get("url").and_then(Value::as_str).filter(|u| !u.trim().is_empty());
+            let data = args.get("data").and_then(Value::as_str).filter(|d| !d.trim().is_empty());
+            let bytes = match (url, data) {
+                (Some(u), None) => backend.fetch(u.trim())?,
+                (None, Some(d)) => unbase64(d).ok_or_else(|| Error::Invalid("data is not Base64".into()))?,
+                _ => return Err(Error::Invalid("give url or data, one of them".into())),
+            };
+            if bytes.len() > MAX_ADD_IMAGE {
+                return Err(Error::Invalid(format!("the image has more than {MAX_ADD_IMAGE} bytes")));
+            }
+            let mime = chaoz_core::sniff_mime(&bytes);
+            if !IMAGE_KINDS.contains(&mime) {
+                return Err(Error::Invalid(format!("not a PNG, JPEG, GIF or WebP image ({mime})")));
+            }
+            let cover = args.get("cover").and_then(Value::as_bool).unwrap_or(item.is_some());
+            let name = args.get("name").and_then(Value::as_str).map(image_name).unwrap_or_else(|| "image".into());
+            // Check the target before the bytes are kept.
+            backend.read(note, &mut |s| match item {
+                Some(i) => in_note(s, note, i).map(|_| Value::Null),
+                None => Ok(Value::Null),
+            })?;
+            let hash = backend.put_image(note, &bytes)?;
+            backend.change(note, "add_image", &mut |s| {
+                let target = match item {
+                    Some(i) => {
+                        in_note(s, note, i)?;
+                        i
+                    }
+                    None => note,
+                };
+                let text = s.get(target)?.text;
+                let new = if cover { with_cover(&text, &hash) } else { format!("{}\n![{name}](att:{hash})", text.trim_end_matches('\n')) };
+                s.save_text(target, TextChange::Replace(&new))?;
+                Ok(json!({ "hash": hash, "mime": mime, "bytes": bytes.len(), "cover": cover, "item": target.to_string() }))
+            })
+        }
         "list_versions" => {
             let note = need_id(args, "note")?;
             let v = backend.versions(note)?;
@@ -675,6 +730,61 @@ pub fn in_batch(s: &mut Store, f: StoreFn<'_>) -> Result<Value> {
         (_, Some(e)) => Err(e),
         (r, None) => r.map_err(Error::from),
     }
+}
+
+/// The text of an item with the cover `hash`: the line `![Cover](att:HASH)` replaces the cover
+/// line that is there, else it goes at the end. The same rule as `coverChange` of the web client.
+pub fn with_cover(text: &str, hash: &str) -> String {
+    let line = format!("![Cover](att:{hash})");
+    let is_cover = |l: &str| {
+        let l = l.trim_end_matches('\r');
+        l.len() == 78 && l.starts_with("![Cover](att:") && l.ends_with(')') && chaoz_core::valid_attachment_hash(&l[13..77].to_ascii_lowercase())
+    };
+    let lines: Vec<&str> = text.split('\n').collect();
+    match lines.iter().position(|l| is_cover(l)) {
+        Some(at) => {
+            let mut out: Vec<&str> = lines.clone();
+            out[at] = &line;
+            out.join("\n")
+        }
+        None => format!("{text}\n{line}"),
+    }
+}
+
+/// The text of an image: one line, no brackets.
+fn image_name(name: &str) -> String {
+    let n: String = name.chars().filter(|c| !matches!(c, '[' | ']' | '\n' | '\r')).take(100).collect();
+    if n.trim().is_empty() { "image".into() } else { n.trim().to_string() }
+}
+
+/// Standard Base64 (RFC 4648), with or without padding and white space, or the URL alphabet.
+/// A `data:` address gives its bytes too.
+pub fn unbase64(s: &str) -> Option<Vec<u8>> {
+    let s = match s.trim().strip_prefix("data:") {
+        Some(rest) => rest.split_once(',')?.1,
+        None => s,
+    };
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 /// Standard Base64 with padding (RFC 4648), for the images of `get_image`.

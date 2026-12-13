@@ -129,6 +129,15 @@ impl Backend for LocalBackend {
         Ok(Some((bytes, a.mime)))
     }
 
+    fn put_image(&self, note: ItemId, bytes: &[u8]) -> Result<String> {
+        if !self.rights.write {
+            return Err(Error::Denied("the connection cannot write".into()));
+        }
+        let mut s = self.lock();
+        is_note(&s, note)?;
+        Ok(s.put_attachment(bytes)?.hash)
+    }
+
     fn agent(&self) -> String {
         self.author().name
     }

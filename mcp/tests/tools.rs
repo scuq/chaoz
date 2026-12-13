@@ -263,3 +263,64 @@ fn an_agent_keeps_one_table_of_contents() {
     assert_eq!(r["isError"], false, "{r}");
     assert_eq!(read(&id).matches("[[_TOC_]]").count(), 1);
 }
+
+/// A tiny PNG: the signature and some bytes, enough for the sniffing of the kind.
+fn png(seed: u8) -> Vec<u8> {
+    [&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..], &[seed; 64][..]].concat()
+}
+
+#[test]
+fn an_agent_adds_a_cover_to_an_item_and_an_image_to_a_note() {
+    let (_dir, store, note, item) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let (n, i) = (note.to_string(), item.to_string());
+    let first = tool(&b, "add_image", json!({ "note": n, "item": i, "data": chaoz_mcp::base64(&png(1)) }));
+    assert_eq!(first["isError"], false, "{first}");
+    let h1 = first["structuredContent"]["hash"].as_str().unwrap().to_string();
+    assert_eq!(store.lock().unwrap().get(item).unwrap().text, format!("book the train\n![Cover](att:{h1})"));
+
+    // A second cover replaces the first and keeps the other lines.
+    tool(&b, "change_text", json!({ "note": n, "item": i, "text": format!("book the train\n![Cover](att:{h1})\nplatform 4") }));
+    let second = tool(&b, "add_image", json!({ "note": n, "item": i, "data": format!("data:image/png;base64,{}", chaoz_mcp::base64(&png(2))) }));
+    let h2 = second["structuredContent"]["hash"].as_str().unwrap().to_string();
+    assert_ne!(h1, h2);
+    assert_eq!(store.lock().unwrap().get(item).unwrap().text, format!("book the train\n![Cover](att:{h2})\nplatform 4"));
+
+    // On the note, the image is a line at the end, and get_image gives it back.
+    let on_note = tool(&b, "add_image", json!({ "note": n, "data": chaoz_mcp::base64(&png(3)), "name": "map [old]" }));
+    let h3 = on_note["structuredContent"]["hash"].as_str().unwrap().to_string();
+    assert!(store.lock().unwrap().get(note).unwrap().text.ends_with(&format!("\n![map old](att:{h3})")));
+    let got = tool(&b, "get_image", json!({ "note": n, "hash": h3 }));
+    assert_eq!(got["content"][0]["mimeType"], "image/png");
+
+    // Not an image, no source, two sources, and an address on a connection that cannot fetch.
+    for args in [
+        json!({ "note": n, "item": i, "data": chaoz_mcp::base64(b"<svg onload=alert(1)>") }),
+        json!({ "note": n, "item": i }),
+        json!({ "note": n, "item": i, "data": "AAAA", "url": "https://example.com/a.png" }),
+        json!({ "note": n, "item": i, "url": "https://example.com/a.png" }),
+        json!({ "note": n, "item": i, "data": "not base64!" }),
+    ] {
+        assert_eq!(tool(&b, "add_image", args.clone())["isError"], true, "{args}");
+    }
+    assert!(store.lock().unwrap().get(item).unwrap().text.contains(&h2));
+
+    // A connection that reads only has no add_image and cannot call it.
+    let ro = LocalBackend::new(store.clone(), Rights { write: false, create: false });
+    let names = rpc(&ro, 2, "tools/list", json!({}))["result"]["tools"].to_string();
+    assert!(!names.contains("add_image"));
+    let refused = rpc(&ro, 3, "tools/call", json!({ "name": "add_image", "arguments": { "note": n, "data": chaoz_mcp::base64(&png(4)) } }));
+    assert!(refused["error"]["message"].as_str().unwrap().contains("no tool"), "{refused}");
+}
+
+#[test]
+fn a_cover_line_is_found_and_replaced_as_in_the_web_client() {
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    assert_eq!(chaoz_mcp::with_cover("Title", &a), format!("Title\n![Cover](att:{a})"));
+    assert_eq!(chaoz_mcp::with_cover(&format!("Title\n![Cover](att:{a})\r\nmore"), &b), format!("Title\n![Cover](att:{b})\nmore"));
+    // An image that is no cover stays.
+    assert_eq!(chaoz_mcp::with_cover(&format!("Title\n![Poster](att:{a})"), &b), format!("Title\n![Poster](att:{a})\n![Cover](att:{b})"));
+    assert_eq!(chaoz_mcp::unbase64("aGk=\n").unwrap(), b"hi");
+    assert_eq!(chaoz_mcp::unbase64("aGk").unwrap(), b"hi");
+}

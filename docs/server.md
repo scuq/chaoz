@@ -301,7 +301,7 @@ If the endpoint is off or ended, or the administrator locked the account, a call
 The removal of an endpoint revokes its OAuth connections.
 
 The tools are `guide`, `search`, `list_notes`, `read_note`, `get_image`, `list_versions`, and `open_requests`.
-With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `delete_item`, `take_request`, and `finish_request`.
+With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `add_image`, `delete_item`, `take_request`, and `finish_request`.
 With the right to create notes, also `create_note`.
 `guide` gives the agent the rules of the format of chaoz (`mcp/src/guide.md`), and the instructions of `initialize` tell the agent to read it first (F061).
 `create_note` with `outline` and `add_items` make many items in one call from a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, and `- [ ]` and `- [x]` are tasks. One call has at most 5000 items.
@@ -310,6 +310,14 @@ With the right to create notes, also `create_note`.
 AI memory (F092, ADR-044): a note with the tag `#ai-memory` (or a tag below it) is for the agents. The apps of the user leave it out of their lists, their tags and their search, and show it only in the view AI Memory. An agent sees it: `list_notes`, `search` and `read_note` include it with `memory: true`. The scope of the endpoint still applies: an endpoint for the tag `work` sees only the memory notes with `#work`. The guide tells the agent to read the memory at the start of a task and to keep one short memory note for each subject.
 
 Each text that an agent writes with `create_note` or `change_text` keeps one table of contents (F093): the first `[[_TOC_]]` line stays, a second one goes, and a text with a heading and no `[[_TOC_]]` gets one after the title and the tag line. The tool refuses a text that has its title line and the line after it more than once, because such a text holds the note twice, for example after a string replace of the agent that expanded `` $` ``. The note does not change, and the error tells the agent to send the text once as literal text.
+`add_image` (F098) adds a PNG, JPEG, GIF or WebP image of at most 10 MB to an item or a note, as an attachment of the owner of the note. With an item it is the cover of the card: the line `![Cover](att:HASH)`, which the Cards and Watch Tracker views show. The agent gives the bytes in Base64 (`data`) or an address (`url`) that the server downloads (`server/src/fetch.rs`). Because the agent chooses the address, the download is guarded:
+- only `https` on port 443, with no user name or password in the address;
+- each address of the name must be public: no loopback, private, link-local (such as 169.254.169.254), CGNAT, multicast, documentation or reserved address, and no IPv6 form of one;
+- the connection goes to the address that was checked, so a second DNS answer cannot point it to another host;
+- at most 3 redirects, each with the same checks; at most 10 MB and 10 seconds in all;
+- the bytes must be one of the four image kinds: no SVG, which can hold a script.
+
+The server trusts the root certificates of `webpki-roots`, built into the binary. The attachment counts against the storage of the owner, as an upload does.
 A note out of the scope gives a tool error, as if the note does not exist.
 A note that the user can only read takes no change.
 A note that an agent creates goes into the scope of the endpoint: it gets the tag of the scope, or joins the selected notes.
