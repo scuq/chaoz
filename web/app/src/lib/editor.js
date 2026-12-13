@@ -626,6 +626,8 @@ export function setImageAddress(fn) {
   imageSource = fn;
 }
 
+export const getImageAddress = (hash) => imageSource(hash);
+
 // The image of an attachment, under the line that names it.
 class ImageWidget extends WidgetType {
   constructor(hash) {

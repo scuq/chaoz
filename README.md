@@ -171,6 +171,11 @@ View › **Convert to Outline** (⇧⌘O) makes an item of each line after the t
 gives the hierarchy), or adds an empty first item. In an outline, View › **Convert to Text** (⇧⌘O)
 writes the items as a Markdown list after the text and moves them to the trash.
 Click a checkbox to change the task state.
+Use View in an outline to select Cards or Watch Tracker. The app remembers the view for each note on this device.
+Cards shows the top-level items with optional covers and expandable details.
+Watch Tracker groups the children of TV series and Movies. Put season items under each series and mark them as watched in Outline.
+On a card, select Add cover to choose an image. You can also paste or drop an image on that button. The cover syncs with the note.
+
 The Mac app and the web client show the same outline (ADR-042). The Outline menu of the Mac app
 lists its commands with their keys.
 The outline opens in command mode: a click selects a row and keys run commands (ADR-020).

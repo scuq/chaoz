@@ -108,7 +108,7 @@
   </header>
   {#if note?.outline}
     {#key note.id}
-      <OutlineView bind:this={outlineView} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
+      <OutlineView bind:this={outlineView} {attach} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
     {/key}
   {:else if note}
     <!-- A right click on a task line puts the cursor there and opens the menu of done notes

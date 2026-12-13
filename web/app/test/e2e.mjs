@@ -1205,6 +1205,57 @@ for (const name of names) {
     assert.ok(await page.locator(".sidebar").isVisible());
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     assert.ok(await page.locator(".list").isVisible());
+    const tracker = await page.evaluate(async () => {
+      const id = await chaoz.call("create", "Watch Tracker");
+      await chaoz.call("outlineEdit", [
+        ["create", "last", id, "TV series", ""],
+        ["create", "last", "$0", "Bad Monkey · Apple TV", ""],
+        ["create", "last", "$1", "Season 1 · 10 episodes", "open"],
+        ["create", "last", "$1", "Season 2 · Confirmed", "open"],
+        ["create", "last", "$0", "Lost", ""],
+        ["create", "last", "$4", "Season 1", "done"],
+        ["create", "last", id, "Movies", ""],
+        ["create", "last", "$6", "A film", "open"],
+      ]);
+      await chaoz.refresh();
+      await chaoz.select(id);
+      return id;
+    });
+    const picker = page.getByLabel("View", { exact: true });
+    const show = page.locator(".card").filter({ has: page.getByRole("heading", { name: "Bad Monkey", exact: true }) });
+    await page.locator(".outline .orow", { hasText: "Season 1 · 10 episodes" }).locator(".box").click();
+    await picker.selectOption("watch");
+    await show.locator(".next").getByText("Announced", { exact: true }).waitFor();
+    assert.equal(await page.locator(".finished").getAttribute("open"), null);
+    await show.getByText("All seasons (2)").click();
+    await show.getByText("✓ Watched", { exact: true }).waitFor();
+    await show.locator('input[type="file"]').setInputFiles({
+      name: "cover.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"),
+    });
+    await page.waitForFunction(() => document.querySelector(".card img")?.naturalWidth === 1);
+    await page.getByRole("button", { name: "Unwatched", exact: true }).click();
+    await page.getByRole("button", { name: "✓ Watched", exact: true }).waitFor();
+    await picker.selectOption("outline");
+    await page.waitForFunction(() => chaoz.outline()?.lines.includes("  [done] A film"));
+    await picker.selectOption("watch");
+    await page.evaluate(() => chaoz.idle());
+    const trackerRows = await page.evaluate(async (id) => JSON.parse(await chaoz.call("outline", id)), tracker);
+    assert.match(trackerRows.find((row) => row[2].startsWith("Bad Monkey"))[2], /\n!\[Cover\]\(att:[a-f0-9]{64}\)$/);
+    await page.reload();
+    await ready(page);
+    await page.evaluate((id) => chaoz.select(id), tracker);
+    await show.waitFor();
+    await page.waitForFunction(() => document.querySelector(".card img")?.naturalWidth === 1);
+    assert.equal(await picker.inputValue(), "watch");
+    assert.equal(await page.locator(".cards").evaluate((region) => region.scrollWidth <= region.clientWidth), true);
+    await page.evaluate(async (id) => {
+      await chaoz.call("trash", id);
+      await chaoz.refresh();
+    }, tracker);
+    step("Watch Tracker reopens with its poster, season states, and movie toggle");
+
     await page.setViewportSize({ width: 1280, height: 800 });
     step("a narrow screen shows one part at a time");
 

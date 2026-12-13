@@ -108,6 +108,11 @@ function base64(bytes) {
   return btoa(s);
 }
 
+async function attach(bytes, file) {
+  const markdown = await send({ type: "attach", name: file?.name || "file", data: base64(bytes) });
+  return markdown ? { markdown } : null;
+}
+
 const bridge = EditorView.updateListener.of((u) => {
   if (u.selectionSet && !u.docChanged) notify();
 });
@@ -126,10 +131,7 @@ const editor = createEditor({
   // A link opens in the default browser of the Mac (F096): the page cannot navigate.
   openLink: (url) => send({ type: "open", url }),
   // A pasted or dropped file goes to the app, which keeps it and gives the Markdown for it.
-  async attach(bytes, file) {
-    const markdown = await send({ type: "attach", name: file?.name || "file", data: base64(bytes) });
-    return markdown ? { markdown } : null;
-  },
+  attach,
   onchange(changes) {
     queue.push(...changes);
     notify();
@@ -184,6 +186,7 @@ function mountOutline(m, focus = true) {
     target: outlineBox,
     props: {
       model: m,
+      attach,
       hide: look.hide,
       reading: look.reading,
       readOnly: look.readOnly,

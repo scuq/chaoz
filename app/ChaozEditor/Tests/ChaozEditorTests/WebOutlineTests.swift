@@ -141,6 +141,41 @@ import Testing
         }
     }
 
+    @Test func watchTrackerKeepsItsViewAndWritesMovieState() async throws {
+        await onRunLoop {
+            do {
+                let (store, url) = try store()
+                defer { try? FileManager.default.removeItem(at: url) }
+                let note = try store.create(position: .lastIn(parent: rootId()), text: "Watch Tracker")
+                _ = try store.outlineEdit(steps: """
+                    [["create","last","\(note)","Movies",""],["create","last","$0","A film","open"]]
+                    """)
+                let h = Host(makeEditor(), size: NSSize(width: 440, height: 500))
+                defer { h.close() }
+                let editor = h.editor as! WebEditor
+                let owner = Owner(store, note)
+                editor.outlineDelegate = owner
+                editor.openOutline(try store.outlineJson(id: note))
+                #expect(js(editor, """
+                    const picker = document.querySelector('select[aria-label="View"]');
+                    if (!picker || picker.value !== 'outline') return false;
+                    picker.value = 'watch';
+                    picker.dispatchEvent(new Event('change', { bubbles: true }));
+                    await Promise.resolve();
+                    const movie = document.querySelector('.cards button.watch');
+                    movie?.click();
+                    return !!movie;
+                    """) as? Bool == true)
+                #expect(until { (try? self.lines(store, note)) == ["Movies", "  [done] A film"] })
+                editor.closeOutline()
+                editor.openOutline(try store.outlineJson(id: note))
+                #expect(js(editor, "return document.querySelector('.cards button.watch')?.getAttribute('aria-pressed')") as? String == "true")
+            } catch {
+                Issue.record(error)
+            }
+        }
+    }
+
     /// F091: Shift+Space on an item marks it done and edits its new done note. After the edit
     /// the row hides the note behind a mark, and Show Done Notes shows it.
     @Test func shiftSpaceAddsADoneNoteToAnItem() async throws {

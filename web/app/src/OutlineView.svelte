@@ -18,6 +18,8 @@
   // Shift+Return is a new line, Alt+Return splits. Up and Down at the edge of the text go to the
   // next row, Backspace at the start merges the item into the row above, Tab and Shift+Tab indent
   // and outdent. In the title row, Tab is a tab.
+  import OutlineCards from "./OutlineCards.svelte";
+  import { cardGroups, coverChange } from "./lib/cards.js";
   import { onMount, tick, untrack } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
   import { runScopeHandlers } from "@codemirror/view";
@@ -36,9 +38,60 @@
   /// `focus` is true (the command mode on the first item), "edit" (the first item in the edit),
   /// false, or `{ id, at, length }` (that item, with a match selected if `length` is not 0).
   /// `onmode({ editing, pending, hidesDone })` runs when the mode changes.
-  let { oncontext = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
+  let { oncontext = null, attach = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
   // The mode, the letters typed so far, and Hide Done, for the status line of a host (the Mac app).
   $effect(() => onmode({ editing: !!editing, pending, hidesDone }));
+
+  const views = ["outline", "cards", "watch"];
+  const viewKey = (id) => `chaoz-outline-view:${id}`;
+  function savedView(id) {
+    try {
+      const value = localStorage.getItem(viewKey(id));
+      return views.includes(value) ? value : "outline";
+    } catch {
+      return "outline";
+    }
+  }
+
+  let presentation = $state(untrack(() => typeof takeFocus === "object" || takeFocus === "edit" ? "outline" : savedView(model.note.id)));
+  let cardsView = $state(null);
+  let groups = $derived.by(() => {
+    version;
+    return presentation === "outline" ? [] : cardGroups(model.note, presentation);
+  });
+
+  async function selectView(value) {
+    if (!views.includes(value)) return;
+    navigate(current() ?? model.note);
+    presentation = value;
+    try {
+      if (value === "outline") localStorage.removeItem(viewKey(model.note.id));
+      else localStorage.setItem(viewKey(model.note.id), value);
+    } catch {}
+    await tick();
+    if (value === "outline") scroller.focus({ preventScroll: true });
+    else cardsView?.focus();
+  }
+
+  async function saveCover(id, file) {
+    if (!attach || readOnly) return;
+    const noteId = model.note.id;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (noteId !== model.note.id || !scroller?.isConnected || readOnly) return;
+    const attachment = await attach(bytes, file);
+    if (noteId !== model.note.id || !scroller?.isConnected || readOnly) return;
+    const node = model.byId.get(id);
+    if (!node) return;
+    const hash = attachment?.mime?.startsWith("image/") ? attachment.hash :
+      attachment?.markdown?.match(/^!\[[^\]\n]*\]\(att:([a-f0-9]{64})\)$/i)?.[1];
+    if (!/^[a-f0-9]{64}$/i.test(hash ?? "")) throw new Error("Could not save the cover as an image.");
+    const change = coverChange(node.text, hash.toLowerCase());
+    const { at, delete: count, insert } = change;
+    const removed = node.text.slice(at, at + count);
+    pushUndo("Cover", () => [["splice", id, at, insert.length, removed]], () => [id]);
+    model.save(node, [change], node.text.slice(0, at) + insert + node.text.slice(at + count));
+    changed();
+  }
 
   const INDENT = 22;
   const MARGIN = 400; // pixels of rows above and below the screen
@@ -108,7 +161,7 @@
   /// The times of the commands for the benchmarks: { name, work, frame } in ms from the key.
   const times = [];
   /// The model that the rows show.
-  let shown = model;
+  let shown = untrack(() => model);
 
   // A new model from the caller: the note opened again. The rows show it, with the expanded
   // state of the same note.
@@ -122,7 +175,10 @@
     editing = null;
     adding = null;
     hoist = same && hoist ? (m.byId.get(hoist.id) ?? null) : null;
-    if (!same) undoStack = [];
+    if (!same) {
+      undoStack = [];
+      presentation = savedView(m.note.id);
+    }
     rebuild();
     if (takeFocus) focus();
   });
@@ -1110,6 +1166,10 @@
   /// "next" and "previous" go to a match, "close" closes the bar.
   export async function find(action = "show") {
     if (action === "close") return closeFind(false);
+    if (presentation !== "outline") {
+      presentation = "outline";
+      await tick();
+    }
     if (finder && (action === "next" || action === "previous")) return stepMatch(action === "next" ? 1 : -1);
     const st = editor?.view.state;
     const chosen = st ? st.sliceDoc(st.selection.main.from, st.selection.main.to) : "";
@@ -1122,6 +1182,7 @@
 
   /// The command mode with the first item selected, or the title row if there are no items.
   export function focus() {
+    if (presentation !== "outline") return cardsView?.focus();
     rebuild();
     navigate(rows[1] ?? rows[0]);
   }
@@ -1158,6 +1219,7 @@
   /// A command of the editor, such as bold, in the row in the edit. A task and its done state
   /// are the state of the items (F016), in both modes.
   export function command(name) {
+    if (presentation !== "outline") return false;
     if (name === "task") return timed("task", () => toggleTask(targets()));
     if (name === "toggleDone") return timed("done", () => toggleDone(targets()));
     if (name === "doneNote") return timed("done note", () => doneNote(editing?.node ?? current()));
@@ -1166,6 +1228,7 @@
 
   /// Runs a command of the outline by its name, for the palette.
   export function run(name) {
+    if (presentation !== "outline" && name !== "undo") return false;
     if (!editing) scroller?.focus({ preventScroll: true });
     return timed(name, () => runNamed(name));
   }
@@ -1209,7 +1272,9 @@
     viewHeight = scroller.clientHeight;
     width = scroller.clientWidth;
     rebuild();
-    if (takeFocus?.id) show(takeFocus.id, takeFocus.at, takeFocus.length);
+    if (presentation !== "outline") {
+      if (takeFocus) focus();
+    } else if (takeFocus?.id) show(takeFocus.id, takeFocus.at, takeFocus.length);
     else if (takeFocus === "edit" && model.note.children[0]) edit(model.note.children[0], { at: 0 });
     else if (takeFocus) focus();
     else pick([rows[1] ?? rows[0]]);
@@ -1240,6 +1305,19 @@
 </script>
 
 <div class="outline-box">
+  <div class="presentation-bar">
+    <label>View
+      <select aria-label="View" value={presentation} onchange={(event) => selectView(event.currentTarget.value)}>
+        <option value="outline">Outline</option>
+        <option value="cards">Cards</option>
+        <option value="watch">Watch Tracker</option>
+      </select>
+    </label>
+  </div>
+  {#if presentation !== "outline"}
+    <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} />
+  {/if}
+  <div class="outline-box" hidden={presentation !== "outline"}>
   {#if hoist}
     <nav class="path" aria-label="The path to the branch in focus">
       {#each path as p (p.key)}
@@ -1343,9 +1421,36 @@
       {#if hidesDone}<span>Done items hidden</span>{/if}
     </div>
   {/if}
+  </div>
 </div>
 
 <style>
+  :global(#outline) > .outline-box { height: 100%; }
+
+  .outline-box[hidden] { display: none; }
+
+  .presentation-bar {
+    display: flex;
+    justify-content: flex-end;
+    flex: none;
+    padding: 4px 16px;
+  }
+
+  .presentation-bar label {
+    color: var(--secondary-text);
+    font-size: 12px;
+  }
+
+  .presentation-bar select {
+    margin-inline-start: 4px;
+    background: var(--background);
+    color: var(--text);
+    font: inherit;
+    border: 1px solid var(--border, color-mix(in srgb, currentColor 24%, transparent));
+    border-radius: 6px;
+    padding: 4px;
+  }
+
   .outline-box {
     flex: 1;
     min-height: 0;

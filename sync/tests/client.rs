@@ -227,12 +227,15 @@ async fn a_large_attachment_syncs_and_no_other_user_gets_it() {
 
     let big: Vec<u8> = (0..20 * 1024 * 1024u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
     let small = [&[0x89, b'P', b'N', b'G'][..], &[1u8; 5000][..]].concat();
-    let (note, big_hash, small_hash) = {
+    let (note, poster, big_hash, small_hash) = {
         let mut s = l.lock().unwrap();
         let a = s.put_attachment(&big).unwrap();
         let c = s.put_attachment(&small).unwrap();
-        let text = format!("Files\n\n[video.bin](att:{})\n\n![shot.png](att:{})\n", a.hash, c.hash);
-        (s.create(Position::LastIn(ItemId::ROOT), &text).unwrap(), a.hash, c.hash)
+        let text = format!("Files\n\n[video.bin](att:{})\n", a.hash);
+        let note = s.create(Position::LastIn(ItemId::ROOT), &text).unwrap();
+        let card = format!("A series\n![Cover](att:{})", c.hash);
+        let poster = s.create(Position::LastIn(note), &card).unwrap();
+        (note, poster, a.hash, c.hash)
     };
     let r = sync(&laptop, &l).await;
     assert_eq!((r.sent, r.attachments_sent), (1, 2));
@@ -242,7 +245,12 @@ async fn a_large_attachment_syncs_and_no_other_user_gets_it() {
     let r = sync(&phone, &p).await;
     assert_eq!(r.attachments_got, 1);
     assert_eq!(r.attachments_missing, vec![(note, big_hash.clone())]);
-    assert!(p.lock().unwrap().attachment_path(&small_hash).is_some());
+    {
+        let phone = p.lock().unwrap();
+        assert_eq!(phone.get(poster).unwrap().text, format!("A series\n![Cover](att:{small_hash})"));
+        let path = phone.attachment_path(&small_hash).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), small);
+    }
     let (pc, ps, h) = (phone.clone(), p.clone(), big_hash.clone());
     assert!(tokio::task::spawn_blocking(move || pc.fetch_attachment(&ps, note, &h)).await.unwrap().unwrap());
     let got = std::fs::read(p.lock().unwrap().attachment_path(&big_hash).unwrap()).unwrap();
