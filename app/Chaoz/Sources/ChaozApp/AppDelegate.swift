@@ -331,6 +331,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             queue.sync { _ = try? store.saveText(id: id, change: .replace(text: stripped)) }
             item.text = stripped
         }
+        // A note opens for reading; a new or empty note opens for editing.
+        editor.setEditing(item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         // A note with items is an outline (ADR-023).
         if readyForOutline, hasOutline(id) {
             showOutline(at: position, length: length)

@@ -52,6 +52,8 @@ for (const name of names) {
     proto.persisted = answer("persisted");
     // An installed app (ADR-036): the tests say so with a second switch.
     Object.defineProperty(Navigator.prototype, "standalone", { configurable: true, get: () => localStorage.getItem("test-installed") === "yes" });
+    // The steps type into the notes that they open: the read mode is off, except in its own step.
+    if (localStorage.getItem("chaoz-read-mode") === null) localStorage.setItem("chaoz-read-mode", "0");
   });
   const ready = async (page) => JSON.parse(await (await page.waitForSelector("html[data-ready]", { state: "attached", timeout: 30000 })).getAttribute("data-ready"));
   const titles = (page) => page.locator(".list li strong").allTextContents();
@@ -1228,15 +1230,16 @@ for (const name of names) {
     await show.locator(".next").getByText("Announced", { exact: true }).waitFor();
     assert.equal(await page.locator(".finished").getAttribute("open"), null);
     await show.getByText("All seasons (2)").click();
-    await show.getByText("✓ Watched", { exact: true }).waitFor();
+    await show.locator(".season-row .mark.watched").waitFor();
     await show.locator('input[type="file"]').setInputFiles({
       name: "cover.png",
       mimeType: "image/png",
       buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"),
     });
     await page.waitForFunction(() => document.querySelector(".card img")?.naturalWidth === 1);
-    await page.getByRole("button", { name: "Unwatched", exact: true }).click();
-    await page.getByRole("button", { name: "✓ Watched", exact: true }).waitFor();
+    const film = page.locator(".card").filter({ has: page.getByRole("heading", { name: "A film", exact: true }) });
+    await film.getByRole("button", { name: "Unwatched", exact: true }).click();
+    await film.getByRole("button", { name: "Watched", exact: true }).waitFor();
     await picker.selectOption("outline");
     await page.waitForFunction(() => chaoz.outline()?.lines.includes("  [done] A film"));
     await picker.selectOption("watch");
@@ -1255,6 +1258,67 @@ for (const name of names) {
       await chaoz.refresh();
     }, tracker);
     step("Watch Tracker reopens with its poster, season states, and movie toggle");
+
+    // The read mode: a note opens for reading, Edit makes it editable.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => localStorage.setItem("chaoz-read-mode", "1"));
+    await page.reload();
+    await ready(page);
+    {
+      const id = await page.evaluate(async () => {
+        const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR42mP8z8DwnwEIAAj+Af7/mYlAAAAAAElFTkSuQmCC"), (c) => c.charCodeAt(0));
+        const { hash } = await chaoz.call("attach", png);
+        const id = await chaoz.call("create", `Sideboards\n#home\n\n![image.png](att:${hash})\n\n- [ ] Measure the wall`);
+        await chaoz.refresh();
+        await chaoz.select(id);
+        return id;
+      });
+      const modeButton = page.locator(".note header .mode");
+      await modeButton.getByText("Edit", { exact: true }).waitFor();
+      assert.equal(await page.locator(".note .cm-content").getAttribute("contenteditable"), "false");
+      assert.equal(await page.locator(".cz-formatbar").isVisible(), false);
+      assert.equal(await page.locator(".note .cz-tagadd, .note .cz-tagremove").count(), 0);
+      assert.equal(await page.locator(".note .cm-line.cz-line-imageOnly").count(), 1);
+      assert.ok(!(await page.locator(".note .cm-content").innerText()).includes("image.png"));
+      await page.keyboard.type("xyz");
+      assert.ok(!(await page.evaluate(() => chaoz.text())).includes("xyz"));
+      // A tick of a task works in the read mode.
+      await page.locator(".note .cz-taskbox").first().click();
+      await page.waitForFunction(() => chaoz.text().includes("- [x] Measure the wall"));
+      await modeButton.click();
+      await modeButton.getByText("Done", { exact: true }).waitFor();
+      assert.equal(await page.locator(".note .cm-content").getAttribute("contenteditable"), "true");
+      assert.equal(await page.locator(".cz-formatbar").isVisible(), true);
+      await modeButton.click();
+      await modeButton.getByText("Edit", { exact: true }).waitFor();
+      await page.evaluate(async (i) => (await chaoz.idle(), await chaoz.call("trash", i), await chaoz.refresh()), id);
+    }
+    {
+      // In the read mode the watch tracker has no cover button, and a mark still toggles.
+      const id = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Read Tracker");
+        await chaoz.call("outlineEdit", [
+          ["create", "last", id, "TV series", ""],
+          ["create", "last", "$0", "Severance", ""],
+          ["create", "last", "$1", "Season 1 · 3 of 9 watched", "open"],
+        ]);
+        await chaoz.refresh();
+        await chaoz.select(id);
+        return id;
+      });
+      await page.getByLabel("View", { exact: true }).selectOption("watch");
+      const card = page.locator(".card").filter({ has: page.getByRole("heading", { name: "Severance", exact: true }) });
+      await card.locator(".next .progress").waitFor();
+      assert.equal(await card.locator(".cover-button").count(), 0);
+      await card.locator(".next").getByRole("button", { name: "Partly watched, 3 of 9 episodes" }).click();
+      await page.waitForFunction(() => document.querySelector(".finished summary")?.textContent.includes("(1)"));
+      await page.evaluate(async (i) => (await chaoz.idle(), await chaoz.call("trash", i), await chaoz.refresh()), id);
+    }
+    await page.evaluate(() => localStorage.setItem("chaoz-read-mode", "0"));
+    await page.reload();
+    await ready(page);
+    await page.setViewportSize({ width: 390, height: 800 });
+    step("the read mode: a note opens for reading with no image address, format bar or + Tag; a task ticks; Edit and Done change the mode; the watch tracker has no cover button and a mark toggles");
 
     await page.setViewportSize({ width: 1280, height: 800 });
     step("a narrow screen shows one part at a time");

@@ -87,6 +87,13 @@ public final class WebEditor: NSObject, NoteEditor {
         didSet { if isEditable != oldValue { call("return await chaoz.setEditable(on)", ["on": isEditable]) } }
     }
 
+    /// The edit mode (true) or the read mode (false) of the texts and outlines that open from now
+    /// on. In the read mode the page shows the button Edit at the top right; only a tick of a
+    /// task changes the note. The page starts in the edit mode.
+    public func setEditing(_ on: Bool) {
+        call("return await chaoz.setEditing(on)", ["on": on])
+    }
+
     /// The file of an attachment by its hash, for its image.
     public var attachmentFile: ((String) -> URL?)?
 

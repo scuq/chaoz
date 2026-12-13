@@ -25,6 +25,8 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
   // The browser gives storage that stays, as in test/e2e.mjs: the client starts in a tab.
   await ctx.addInitScript(() => {
+    // The pictures show the edit mode, with the format bar.
+    if (localStorage.getItem("chaoz-read-mode") === null) localStorage.setItem("chaoz-read-mode", "0");
     const yes = async () => true;
     StorageManager.prototype.persist = yes;
     StorageManager.prototype.persisted = yes;

@@ -238,6 +238,12 @@ a link. A paste of a web address makes a link with a short text,
 `[amazon.de/-/en/YU-YUSING-Floating…](address)`; with text selected, that text becomes the text
 of the link. In the address of a link and in code, a paste stays as it is.
 
+A note opens for reading (F100): the Markdown is hidden on each line, an image shows without its
+address, and the format bar, + Tag and Change cover do not show. Keys do not change the text, but
+a click on a task box or a watch mark does. Edit at the top right makes the note editable, and Done
+ends the edit. A new or empty note opens for editing. In the web client, Settings › Read mode
+turns this off.
+
 The format bar at the bottom of a text note has Heading (levels 1 to 3 and Text), Task, List,
 Bold, Italic, Strikethrough, Code, Link, Quote, Table, and Image. A button keeps the selection.
 View › Show Format Bar turns it off and on; in the web client it is in Settings and in the

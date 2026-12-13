@@ -159,7 +159,32 @@ const NORMAL = { tab: insert("\t") };
 let outlineView = null;
 // The model that the outline shows: its commands change it before the store has them.
 let shown = null;
-let look = { hide: false, reading: { fontSize: 16, lineHeight: 1.5, lineWidth: 72 }, readOnly: false };
+let look = { hide: false, reading: { fontSize: 16, lineHeight: 1.5, lineWidth: 72 }, readOnly: false, editing: true };
+
+// The read mode: the app opens a note for reading (chaoz.setEditing), and the button Edit at the
+// top right makes it editable. Done goes back to reading.
+const modeButton = document.createElement("button");
+modeButton.type = "button";
+modeButton.className = "cz-mode";
+modeButton.addEventListener("click", () => {
+  setEditing(!look.editing);
+  if (look.editing) (outlineView ?? editor).focus();
+});
+document.getElementById("app").append(modeButton);
+function showMode() {
+  modeButton.hidden = look.readOnly;
+  modeButton.textContent = look.editing ? "Done" : "Edit";
+  modeButton.classList.toggle("done", look.editing);
+  modeButton.title = look.editing ? "Stop editing: the note is for reading" : "Edit the note";
+  modeButton.setAttribute("aria-pressed", String(look.editing));
+}
+showMode();
+function setEditing(on) {
+  look.editing = !!on;
+  editor.setEditing(look.editing);
+  outlineView?.setReadMode(!look.editing);
+  showMode();
+}
 async function outlineEdit(steps) {
   const r = await send({ type: "outlineEdit", steps: JSON.stringify(steps) });
   if (!r || r.error) throw new Error(r?.error ?? "the app did not answer");
@@ -190,6 +215,7 @@ function mountOutline(m, focus = true) {
       hide: look.hide,
       reading: look.reading,
       readOnly: look.readOnly,
+      readMode: !look.editing,
       focus,
       onchange: () => send({ type: "outlineChanged" }),
       onfail: (e) => send({ type: "outlineFailed", text: String(e?.message ?? e) }),
@@ -342,6 +368,12 @@ window.chaoz = {
   async setEditable(on) {
     editor.setReadOnly(!on);
     look.readOnly = !on;
+    showMode();
+  },
+  /// The edit mode (true) or the read mode (false) of the note, for each text and outline that
+  /// opens until the next call.
+  async setEditing(on) {
+    setEditing(on);
   },
   /// The colors and fonts (EditorTheme) and the reading settings as CSS values.
   async setLook(values, hide, reading) {

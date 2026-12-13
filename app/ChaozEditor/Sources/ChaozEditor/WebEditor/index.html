@@ -20,6 +20,14 @@
   #app { background: var(--background); color: var(--text); font-family: var(--sans); }
   [hidden] { display: none !important; }
   #app .cm-editor { background: var(--background); }
+  /* Edit and Done (the read mode): a real button at the top right, so that a stray click in the
+     text does not start an edit. The View picker of an outline moves left of it. */
+  .cz-mode { position: fixed; top: 8px; right: 14px; z-index: 5; padding: 4px 14px; border-radius: 999px;
+    border: 1px solid var(--editor-pill); background: var(--background); color: var(--text);
+    font: 600 12px var(--sans); cursor: pointer; }
+  .cz-mode:hover, .cz-mode:focus-visible { background: var(--editor-pill); outline: none; }
+  .cz-mode.done { border-color: var(--blood-red); color: var(--blood-red); }
+  #outline .presentation-bar { padding-right: 84px; }
 </style>
 </head>
 <body>

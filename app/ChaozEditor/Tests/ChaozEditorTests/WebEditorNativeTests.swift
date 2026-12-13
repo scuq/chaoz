@@ -352,4 +352,29 @@ import Testing
             #expect((js(e, "return !document.querySelector('.cz-fence-lang')") as? Bool) == true)
         }
     }
+
+    /// The read mode: keys do not change the text, a tick of a task does, and the button at the
+    /// top right goes to the edit mode.
+    @Test func theReadModeTakesNoKeysUntilEdit() async {
+        await onRunLoop {
+            let (h, e) = host("Plan\n\n- [ ] call", at: 4)
+            defer { h.close() }
+            e.setEditing(false)
+            e.flush()
+            #expect((js(e, "return document.querySelector('.cz-mode')?.textContent") as? String) == "Edit")
+            for ch in "xyz" { key(e, String(ch)) }
+            e.flush()
+            #expect(e.text == "Plan\n\n- [ ] call")
+            _ = js(e, "document.querySelector('.cz-taskbox')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); document.querySelector('.cz-taskbox')?.click(); return true")
+            #expect(until { e.text == "Plan\n\n- [x] call" })
+            _ = js(e, "document.querySelector('.cz-mode').click(); return true")
+            e.flush()
+            #expect((js(e, "return document.querySelector('.cz-mode')?.textContent") as? String) == "Done")
+            e.selection = EditorSelection(location: 4)
+            key(e, "!")
+            e.flush()
+            print("native: edit mode ->", e.text.debugDescription)
+            #expect(e.text == "Plan!\n\n- [x] call")
+        }
+    }
 }

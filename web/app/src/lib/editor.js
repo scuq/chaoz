@@ -6,6 +6,9 @@
 // - With `hide`, the Markdown characters outside the lines of the selection draw nothing
 //   (ADR-014). The characters stay in the text.
 // - An image of an attachment shows under its line.
+// - In the read mode (`editing` false) the text does not change, except by a click on the box of
+//   a task. The Markdown is hidden on each line, an image shows without its address, and the
+//   format bar and "+ Tag" do not show.
 // - Each change of the user goes to `onchange` as splices in UTF-16 units, as the core takes them.
 
 import { Annotation, Compartment, EditorSelection, EditorState, Facet, Prec, StateEffect, StateField } from "@codemirror/state";
@@ -93,6 +96,13 @@ const lineStyles = /^(heading[1-6]|codeBlock|fence|tableRow|tableRule|rule)$/;
 const hideCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
 
+/// True in the read mode: the user reads the note until a click on Edit.
+const readingFacet = Facet.define({ combine: (v) => v.some(Boolean) });
+/// True for a note that the user can only read (a share with the role read).
+const lockedFacet = Facet.define({ combine: (v) => v.some(Boolean) });
+/// The selection that shows its Markdown: none in the read mode.
+const openSelection = (state) => (state.facet(readingFacet) ? { from: -2, to: -2 } : state.selection.main);
+
 // A task line: the indent, the list mark, and the box "[ ]" or "[x]" with the space after it.
 const taskLine = /^(\s*)(?:[-*+]|\d{1,9}[.)]) \[([ xX])\] /;
 // A bullet that is no task: the indent and the mark.
@@ -116,7 +126,8 @@ function copyText(text) {
 
 /// Changes the task on the line at `pos`: open to done, done to open. One step of undo.
 function toggleTaskAt(view, pos) {
-  if (view.state.readOnly) return;
+  // The read mode allows a tick: it is a click on a control, not typing.
+  if (view.state.facet(lockedFacet)) return;
   const line = view.state.doc.lineAt(pos);
   const m = taskLine.exec(line.text);
   if (!m) return;
@@ -324,6 +335,7 @@ function blockTokens(doc, open, from, upTo, close) {
 
 function styled(view, hide) {
   const { doc, selection } = view.state;
+  const reading = view.state.facet(readingFacet);
   const starts = view.state.field(fenceField);
   const known = new Map();
   // The colors of the code of the blocks in sight, by the opening fence.
@@ -343,7 +355,7 @@ function styled(view, hide) {
       const line = doc.lineAt(pos);
       const text = line.text;
       pos = line.to + 1;
-      const quiet = hide && (line.to < shownFrom || line.from > shownTo);
+      const quiet = hide && (reading || line.to < shownFrom || line.from > shownTo);
       // A fence: the top or the bottom of the box of a code block. With hidden Markdown, a block
       // with no cursor in it shows no fences: the top shows the language and Copy.
       const k = starts.indexOf(line.from);
@@ -352,7 +364,7 @@ function styled(view, hide) {
         out.push((opens ? fenceOpen : fenceClose).range(line.from));
         const blockFrom = opens ? line.from : starts[k - 1];
         const blockTo = opens ? (k + 1 < starts.length ? doc.lineAt(starts[k + 1]).to : doc.length) : line.to;
-        if (hide && (blockTo < shownFrom || blockFrom > shownTo)) {
+        if (hide && (reading || blockTo < shownFrom || blockFrom > shownTo)) {
           out.push(quietFence.range(line.from));
           if (opens) hideRange(line.from, line.to, new FenceWidget(text.replace(/^\s*(`{3,}|~{3,})/, "").trim()));
           else if (line.to > line.from) hideRange(line.from, line.to);
@@ -371,10 +383,20 @@ function styled(view, hide) {
       // web address is short. On the line of the cursor a long address is "(…)", unless the
       // cursor is in it.
       const tails = new Set();
+      // In the read mode an image shows without its Markdown, and a line with only images has
+      // no height: the images show under it.
+      const pictures = reading && !code && text.includes("](att:") ? [...text.matchAll(imageAddress)].map((m) => [m.index, m.index + m[0].length]) : [];
+      const inPicture = (from, to) => pictures.some(([a, b]) => from >= a && to <= b);
+      for (const [a, b] of pictures) hideRange(line.from + a, line.from + b);
+      if (pictures.length && !text.replace(imageAddress, "").trim()) out.push(lineOf("imageOnly").range(line.from));
       if (hide && !code) {
         const sel = selection.main;
         for (const l of markdownLinks(text)) {
-          if (quiet) {
+          if (inPicture(l.from, l.to)) continue;
+          if (quiet && reading) {
+            hideRange(line.from + l.textTo, line.from + l.to);
+            tails.add(l.textTo);
+          } else if (quiet) {
             hideRange(line.from + l.textTo, line.from + l.to, new LinkPartWidget("edit", l.url));
             tails.add(l.textTo);
           } else if (l.url.length > 24 && !(sel.to >= line.from + l.urlFrom && sel.from <= line.from + l.urlTo)) {
@@ -394,6 +416,7 @@ function styled(view, hide) {
       }
       style(text, code, (from, to, name) => {
         if (from === to) return;
+        if (inPicture(from, to)) return;
         // The end of a link that a pencil replaces.
         if (name === "syntax" && tails.has(from)) return;
         // A ">" of a quote stays: it is the only sign of the quote.
@@ -417,7 +440,8 @@ const styler = (hide) =>
       }
       update(u) {
         const fencesChanged = u.startState.field(fenceField) !== u.state.field(fenceField);
-        if (u.docChanged || u.viewportChanged || fencesChanged || (hide && u.selectionSet)) Object.assign(this, styled(u.view, hide));
+        const modeChanged = u.startState.facet(readingFacet) !== u.state.facet(readingFacet);
+        if (u.docChanged || u.viewportChanged || fencesChanged || modeChanged || (hide && u.selectionSet)) Object.assign(this, styled(u.view, hide));
       }
     },
     {
@@ -771,7 +795,7 @@ function doneDecorations(state) {
   const on = state.field(doneShownField);
   const ranges = [];
   for (const b of blocks) {
-    const inside = state.selection.ranges.some((r) => r.to > b.taskEnd && r.from <= b.end);
+    const inside = !state.facet(readingFacet) && state.selection.ranges.some((r) => r.to > b.taskEnd && r.from <= b.end);
     if (on || inside) {
       for (let pos = b.taskEnd + 1; pos <= b.end; ) {
         const line = state.doc.lineAt(pos);
@@ -788,7 +812,7 @@ function doneDecorations(state) {
 const doneField = StateField.define({
   create: doneDecorations,
   update(decos, tr) {
-    if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(doneNotesEffect))) return doneDecorations(tr.state);
+    if (tr.docChanged || tr.selection || tr.reconfigured || tr.effects.some((e) => e.is(doneNotesEffect))) return doneDecorations(tr.state);
     return decos;
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -938,8 +962,8 @@ class TableWidget extends WidgetType {
 }
 
 // The tables with no cursor in them draw as tables.
-const tableDecorations = EditorView.decorations.compute([tableField, "selection"], (state) => {
-  const sel = state.selection.main;
+const tableDecorations = EditorView.decorations.compute([tableField, "selection", readingFacet], (state) => {
+  const sel = openSelection(state);
   const out = [];
   for (const t of state.field(tableField)) {
     if (sel.to >= t.from && sel.from <= t.to) continue;
@@ -1072,10 +1096,10 @@ class TocWidget extends WidgetType {
   }
 }
 
-const tocDecorations = EditorView.decorations.compute([tocField, tocFold, "selection"], (state) => {
+const tocDecorations = EditorView.decorations.compute([tocField, tocFold, "selection", readingFacet], (state) => {
   const { tocs, heads } = state.field(tocField);
   if (!tocs.length) return Decoration.none;
-  const sel = state.selection.main;
+  const sel = openSelection(state);
   const folded = state.field(tocFold);
   const out = [];
   for (const from of tocs) {
@@ -1184,7 +1208,7 @@ class TagBarWidget extends WidgetType {
   }
 }
 
-const tagBar = EditorView.decorations.compute(["doc", "selection"], (state) => {
+const tagBar = EditorView.decorations.compute(["doc", "selection", readingFacet], (state) => {
   const first = state.doc.line(1);
   if (!first.text.trim()) return Decoration.none;
   const line = tagLineOf(headText(state));
@@ -1193,7 +1217,7 @@ const tagBar = EditorView.decorations.compute(["doc", "selection"], (state) => {
     if (readOnly) return Decoration.none;
     return Decoration.set([Decoration.widget({ widget: new TagBarWidget([], false, false), block: true, side: 1 }).range(first.to)]);
   }
-  const sel = state.selection.main;
+  const sel = openSelection(state);
   if (sel.to >= line.from && sel.from <= line.to) return Decoration.none;
   return Decoration.set([Decoration.replace({ widget: new TagBarWidget(line.tags, true, readOnly), block: true }).range(line.from, line.to)]);
 });
@@ -1203,6 +1227,8 @@ const tagBar = EditorView.decorations.compute(["doc", "selection"], (state) => {
 ///   `length` characters selected from there.
 /// - `hide`: hide the Markdown characters outside the lines of the selection.
 /// - `readOnly`: the user cannot change the text.
+/// - `editing`: false for the read mode: the text changes only by a tick of a task, until
+///   `setEditing(true)`.
 /// - `onchange(changes)`: the changes of the user, [{ at, delete, insert }], to apply in order.
 /// - `attach(bytes, file)`: keeps a pasted or dropped file and gives { hash, mime }, or
 ///   { markdown } with the text that refers to it, or null to refuse it.
@@ -1212,7 +1238,7 @@ const tagBar = EditorView.decorations.compute(["doc", "selection"], (state) => {
 /// `title`: the first line shows as the title of the note (F072); not for the rows of an outline.
 /// `formatBar`: the bar of the common commands at the bottom (F096). `openLink(url)`: opens a web
 /// address; the default is a new tab of the browser.
-export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, onchange = () => {}, attach = null, keys = [], label = "Note", title = false, extensions = [], formatBar = false, openLink = null }) {
+export function createEditor({ parent, text, at = 0, length = 0, hide = false, readOnly = false, editing = true, onchange = () => {}, attach = null, keys = [], label = "Note", title = false, extensions = [], formatBar = false, openLink = null }) {
   const listener = EditorView.updateListener.of((u) => {
     if (!u.docChanged || u.transactions.every((t) => t.annotation(fromStore))) return;
     const changes = [];
@@ -1266,6 +1292,15 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
   // The settings now, so that `reset` makes a state with the same ones.
   let hidden = hide;
   let locked = readOnly;
+  let writing = editing;
+  // The read mode hides the Markdown on each line; a read-only note keeps the cursor and the
+  // selection, so the user can copy.
+  const modeWith = () => [
+    EditorState.readOnly.of(locked || !writing),
+    lockedFacet.of(locked),
+    readingFacet.of(!writing),
+    writing ? [] : [EditorView.editable.of(false), EditorView.editorAttributes.of({ class: "cz-reading" })],
+  ];
   const all = () => [
     // The style element of the editor has the value that the policy of the page allows.
     EditorView.cspNonce.of(document.querySelector('meta[name="csp-nonce"]')?.content ?? ""),
@@ -1287,9 +1322,9 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     keymap.of([{ key: "Escape", scope: "search-panel", run: (v) => (closeSearchPanel(v), v.focus(), true) }]),
     Prec.highest(keymap.of(keys)),
     commandKeys,
-    hideCompartment.of(hideWith(hidden)),
+    hideCompartment.of(hideWith(hidden || !writing)),
     // A note that a different user shares read-only: the user reads, selects, and copies.
-    readOnlyCompartment.of(EditorState.readOnly.of(locked)),
+    readOnlyCompartment.of(modeWith()),
     keymap.of([...defaultKeymap, ...historyKeymap]),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true", autocapitalize: "sentences" }),
@@ -1315,12 +1350,19 @@ export function createEditor({ parent, text, at = 0, length = 0, hide = false, r
     focus: () => view.focus(),
     setHide(on) {
       hidden = on;
-      view.dispatch({ effects: hideCompartment.reconfigure(hideWith(on)) });
+      view.dispatch({ effects: hideCompartment.reconfigure(hideWith(on || !writing)) });
     },
     setReadOnly(on) {
       locked = on;
-      view.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(on)) });
+      view.dispatch({ effects: readOnlyCompartment.reconfigure(modeWith()) });
     },
+    /// The edit mode (true) or the read mode (false).
+    setEditing(on) {
+      if (writing === !!on) return;
+      writing = !!on;
+      view.dispatch({ effects: [readOnlyCompartment.reconfigure(modeWith()), hideCompartment.reconfigure(hideWith(hidden || !writing))] });
+    },
+    editing: () => writing,
     /// Shows a different text with the cursor at `at`, which is on the screen, and `length`
     /// characters selected. The history of undo starts again, and it is not a change.
     reset(next, at = 0, length = 0) {

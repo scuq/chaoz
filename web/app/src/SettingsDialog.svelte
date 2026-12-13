@@ -3,6 +3,7 @@
   // and the AI endpoints of the user on the server (ADR-030). Each change applies at once.
   import { onMount } from "svelte";
   import { formatBarShown, setFormatBarShown, onFormatBar } from "./lib/formatbar.js";
+  import { readModeOn, setReadModeOn } from "./lib/readmode.js";
   import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
   import { backupAll } from "./lib/export.js";
   import { scopeText, rightsText, endpointSpec, endpointForm, callLine, endOfDay } from "./lib/endpoints.js";
@@ -197,6 +198,10 @@
 
       <span class="label">Markdown</span>
       <label class="check"><input type="checkbox" checked={hide} onchange={onhide} /> Hide outside the line of the cursor</label>
+      <span></span>
+
+      <span class="label">Read mode</span>
+      <label class="check"><input type="checkbox" checked={readModeOn()} onchange={(e) => setReadModeOn(e.currentTarget.checked)} /> Open a note for reading; Edit makes it editable</label>
       <span></span>
 
       <span class="label">Format bar</span>

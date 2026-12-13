@@ -393,6 +393,7 @@
     // key of the page; the others are keys of the outline.
     { title: doneShown ? "Hide the done notes" : "Show the done notes", key: key("J"), code: "KeyJ", run: toggleDoneNotes },
     { title: barShown ? "Hide the format bar" : "Show the format bar", run: () => setFormatBarShown(!formatBarShown()) },
+    ...(note && !meta.readOnly ? [{ title: "Edit the note, or stop editing it", run: () => noteView?.setEditing(!noteView.isEditing()) }] : []),
     ...(note?.outline
       ? outlineCommands(mac).filter((c) => c.name !== "doneNotes").map((c) => ({
           title: c.title,

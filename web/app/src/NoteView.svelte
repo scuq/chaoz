@@ -4,6 +4,7 @@
   import { createEditor, runCommand, find as findIn } from "./lib/editor.js";
   import OutlineView from "./OutlineView.svelte";
   import { isTaskOrDoneLine } from "./lib/donenote.js";
+  import { opensEditing } from "./lib/readmode.js";
 
   /// `note` is { id, text, at }, { id, outline } for a note with items (F058), or null. `remote` is { text } when the store got a different
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
@@ -22,6 +23,23 @@
   let host = $state(null);
   let editor = null;
 
+  // The read mode: each note that opens is for reading, except a new or empty one. Edit in the
+  // header makes it editable; a tick of a task works in both modes.
+  let editing = $state(true);
+  let modeOf = null;
+  $effect.pre(() => {
+    const id = note?.id ?? null;
+    if (id === modeOf) return;
+    modeOf = id;
+    editing = untrack(() => opensEditing(note));
+  });
+  /// Changes between the read mode and the edit mode. The edit mode puts the cursor in the note.
+  export function setEditing(on) {
+    editing = !!on;
+    if (editing) queueMicrotask(() => (note?.outline ? outlineView?.focus() : editor?.focus()));
+  }
+  export const isEditing = () => editing;
+
   // A new editor for each note. Only the id and the place start it, not each change.
   $effect(() => {
     const opened = note && !note.outline && { id: note.id, text: note.text, at: note.at, length: note.length, focus: note.focus };
@@ -34,6 +52,7 @@
       // The option of now: a change of it goes to the editor that runs, and makes no new one.
       hide: untrack(() => hide),
       readOnly: untrack(() => meta.readOnly),
+      editing: untrack(() => editing),
       attach,
       title: true,
       formatBar: true,
@@ -63,6 +82,11 @@
   $effect(() => {
     const on = meta.readOnly;
     editor?.setReadOnly(on);
+  });
+
+  $effect(() => {
+    const on = editing;
+    editor?.setEditing(on);
   });
 
   /// The text of the editor now, and the editor for the tests.
@@ -101,14 +125,21 @@
       {#if saved === "not saved"}
         <span class="unsaved" role="alert">Not saved</span>
       {/if}
-      <button class="option" aria-pressed={hide} title="Hide the Markdown characters (Alt+H)" onclick={onhide}>
-        {hide ? "Markdown hidden" : "Markdown shown"}
-      </button>
+      {#if editing}
+        <button class="option" aria-pressed={hide} title="Hide the Markdown characters (Alt+H)" onclick={onhide}>
+          {hide ? "Markdown hidden" : "Markdown shown"}
+        </button>
+      {/if}
+      {#if !meta.readOnly}
+        <button class="mode" class:done={editing} aria-pressed={editing} title={editing ? "Stop editing: the note is for reading" : "Edit the note"} onclick={() => setEditing(!editing)}>
+          {editing ? "Done" : "Edit"}
+        </button>
+      {/if}
     {/if}
   </header>
   {#if note?.outline}
     {#key note.id}
-      <OutlineView bind:this={outlineView} {attach} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
+      <OutlineView bind:this={outlineView} {attach} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} readMode={!editing} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
     {/key}
   {:else if note}
     <!-- A right click on a task line puts the cursor there and opens the menu of done notes
@@ -180,6 +211,28 @@
     color: var(--secondary-text);
     font: 11px var(--mono);
     cursor: pointer;
+  }
+
+  /* Edit and Done: a real button, so that a stray click in the text does not start an edit. */
+  .mode {
+    border: 1px solid var(--editor-pill);
+    background: none;
+    padding: 5px 14px;
+    border-radius: 999px;
+    color: var(--text);
+    font: 600 12px var(--sans);
+    cursor: pointer;
+  }
+
+  .mode:hover,
+  .mode:focus-visible {
+    background: var(--editor-pill);
+    outline: none;
+  }
+
+  .mode.done {
+    border-color: var(--blood-red);
+    color: var(--blood-red);
   }
 
   .shared {

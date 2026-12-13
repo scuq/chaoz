@@ -80,6 +80,14 @@ behind the protocol `NoteEditor` in `app/ChaozEditor/Sources/ChaozEditor/NoteEdi
   `tableDecorations`) is a block replace widget, except the table with the cursor, which shows its
   text. A widget that changes the text, for example a task box that toggles on a click,
   dispatches a normal transaction. Then the change goes out as a splice, and undo works.
+- **The read mode (F100).** `createEditor({ editing })` and `setEditing(on)`. With `editing`
+  false the state is read-only and not editable, the Markdown is hidden on each line (the facet
+  `readingFacet`, and `openSelection` for tables, the TOC, the tag line and done notes), an image
+  line hides its Markdown (`cz-line-imageOnly`), and the format bar and + Tag do not show. A
+  task box still toggles: `toggleTaskAt` checks `lockedFacet` (a shared read-only note), not
+  `readOnly`. `OutlineView` takes `readMode` (and `setReadMode` for the Mac page); `readOnly`
+  there is the share or the read mode, `shared` is the share only. The Mac page has the button
+  `.cz-mode` and `chaoz.setEditing`; the app calls `WebEditor.setEditing` when a note opens.
 - **Commands** run through `runCommand(view, name)`, with the edit from `commands.js`. Each command
   has `isolateHistory.of("full")`, so it is one step of undo, as in the app. The names are `bold`,
   `italic`, `code`, `strikethrough`, `link`, `heading0` to `heading6`, `task`, `toggleDone`, `quote`,

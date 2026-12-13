@@ -422,3 +422,8 @@
 #app .outline .text.editing .cm-editor .cm-line {
   padding: 0;
 }
+
+/* The read mode: a line with only images has no height (the images show under it), and there
+   is no cursor. */
+#app .cm-editor.cz-reading .cm-line.cz-line-imageOnly { height: 0; padding: 0; overflow: hidden; }
+#app .cm-editor.cz-reading .cm-content { caret-color: transparent; }

@@ -38,7 +38,24 @@
   /// `focus` is true (the command mode on the first item), "edit" (the first item in the edit),
   /// false, or `{ id, at, length }` (that item, with a match selected if `length` is not 0).
   /// `onmode({ editing, pending, hidesDone })` runs when the mode changes.
-  let { oncontext = null, attach = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
+  /// `readOnly`: a note that the user can only read. `readMode`: the read mode of the note: no
+  /// edit until Edit, but a tick of a task or Watched works.
+  let { oncontext = null, attach = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly: shared = false, readMode = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
+  let reader = $state(untrack(() => readMode));
+  $effect(() => {
+    reader = readMode;
+  });
+  /// The read mode, for a host that mounts the outline once (the Mac app).
+  export function setReadMode(on) {
+    reader = !!on;
+  }
+  // No change of the text in the read mode or in a note of a different user.
+  let readOnly = $derived(shared || reader);
+  // The read mode ends an edit of a row.
+  $effect(() => {
+    if (readOnly && untrack(() => editing)) untrack(() => navigate(editing.node));
+  });
+
   // The mode, the letters typed so far, and Hide Done, for the status line of a host (the Mac app).
   $effect(() => onmode({ editing: !!editing, pending, hidesDone }));
 
@@ -695,7 +712,7 @@
   /// The task state of the items, with a step back.
   function setState(nodes, state) {
     nodes = nodes.filter((n) => n !== model.note);
-    if (readOnly || !nodes.length) return;
+    if (shared || !nodes.length) return;
     const old = nodes.map((n) => [n, n.state]);
     pushUndo("Task state", () => old.map(([n, s]) => ["state", n.id, s]), () => old.map(([n]) => n.id));
     model.setState(nodes, state);
@@ -739,6 +756,7 @@
 
   /// Alt+T or t t: the items become tasks, or plain items again.
   function toggleTask(nodes) {
+    if (readOnly) return;
     nodes = nodes.filter((n) => n !== model.note);
     setState(nodes, nodes.some((n) => !n.state) ? "open" : "");
   }
@@ -1315,7 +1333,7 @@
     </label>
   </div>
   {#if presentation !== "outline"}
-    <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} />
+    <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} canToggle={!shared} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} />
   {/if}
   <div class="outline-box" hidden={presentation !== "outline"}>
   {#if hoist}

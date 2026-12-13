@@ -74,6 +74,8 @@ for (const name of names) {
   const ctx = await engine.launchPersistentContext(profile, { ...opts, headless: true, viewport: { width: 1280, height: 800 } });
   // A browser under a test tool is no installed app: the gate gets the answer yes.
   await ctx.addInitScript(() => {
+    // The test types into the notes that it opens: no read mode.
+    if (localStorage.getItem("chaoz-read-mode") === null) localStorage.setItem("chaoz-read-mode", "0");
     StorageManager.prototype.persist = async () => true;
     StorageManager.prototype.persisted = async () => true;
   });

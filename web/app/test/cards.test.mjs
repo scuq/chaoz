@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Outline } from "../src/lib/outline.js";
-import { cardGroups, coverChange, coverHash } from "../src/lib/cards.js";
+import { cardGroups, coverChange, coverHash, episodeProgress, watchState } from "../src/lib/cards.js";
 
 test("the watch preset reads the existing hierarchy and task states", () => {
   const outline = new Outline([
@@ -47,4 +47,32 @@ test("adding and replacing a cover preserves the other text", () => {
   const replaced = apply(withNotes, coverChange(withNotes, second));
   assert.equal(coverHash(replaced), second);
   assert.equal(replaced, original + `\n![Cover](att:${second})\nRelease details`);
+});
+
+test("a season is watched, partly watched with its episodes, or unwatched", () => {
+  const outline = new Outline([
+    ["note", "", "Watch Tracker"],
+    ["tv", "note", "TV series"],
+    ["show", "tv", "Severance"],
+    ["s1", "show", "Season 1 · 9 episodes", "done"],
+    ["s2", "show", "Season 2 · 10 episodes", "open"],
+    ["e1", "s2", "Episode 1", "done"],
+    ["e2", "s2", "Episode 2", "done"],
+    ["e3", "s2", "Episode 3", "open"],
+    ["e4", "s2", "Episode 4", "open"],
+    ["s3", "show", "Season 3 · 3 of 8 watched", "open"],
+    ["s4", "show", "Season 4 · Announced", "open"],
+  ], async () => []);
+  const [show] = cardGroups(outline.note, "watch")[0].entries;
+  const [s1, s2, s3, s4] = show.seasons;
+  assert.equal(s1.watch, "watched");
+  assert.deepEqual(s2.progress, { watched: 2, total: 4 });
+  assert.equal(s2.watch, "partial");
+  assert.equal(show.next.item.id, "s2");
+  assert.deepEqual(s3.progress, { watched: 3, total: 8 });
+  assert.equal(s3.watch, "partial");
+  assert.equal(s4.watch, "unwatched");
+  assert.equal(s4.progress, null);
+  assert.equal(episodeProgress({ text: "Season 1 · watched 8/8", children: [] }).watched, 8);
+  assert.equal(watchState({ state: "open" }, { watched: 8, total: 8 }), "watched");
 });

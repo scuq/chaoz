@@ -116,6 +116,8 @@ for (const name of names) {
       // A browser under a test tool is no installed app: the gate gets the answer yes. The
       // second switch gives the page the hook of the tests after the sign-in, too.
       await ctx.addInitScript(() => {
+    // The test types into the notes that it opens: no read mode.
+    if (localStorage.getItem("chaoz-read-mode") === null) localStorage.setItem("chaoz-read-mode", "0");
         StorageManager.prototype.persist = async () => true;
         StorageManager.prototype.persisted = async () => true;
         try {

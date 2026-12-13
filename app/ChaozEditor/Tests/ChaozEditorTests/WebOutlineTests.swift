@@ -162,14 +162,14 @@ import Testing
                     picker.value = 'watch';
                     picker.dispatchEvent(new Event('change', { bubbles: true }));
                     await Promise.resolve();
-                    const movie = document.querySelector('.cards button.watch');
+                    const movie = document.querySelector('.cards .movie button.mark');
                     movie?.click();
                     return !!movie;
                     """) as? Bool == true)
                 #expect(until { (try? self.lines(store, note)) == ["Movies", "  [done] A film"] })
                 editor.closeOutline()
                 editor.openOutline(try store.outlineJson(id: note))
-                #expect(js(editor, "return document.querySelector('.cards button.watch')?.getAttribute('aria-pressed')") as? String == "true")
+                #expect(js(editor, "return document.querySelector('.cards .movie button.mark')?.getAttribute('aria-pressed')") as? String == "true")
             } catch {
                 Issue.record(error)
             }
