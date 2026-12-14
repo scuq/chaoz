@@ -137,8 +137,13 @@ AI Memory is for the agents (F092, ADR-044). A note with the tag `#ai-memory`, o
 is an AI memory note: agents of different kinds leave there what the next agent must know. The
 lists, the tags and the search of the apps do not show these notes; the view AI Memory does. To
 make a note AI memory, add the tag; to bring it back, remove the tag. The agents see these notes
-in `list_notes`, `search` and `read_note`, marked `memory: true`, within the scope of their
-connection.
+in `list_notes`, `index`, `search` and `read_note`, marked `memory: true`, within the scope of
+their connection.
+
+Agents find notes fast (F102). `index` gives the title, tags, kind, size and headings of each
+note in one call, so an agent reads only what applies. `read_note` with `heading` gives one
+section. Each tool takes the exact title of a note in place of its id. When an agent connects,
+the instructions list the AI memory notes of the user.
 
 Agents exchange code and snippets as zip or tar files on an AI memory note (F101). The MCP tool
 `add_file` adds the file and the line `[name](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`;

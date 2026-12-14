@@ -300,7 +300,7 @@ A new token replaces the old one.
 If the endpoint is off or ended, or the administrator locked the account, a call gets 403 and the error `endpoint_off`.
 The removal of an endpoint revokes its OAuth connections.
 
-The tools are `guide`, `search`, `list_notes`, `read_note`, `get_image`, `get_file`, `list_versions`, and `open_requests`.
+The tools are `guide`, `search`, `list_notes`, `index`, `read_note`, `get_image`, `get_file`, `list_versions`, and `open_requests`.
 With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `add_image`, `add_file`, `delete_item`, `take_request`, and `finish_request`.
 With the right to create notes, also `create_note`.
 `guide` gives the agent the rules of the format of chaoz (`mcp/src/guide.md`), and the instructions of `initialize` tell the agent to read it first (F061).
@@ -308,6 +308,8 @@ With the right to create notes, also `create_note`.
 `search` gives the title of the note of each hit. `create_note` makes nothing if a note in the scope has the same title, with no tags and in any case: it gives the id of that note, so that the agent changes it (F087). With `new: true` it makes the note all the same.
 
 AI memory (F092, ADR-044): a note with the tag `#ai-memory` (or a tag below it) is for the agents. The apps of the user leave it out of their lists, their tags and their search, and show it only in the view AI Memory. An agent sees it: `list_notes`, `search` and `read_note` include it with `memory: true`. The scope of the endpoint still applies: an endpoint for the tag `work` sees only the memory notes with `#work`. The guide tells the agent to read the memory at the start of a task and to keep one short memory note for each subject.
+
+Find a note fast (F102): `index` gives, in one call, the id, title, tags, kind, size, change time and headings (of an outline: the top items) of each note in the scope, the newest change first. It takes `tag` and `limit` (default 100, at most 500), and stops with `truncated: true` after about 60 000 characters. `read_note` with `heading` gives one section, with `item` one item and the items below it; a part has `part: true` and no `text`. The argument `note` of each tool takes the id or the exact title of a note in the scope; no match or more than one match is an error with the ids. The instructions of `initialize` end with the AI memory notes of the user in the scope: title, tags and id, at most 50 notes and 4000 characters. A memory note of another owner is not in the list, and each title is one line, marked as data.
 
 Each text that an agent writes with `create_note` or `change_text` keeps one table of contents (F093): the first `[[_TOC_]]` line stays, a second one goes, and a text with a heading and no `[[_TOC_]]` gets one after the title and the tag line. The tool refuses a text that has its title line and the line after it more than once, because such a text holds the note twice, for example after a string replace of the agent that expanded `` $` ``. The note does not change, and the error tells the agent to send the text once as literal text.
 `add_image` (F098) adds a PNG, JPEG, GIF or WebP image of at most 10 MB to an item or a note, as an attachment of the owner of the note. With an item it is the cover of the card: the line `![Cover](att:HASH)`, which the Cards and Watch Tracker views show. The agent gives the bytes in Base64 (`data`) or an address (`url`) that the server downloads (`server/src/fetch.rs`). Because the agent chooses the address, the download is guarded:

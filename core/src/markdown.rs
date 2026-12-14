@@ -182,6 +182,46 @@ pub fn tags(text: &str) -> Vec<String> {
     out
 }
 
+/// The headings of a text outside code blocks, in order: the level (1 to 6) and the text, with no
+/// "#" marks around it. A heading is a line with 1 to 6 "#", a space, and text, as in "## Plan"
+/// (F102). A tag line such as "#work" is not a heading.
+pub fn headings(text: &str) -> Vec<(u8, String)> {
+    heading_lines(text).into_iter().map(|(_, l, t)| (l, t)).collect()
+}
+
+/// The headings of a text outside code blocks, each with the index of its line in `text.lines()`.
+pub fn heading_lines(text: &str) -> Vec<(usize, u8, String)> {
+    let mut out = Vec::new();
+    let mut fence = false;
+    for (i, line) in text.lines().enumerate() {
+        if is_fence(line) {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        if let Some((level, h)) = heading(line) {
+            out.push((i, level, h));
+        }
+    }
+    out
+}
+
+/// The level and the text of a heading line, or None.
+fn heading(line: &str) -> Option<(u8, String)> {
+    let t = line.trim_start_matches(' ');
+    if line.len() - t.len() > 3 {
+        return None;
+    }
+    let hashes = t.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=6).contains(&hashes) || !(t[hashes..].starts_with(' ') || t[hashes..].starts_with('\t')) {
+        return None;
+    }
+    let text = t[hashes..].trim().trim_end_matches('#').trim_end();
+    (!text.is_empty()).then(|| (hashes as u8, text.to_string()))
+}
+
 /// True if the text has an open task line, such as "- [ ] call", outside code blocks.
 pub fn has_open_task(text: &str) -> bool {
     let mut fence = false;
@@ -219,6 +259,15 @@ mod tag_tests {
         let t = "# Title #one\nText #two, and #Area/Project. Not a#tag, not # heading.\n\
                  `#code` and #one again and #ONE\n```\n#fenced\n```\n#3d-print/";
         assert_eq!(tags(t), vec!["one", "two", "Area/Project", "3d-print"]);
+    }
+
+    #[test]
+    fn headings_are_found_outside_code() {
+        let t = "# Title\n#ai-memory\n\n## Plan ##\ntext\n   ### Deep\n    #### code by indent\n```\n## fenced\n```\n#\tTab\n####### seven\n##";
+        assert_eq!(
+            headings(t),
+            vec![(1, "Title".into()), (2, "Plan".into()), (3, "Deep".into()), (1, "Tab".into())]
+        );
     }
 
     #[test]

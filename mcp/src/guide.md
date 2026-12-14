@@ -14,6 +14,18 @@ first change.
 - An item has one line of text, or more lines. An item has a state: `none` (a plain item),
   `open`, or `done` (a task).
 
+## Find a note
+
+- `index` gives the map of the notes in one call: for each note its id, title, tags, kind
+  (text or outline), size, change time, and headings (of an outline: its top items). Give a
+  `tag` for fewer notes. Call it first, and read only what applies.
+- `read_note` with `heading` gives only the section under that heading; with `item`, only that
+  item and the items below it. A part has `part: true` and no `text`. Do not send a part to
+  `change_text`: it replaces the full text. Read the full note before you change its text.
+- The argument `note` of each tool takes the id of a note or its exact title, such as
+  `"note": "Memory: chaoz server"` (the tags, the case and the spaces do not count). If no note
+  or more than one note has the title, the tool gives an error with the ids: then give the id.
+
 ## Make a note
 
 - **Search first.** Before you make a note, `search` for its title or subject, or call
@@ -129,8 +141,10 @@ must know. An AI memory note is a note with the tag `#ai-memory` (or a tag below
 or the search of the apps: only in the view AI Memory. You see them: `list_notes`, `search` and
 `read_note` give `memory: true` for them.
 
-- At the start of a task, call `list_notes` with `tag: "ai-memory"`, and read the notes that
-  apply to the task.
+- At the start of a task, see the AI memory notes at the end of the instructions of the
+  connection, or call `index` with `tag: "ai-memory"`. Read only the notes, or with `heading`
+  only the sections, that apply to the task. Give each memory note short headings, so that
+  `index` shows what it holds.
 - Write there what the next agent needs: decisions, conventions, the state of the work, open
   points, where things are. Do not write secrets. Write what the user must read into a normal
   note, not into AI memory.

@@ -162,6 +162,9 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     let (status, version, answer, _) = post(&h2, &server, &path, &token, &init).await;
     assert_eq!((status, version), (200, reqwest::Version::HTTP_2));
     assert_eq!(answer["result"]["serverInfo"]["name"], "chaoz");
+    // F102: the instructions list the AI memory of the scope, not the one out of it.
+    let told = answer["result"]["instructions"].as_str().unwrap();
+    assert!(told.contains("- Memory: work | #ai-memory #work | ") && !told.contains("Memory: home"), "{told}");
     // The version of the server, not of the client core (ADR-032).
     assert_eq!(answer["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     // F082: the icon that a client such as ChatGPT shows, and the server serves it.
@@ -194,6 +197,15 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     assert_eq!(hits[0]["memory"], true);
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["isError"], true, "a call out of the scope fails");
+    // F102: the index and a note by its title stay in the scope.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("index", json!({}))).await;
+    let titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    assert_eq!(titles.len(), 3, "{titles:?}");
+    assert!(!titles.contains(&"Diary") && !titles.contains(&"Memory: home"));
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": "Diary" }))).await;
+    assert_eq!(out["result"]["isError"], true, "a title out of the scope is not found");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": "Plan", "item": task.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["item"]["text"], "write the release notes", "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("search", json!({ "query": "secret" }))).await;
     assert!(out["result"]["structuredContent"]["hits"].as_array().unwrap().is_empty());
     let (_, _, out, _) = post(&h1, &server, &path, &token, &call("search", json!({ "query": "release" }))).await;
