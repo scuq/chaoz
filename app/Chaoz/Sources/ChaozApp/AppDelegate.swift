@@ -584,26 +584,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     @objc func exportOPML(_ sender: Any?) { export(ext: "opml") }
 
     /// Export as PDF (F095): the core typesets the note, with a table of contents, bookmarks, and
-    /// page numbers, in the background.
+    /// page numbers, in the background. The save panel shows at once; a progress panel shows while
+    /// the PDF is made, and the status line tells when it is done (F103).
     @objc func exportPDF(_ sender: Any?) {
-        guard let id = current else { return }
+        guard let id = current, let item = try? store.get(id: id) else { return }
         saveChanges()
-        queue.sync {}
-        guard let item = try? store.get(id: id) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = NotePreview.title(item.text).replacingOccurrences(of: "/", with: "-") + ".pdf"
         panel.allowedContentTypes = [.pdf]
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url, let self, let store = self.store else { return }
+        presentSave(panel) { [weak self] url in
+            guard let self, let store = self.store else { return }
+            let progress = self.showProgress("Exporting “\(url.lastPathComponent)”…")
+            let queue = self.queue
             DispatchQueue.global(qos: .userInitiated).async {
+                // The saves of the editor first, so that the PDF has each edit.
+                queue.sync {}
                 let result = Result { try store.exportPdf(note: id, path: url.path) }
                 DispatchQueue.main.async {
-                    guard case .failure(let e) = result else { return }
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = "The PDF could not be made"
-                    alert.informativeText = "\(e)"
-                    alert.beginSheetModal(for: self.window)
+                    progress.close()
+                    self.exported(result.map { _ in () }, url)
                 }
             }
         }
@@ -618,9 +617,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         guard let rows = try? store.outlineJson(id: id), let item = try? store.get(id: id) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = NotePreview.title(item.text).replacingOccurrences(of: "/", with: "-") + "." + ext
-        panel.beginSheetModal(for: window) { [weak self] response in
+        presentSave(panel) { [weak self] url in
+            self?.editor.export(rows, as: ext) { text in
+                let result = Result { () throws -> Void in
+                    guard let text else { throw ChaozError.Storage(message: "the editor gave no text") }
+                    try text.write(to: url, atomically: true, encoding: .utf8)
+                }
+                DispatchQueue.main.async { self?.exported(result, url) }
+            }
+        }
+    }
+
+    /// Shows a save panel at once (F103): as a sheet on the window when the window shows and has
+    /// no sheet, else as a panel of its own. Before, a sheet on a hidden window or behind a
+    /// different sheet showed only much later.
+    private func presentSave(_ panel: NSSavePanel, then: @escaping (URL) -> Void) {
+        NSApp.activate()
+        let done: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            self?.editor.export(rows, as: ext) { text in try? text?.write(to: url, atomically: true, encoding: .utf8) }
+            then(url)
+        }
+        if window.isVisible, !window.isMiniaturized, window.attachedSheet == nil {
+            window.makeKeyAndOrderFront(nil)
+            panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            panel.begin(completionHandler: done)
+        }
+    }
+
+    /// A small panel with a spinning indicator and a text, while a long export runs.
+    private func showProgress(_ text: String) -> NSPanel {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 64), styleMask: [.titled, .hudWindow, .utilityWindow], backing: .buffered, defer: false)
+        p.title = "Export"
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.startAnimation(nil)
+        let label = NSTextField(labelWithString: text)
+        label.lineBreakMode = .byTruncatingMiddle
+        let row = NSStackView(views: [spinner, label])
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        p.contentView = row
+        if window.isVisible {
+            let f = window.frame
+            p.setFrameOrigin(NSPoint(x: f.midX - 160, y: f.midY))
+        } else {
+            p.center()
+        }
+        p.orderFront(nil)
+        return p
+    }
+
+    /// The end of an export: an alert for an error, else a short text in the status line and
+    /// the file in the Finder on a click of the alert.
+    private func exported(_ result: Result<Void, Error>, _ url: URL) {
+        switch result {
+        case .success:
+            showFlash("Exported \(url.lastPathComponent)")
+        case .failure(let e):
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "The export failed"
+            alert.informativeText = "\(e)"
+            if window.isVisible, window.attachedSheet == nil { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        }
+    }
+
+    /// Sync Now (F103): sends the edits of this Mac and gets the changes of the server, then shows
+    /// the open note as the store has it.
+    @objc func syncNow(_ sender: Any?) {
+        runSync(done: nil)
+    }
+
+    func runSync(done: (() -> Void)?) {
+        showFlash("Syncing…")
+        sync.syncNow { [weak self] in
+            guard let self else { return }
+            self.refreshFromStore()
+            self.showFlash(self.sync.statusText.isEmpty ? "Synced" : self.sync.statusText)
+            done?()
         }
     }
 
@@ -706,6 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             parts.append(mark.role == .owner ? NoteList.sharedText(mark) : "Shared by \(mark.owner)")
         }
         if let id = current, (try? store?.isReadOnly(id: id)) == true { parts.append("Read-only") }
+        if let id = current, let e = sync.editingText(note: historyNote ?? id) { parts.append(e) }
         let s = sync.statusText
         if !s.isEmpty { parts.append(s) }
         return parts.joined(separator: "  ·  ")
@@ -719,9 +799,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         let text = outlineShowing ? item.text : editor.text
         let p = NSPopover()
         p.behavior = .transient
-        p.contentViewController = NoteInfo(text: text,
-                                           created: Date(timeIntervalSince1970: Double(item.createdMs) / 1000),
-                                           changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
+        let info = NoteInfo(text: text,
+                            created: Date(timeIntervalSince1970: Double(item.createdMs) / 1000),
+                            changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
+        if sync.signedIn {
+            info.lastSync = { [weak self] in self?.sync.lastSync }
+            info.syncNow = { [weak self] done in self?.runSync(done: done) }
+        }
+        p.contentViewController = info
         if let tb = window.toolbar?.items.first(where: { $0.itemIdentifier == .info }) {
             p.show(relativeTo: tb)
         } else if let v = window.contentView {
@@ -826,6 +911,7 @@ extension AppDelegate: NSMenuItemValidation {
             }
             return true
         }
+        if item.action == #selector(syncNow(_:)) { return sync.signedIn }
         if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) || item.action == #selector(exportPDF(_:)) { return current != nil }
         if item.action == #selector(saveVersion(_:)) {
             return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
@@ -987,6 +1073,11 @@ struct NoteHistory {
 /// The counts and dates of a note.
 final class NoteInfo: NSViewController {
     let text: String, created: Date, changed: Date
+    /// With a sign-in: the time of the last sync, and Sync Now (F103).
+    var lastSync: (() -> Date?)?
+    var syncNow: ((@escaping () -> Void) -> Void)?
+    private let synced = NSTextField(labelWithString: "")
+    private let syncButton = NSButton(title: "Sync Now", target: nil, action: nil)
 
     init(text: String, created: Date, changed: Date) {
         self.text = text
@@ -1027,6 +1118,18 @@ final class NoteInfo: NSViewController {
         grid.column(at: 0).xPlacement = .trailing
         grid.rowSpacing = 6
         grid.columnSpacing = 12
+        if syncNow != nil {
+            let key = NSTextField(labelWithString: "Synced")
+            key.textColor = Noir.secondaryText
+            key.font = .systemFont(ofSize: 12)
+            synced.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            grid.addRow(with: [key, synced])
+            syncButton.target = self
+            syncButton.action = #selector(sync)
+            syncButton.controlSize = .small
+            grid.addRow(with: [NSGridCell.emptyContentView, syncButton])
+            showSynced()
+        }
         grid.translatesAutoresizingMaskIntoConstraints = false
         let v = NSView()
         v.addSubview(grid)
@@ -1037,6 +1140,25 @@ final class NoteInfo: NSViewController {
             grid.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -16),
         ])
         view = v
+    }
+
+    private func showSynced() {
+        guard let d = lastSync?() else { synced.stringValue = "not yet"; return }
+        let f = DateFormatter()
+        f.dateStyle = Calendar.current.isDateInToday(d) ? .none : .medium
+        f.timeStyle = .medium
+        synced.stringValue = f.string(from: d)
+    }
+
+    @objc private func sync() {
+        syncButton.isEnabled = false
+        syncButton.title = "Syncing…"
+        syncNow? { [weak self] in
+            guard let self else { return }
+            self.syncButton.isEnabled = true
+            self.syncButton.title = "Sync Now"
+            self.showSynced()
+        }
     }
 }
 
@@ -1279,6 +1401,13 @@ extension AppDelegate: SyncHost {
     }
 
     func syncStatusChanged() { updateStatus() }
+
+    func agentEditing(note: String) {
+        guard let id = current, note == (historyNote ?? id) else { return }
+        updateStatus()
+        // The text goes when no change of the agent comes for a while.
+        DispatchQueue.main.asyncAfter(deadline: .now() + SyncController.editingSeconds + 0.5) { [weak self] in self?.updateStatus() }
+    }
 }
 
 // MARK: The outline of the web client (ADR-042)

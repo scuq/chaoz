@@ -37,6 +37,10 @@ enum MainMenu {
         file.addItem(withTitle: "Export as PDF…", action: #selector(AppDelegate.exportPDF(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Back Up All Notes…", action: #selector(AppDelegate.backUpAllNotes(_:)), keyEquivalent: "")
         file.addItem(.separator())
+        // F103: get the changes of the server at once, for example the changes of an agent.
+        file.addItem(withTitle: "Sync Now", action: #selector(AppDelegate.syncNow(_:)), keyEquivalent: "r")
+            .keyEquivalentModifierMask = [.command, .control]
+        file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(file, to: main)
 

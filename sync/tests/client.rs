@@ -152,6 +152,9 @@ async fn two_devices_sign_in_and_get_the_same_notes() {
     let heard = tokio::task::spawn_blocking(move || {
         let mut events = Vec::new();
         pc.listen(&st, Duration::from_secs(20), |e| {
+            if e == Event::Alive {
+                return;
+            }
             events.push(e);
             st.store(true, Ordering::Relaxed);
         })

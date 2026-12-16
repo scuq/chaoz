@@ -549,6 +549,11 @@ impl From<Refusal> for chaoz_mcp::Error {
 }
 
 impl ServerBackend {
+    /// The name of the agent for the live channel: the devices show "NAME is editing".
+    fn agent_name(&self) -> Option<&str> {
+        self.author.agent.then_some(self.author.name.as_str())
+    }
+
     fn store_of(&self, owner: &str) -> chaoz_mcp::Result<crate::sync::UserStore> {
         self.state.stores.get(owner).map_err(other)
     }
@@ -787,7 +792,7 @@ impl Backend for ServerBackend {
             (r, s.version()?)
         };
         if result.is_ok() {
-            crate::share::tell(&self.state, &owner, note, "", version);
+            crate::share::tell(&self.state, &owner, note, "", version, self.agent_name());
         }
         result
     }
@@ -829,7 +834,7 @@ impl Backend for ServerBackend {
             crate::versions::after_merge(&self.state, &mut s, &[id], &self.author)?;
             (id, s.version()?)
         };
-        crate::share::tell(&self.state, &self.user.id, id, "", version);
+        crate::share::tell(&self.state, &self.user.id, id, "", version, self.agent_name());
         Ok(id)
     }
 

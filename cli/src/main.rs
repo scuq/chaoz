@@ -224,7 +224,10 @@ fn run_sync(cli: &Cli, store: Store) -> Res<()> {
                 let stop = std::sync::atomic::AtomicBool::new(false);
                 let mut changed = false;
                 // A new connection each 10 minutes, so that a broken one does not stay.
-                let heard = client.listen(&stop, std::time::Duration::from_secs(600), |_| {
+                let heard = client.listen(&stop, std::time::Duration::from_secs(600), |e| {
+                    if e == chaoz_sync::Event::Alive {
+                        return;
+                    }
                     changed = true;
                     stop.store(true, std::sync::atomic::Ordering::Relaxed);
                 });

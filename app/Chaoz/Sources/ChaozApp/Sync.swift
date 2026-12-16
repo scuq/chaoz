@@ -13,6 +13,8 @@ protocol SyncHost: AnyObject {
     func syncStatusChanged()
     /// Attachments arrived from the server: the images can show now.
     func attachmentsArrived()
+    /// An AI agent changed a note just now (F103): the status line can say so.
+    func agentEditing(note: String)
 }
 
 /// The sync with the server in the background (F031, principle 8). The network work runs on a
@@ -41,6 +43,21 @@ final class SyncController {
     private(set) var usage: SyncUsage?
     private var generation = 0
     private var timer: Timer?
+    private var wake: NSObjectProtocol?
+    /// The calls of Sync Now that wait for the end of a sync (F103).
+    private var waiting: [() -> Void] = []
+    /// The time of the last sync with no error.
+    private(set) var lastSync: Date?
+    /// The AI agents that changed notes just now: the note, the name of the agent, the time.
+    private var editing: [String: (by: String, at: Date)] = [:]
+    /// The status line says "NAME is editing" this long after the last change of an agent.
+    static let editingSeconds: TimeInterval = 10
+
+    /// "Claude is editing…" while an agent changes the note, else nil.
+    func editingText(note: String) -> String? {
+        guard let e = editing[note], Date().timeIntervalSince(e.at) < Self.editingSeconds else { return nil }
+        return "\(e.by) is editing…"
+    }
 
     var signedIn: Bool { client != nil }
     /// The name of the account, or empty with no sign-in.
@@ -89,6 +106,12 @@ final class SyncController {
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.syncNow() }
         }
+        // After a sleep the connection of the live channel can be gone: sync at once.
+        if wake == nil {
+            wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncNow() }
+            }
+        }
         host?.syncStatusChanged()
     }
 
@@ -101,8 +124,10 @@ final class SyncController {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.afterEdit, execute: w)
     }
 
-    func syncNow() {
-        guard let client, let store = host?.syncStore else { return }
+    /// Syncs now. `done` runs after the sync ends, also when it fails.
+    func syncNow(done: (() -> Void)? = nil) {
+        guard let client, let store = host?.syncStore else { done?(); return }
+        if let done { waiting.append(done) }
         if running {
             again = true
             return
@@ -143,6 +168,7 @@ final class SyncController {
                     problem = nil
                     problemSince = nil
                 }
+                lastSync = Date()
             } catch {
                 fail("Sync failed: \(error.localizedDescription)")
             }
@@ -156,6 +182,10 @@ final class SyncController {
         if again {
             again = false
             syncNow()
+        } else {
+            let w = waiting
+            waiting = []
+            w.forEach { $0() }
         }
     }
 
@@ -263,16 +293,27 @@ final class SyncController {
         Thread.detachNewThread { [weak self] in
             while DispatchQueue.main.sync(execute: { self?.generation == mine }) {
                 do {
-                    if try c.waitChange(timeoutSeconds: 600) {
-                        DispatchQueue.main.async { self?.syncNow() }
+                    let news = try c.waitLive(timeoutSeconds: 600)
+                    if news.changed || !news.editing.isEmpty {
+                        DispatchQueue.main.async { self?.heard(news) }
                     }
                 } catch ChaozError.SignIn {
                     return
                 } catch {
-                    Thread.sleep(forTimeInterval: 15)
+                    // A broken connection: the next call connects again and syncs.
+                    Thread.sleep(forTimeInterval: 3)
                 }
             }
         }
+    }
+
+    /// A message of the live channel: the agents that edit, and a sync for the changes.
+    private func heard(_ news: LiveNews) {
+        for e in news.editing {
+            editing[e.note] = (e.by, Date())
+            host?.agentEditing(note: e.note)
+        }
+        if news.changed { syncNow() }
     }
 
     /// Opens the consent page of the server in the browser and waits for the sign-in.

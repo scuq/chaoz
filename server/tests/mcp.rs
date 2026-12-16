@@ -361,8 +361,13 @@ async fn a_changed_endpoint_keeps_its_address_and_marks_each_note_of_its_agent()
     assert_eq!(out["result"]["structuredContent"]["versions"].as_array().unwrap().len(), 1, "{out}");
 
     // A change gets the mark on the tag line (F084) in the same version, also when the new text of the agent leaves it out.
+    // F103: the live channel tells the devices the name of the agent.
+    let mut hub = server.state.hub.subscribe();
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work\n\nship it today" }))).await;
     assert_eq!(out["result"]["isError"], false, "{out}");
+    let told = hub.try_recv()?;
+    assert_eq!((told.note, told.by.as_deref()), (Some(plan), Some("Claude Code")));
+    assert_eq!(told.message()["by"], "Claude Code");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": plan.to_string() }))).await;
     assert_eq!(out["result"]["structuredContent"]["text"], "Plan #work\n#ai-assisted\n\nship it today", "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &token, &call("change_text", json!({ "note": plan.to_string(), "text": "Plan #work\n\nshipped" }))).await;

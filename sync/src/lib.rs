@@ -216,7 +216,16 @@ pub enum Event {
     Personal,
     /// The channel missed messages: get all changes.
     Resync,
+    /// An AI agent changed this note: `by` is the name of its connection. A `Note` event follows.
+    Editing { note: ItemId, by: String },
+    /// A heartbeat of the server: the connection is alive.
+    Alive,
 }
+
+/// The live channel ends with an error when no line comes in this time. The server sends a
+/// heartbeat each 15 seconds, so a connection that a sleep of the Mac or a change of the network
+/// broke does not wait for ever.
+pub const LIVE_SILENCE: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// The client of the app and the command-line tool: blocking requests, and the sign-in through
 /// the browser of the system. Not in a build for WebAssembly.
@@ -242,6 +251,11 @@ mod native {
     }
 
     pub(crate) fn agent(tls: &Tls, timeout: Option<Duration>) -> Result<ureq::Agent> {
+        agent_with(tls, timeout, None)
+    }
+
+    /// An agent; `per_read` limits the wait for each read.
+    pub(crate) fn agent_with(tls: &Tls, timeout: Option<Duration>, per_read: Option<Duration>) -> Result<ureq::Agent> {
         use ureq::tls::{Certificate, RootCerts, TlsConfig};
         let mut t = TlsConfig::builder();
         if let Some(pem) = &tls.root_pem {
@@ -261,6 +275,7 @@ mod native {
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_global(timeout)
+            .timeout_per_read(per_read)
             .user_agent(concat!("chaoz/", env!("CARGO_PKG_VERSION")))
             .build();
         Ok(config.into())
@@ -695,7 +710,7 @@ mod native {
         /// each heartbeat, so the client sees `stop` and the end of the time at least that often.
         pub fn listen(&self, stop: &AtomicBool, until: Duration, mut on: impl FnMut(Event)) -> Result<()> {
             let end = Instant::now() + until;
-            let agent = agent(&self.tls, None)?;
+            let agent = agent_with(&self.tls, None, Some(LIVE_SILENCE))?;
             let mut res = agent.get(format!("{}/v1/live/events", self.origin)).header("authorization", format!("Bearer {}", self.token()?)).call()?;
             if res.status().as_u16() != 200 {
                 let status = res.status().as_u16();
@@ -709,6 +724,7 @@ mod native {
                 if stop.load(Ordering::Relaxed) || Instant::now() > end {
                     return Ok(());
                 }
+                on(Event::Alive);
                 if let Some(name) = line.strip_prefix("event:") {
                     event = name.trim().to_string();
                 } else if let Some(data) = line.strip_prefix("data:").filter(|_| event == "change") {
@@ -716,6 +732,9 @@ mod native {
                     match v["type"].as_str() {
                         Some("note") => {
                             if let Some(n) = v["note"].as_str().and_then(|n| ItemId::from_str(n).ok()) {
+                                if let Some(by) = v["by"].as_str() {
+                                    on(Event::Editing { note: n, by: by.to_string() });
+                                }
                                 on(Event::Note(n));
                             }
                         }

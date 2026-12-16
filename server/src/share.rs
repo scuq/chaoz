@@ -141,12 +141,12 @@ impl Store {
 }
 
 /// Tells each member and the owner of a note that it changed, except the connection that sent
-/// the change.
-pub fn tell(state: &AppState, owner_id: &str, note: ItemId, grant_id: &str, version: u64) {
+/// the change. `by` is the name of the AI agent that changed it.
+pub fn tell(state: &AppState, owner_id: &str, note: ItemId, grant_id: &str, version: u64, by: Option<&str>) {
     let mut users = state.store.member_ids(note).unwrap_or_default();
     users.push(owner_id.to_string());
     for user_id in users {
-        let _ = state.hub.send(Changed { user_id, grant_id: grant_id.to_string(), note: Some(note), version });
+        let _ = state.hub.send(Changed { user_id, grant_id: grant_id.to_string(), note: Some(note), version, by: by.map(str::to_string) });
     }
 }
 
@@ -218,7 +218,7 @@ async fn add(State(state): State<AppState>, headers: HeaderMap, UrlPath((id, nam
         }
         st.store.set_share(note, &member.id, role)?;
         let _ = st.store.audit(&b.user.name, "", "share", &format!("{note} {} {}", member.name, role.as_str()));
-        let _ = st.hub.send(Changed { user_id: member.id, grant_id: b.grant.id.clone(), note: Some(note), version: 0 });
+        let _ = st.hub.send(Changed { user_id: member.id, grant_id: b.grant.id.clone(), note: Some(note), version: 0, by: None });
         Ok(json!({ "name": member.name, "role": role.as_str() }))
     })
     .await;
@@ -251,7 +251,7 @@ async fn remove(State(state): State<AppState>, headers: HeaderMap, UrlPath((id, 
             return Err(refuse(StatusCode::NOT_FOUND, "no_member", "the user is not a member of the note"));
         }
         let _ = st.store.audit(&b.user.name, "", if leave { "share_left" } else { "share_removed" }, &format!("{note} {}", member.name));
-        let _ = st.hub.send(Changed { user_id: member.id, grant_id: b.grant.id.clone(), note: Some(note), version: 0 });
+        let _ = st.hub.send(Changed { user_id: member.id, grant_id: b.grant.id.clone(), note: Some(note), version: 0, by: None });
         Ok(json!({ "removed": member.name }))
     })
     .await;

@@ -302,13 +302,18 @@ pub struct Changed {
     pub note: Option<ItemId>,
     /// The version of the store of the user after the change.
     pub version: u64,
+    /// The name of the AI agent that made the change, or None for a device.
+    pub by: Option<String>,
 }
 
 impl Changed {
     /// The message of the live channel.
     pub fn message(&self) -> serde_json::Value {
         match self.note {
-            Some(n) => json!({ "type": "note", "note": n.to_string(), "version": self.version }),
+            Some(n) => match &self.by {
+                Some(by) => json!({ "type": "note", "note": n.to_string(), "version": self.version, "by": by }),
+                None => json!({ "type": "note", "note": n.to_string(), "version": self.version }),
+            },
             None => json!({ "type": "personal", "version": self.version }),
         }
     }
@@ -566,7 +571,7 @@ async fn upload(State(state): State<AppState>, Extension(client): Extension<Clie
                 && let Ok(note) = ItemId::from_str(&id)
             {
                 let owner = state.store.note_owner(note).ok().flatten().unwrap_or_else(|| b.user.id.clone());
-                crate::share::tell(&state, &owner, note, &b.grant.id, report.version);
+                crate::share::tell(&state, &owner, note, &b.grant.id, report.version, None);
             }
             Json(json!({
                 "version": report.version,
@@ -722,7 +727,7 @@ async fn personal_up(State(state): State<AppState>, Extension(client): Extension
     match result {
         Ok((changed, version)) => {
             if changed > 0 {
-                let _ = state.hub.send(Changed { user_id: b.user.id.clone(), grant_id: b.grant.id.clone(), note: None, version });
+                let _ = state.hub.send(Changed { user_id: b.user.id.clone(), grant_id: b.grant.id.clone(), note: None, version, by: None });
             }
             Json(json!({ "version": version, "changed": changed })).into_response()
         }

@@ -183,7 +183,7 @@ pub fn expire_files(state: &AppState, now_ms: u64) -> Result<usize> {
                 }
             }
             for n in &expired.notes {
-                crate::share::tell(state, &owner, *n, "", version);
+                crate::share::tell(state, &owner, *n, "", version, None);
             }
         }
         state.store.forget_expiring(&owner, &note, now_ms)?;

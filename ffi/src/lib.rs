@@ -740,15 +740,19 @@ impl ChaozStore {
     /// bookmarks, and page numbers. Gives the number of bytes.
     pub fn export_pdf(&self, note: String, path: String) -> Result<u64> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        let bytes = {
+        let pdf_error = |e| match e {
+            chaoz_pdf::Error::Store(e) => ChaozError::from(e),
+            e => ChaozError::from(core::Error::Text(e.to_string())),
+        };
+        // The store is locked only to read the note: the layout runs with no lock, so that the
+        // app can save and sync meanwhile.
+        let prepared = {
             let s = self.lock();
             let note = id(&note)?;
             let note = s.note_of(note)?.unwrap_or(note);
-            chaoz_pdf::note_pdf(&s, note, &mut |h| s.attachment_bytes(h).ok().flatten(), now).map_err(|e| match e {
-                chaoz_pdf::Error::Store(e) => ChaozError::from(e),
-                e => ChaozError::from(core::Error::Text(e.to_string())),
-            })?
+            chaoz_pdf::prepare(&s, note, &mut |h| s.attachment_bytes(h).ok().flatten(), now).map_err(pdf_error)?
         };
+        let bytes = prepared.render().map_err(pdf_error)?;
         std::fs::write(&path, &bytes).map_err(|e| ChaozError::from(core::Error::Text(format!("PDF: {e}"))))?;
         Ok(bytes.len() as u64)
     }
@@ -1153,7 +1157,26 @@ pub struct SyncClient {
 /// A message of the listener thread to `wait_change`.
 enum Heard {
     Change,
+    /// An AI agent changed this note (F103).
+    Editing { note: String, by: String },
     Failed(chaoz_sync::Error),
+}
+
+/// An AI agent that changed a note just now (F103).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AgentEdit {
+    pub note: String,
+    /// The name of the connection of the agent, for example "Claude".
+    pub by: String,
+}
+
+/// What the live channel told in one `wait_live` (F103).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct LiveNews {
+    /// True if a note changed on a different device: the app syncs.
+    pub changed: bool,
+    /// The agents that changed notes, one entry for each note.
+    pub editing: Vec<AgentEdit>,
 }
 
 /// A thread that keeps one connection to the live channel open and gives each change to
@@ -1180,8 +1203,12 @@ impl Listener {
                 }
                 again = true;
                 // The server sends a sign of life at each heartbeat, so the thread sees the stop.
-                let r = client.listen(&flag, std::time::Duration::from_secs(24 * 3600), |_| {
-                    let _ = tx.send(Heard::Change);
+                let r = client.listen(&flag, std::time::Duration::from_secs(24 * 3600), |e| {
+                    let _ = match e {
+                        chaoz_sync::Event::Alive => Ok(()),
+                        chaoz_sync::Event::Editing { note, by } => tx.send(Heard::Editing { note: note.to_string(), by }),
+                        _ => tx.send(Heard::Change),
+                    };
                 });
                 if let Err(e) = r {
                     let _ = tx.send(Heard::Failed(e));
@@ -1257,24 +1284,50 @@ impl SyncClient {
     /// an error the next call opens a new connection and gives true at once, so that the app
     /// syncs the changes that it missed.
     pub fn wait_change(&self, timeout_seconds: u32) -> Result<bool> {
+        Ok(self.wait_live(timeout_seconds)?.changed)
+    }
+
+    /// As `wait_change`, and tells which AI agents changed which notes (F103), so that the app
+    /// can show "Claude is editing" on the open note.
+    pub fn wait_live(&self, timeout_seconds: u32) -> Result<LiveNews> {
         use std::sync::mpsc::RecvTimeoutError;
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         let l = match live.take() {
             Some(l) => l,
             None => Listener::start(self.client.clone(), !self.started()),
         };
-        let r = match l.heard.recv_timeout(std::time::Duration::from_secs(timeout_seconds.into())) {
-            Ok(Heard::Change) => {
-                // Many changes in a row give one sync.
-                while let Ok(Heard::Change) = l.heard.try_recv() {}
-                Ok(true)
+        let mut news = LiveNews { changed: false, editing: Vec::new() };
+        let add = |news: &mut LiveNews, h: Heard| -> Option<chaoz_sync::Error> {
+            match h {
+                Heard::Change => news.changed = true,
+                Heard::Editing { note, by } => {
+                    news.editing.retain(|e| e.note != note);
+                    news.editing.push(AgentEdit { note, by });
+                }
+                Heard::Failed(e) => return Some(e),
             }
-            Ok(Heard::Failed(e)) => return Err(e.into()),
-            Err(RecvTimeoutError::Timeout) => Ok(false),
-            Err(RecvTimeoutError::Disconnected) => return Ok(true),
+            None
         };
+        match l.heard.recv_timeout(std::time::Duration::from_secs(timeout_seconds.into())) {
+            Ok(h) => {
+                if let Some(e) = add(&mut news, h) {
+                    return Err(e.into());
+                }
+                // Many changes in a row give one sync.
+                while let Ok(h) = l.heard.try_recv() {
+                    if let Some(e) = add(&mut news, h) {
+                        return Err(e.into());
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                news.changed = true;
+                return Ok(news);
+            }
+        }
         *live = Some(l);
-        r
+        Ok(news)
     }
 
     /// Gets the attachments of the notes that this device does not have, up to 16 MB each.

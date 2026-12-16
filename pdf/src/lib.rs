@@ -630,6 +630,19 @@ pub fn ymd(ms: u64) -> (i32, u8, u8) {
 /// The PDF of a note. `attachment` gives the bytes of an attachment by its hash; `now_ms` is the
 /// time of the export.
 pub fn note_pdf(s: &Store, note: ItemId, attachment: &mut dyn FnMut(&str) -> Option<Vec<u8>>, now_ms: u64) -> Result<Vec<u8>, Error> {
+    prepare(s, note, attachment, now_ms)?.render()
+}
+
+/// A note that is ready to typeset: its source and its images. It does not need the store, so
+/// that the store is free while Typst lays out the pages.
+pub struct Prepared {
+    src: String,
+    files: HashMap<FileId, Bytes>,
+    today: (i32, u8, u8),
+}
+
+/// Reads the note and its images from the store. This is fast: `render` does the slow work.
+pub fn prepare(s: &Store, note: ItemId, attachment: &mut dyn FnMut(&str) -> Option<Vec<u8>>, now_ms: u64) -> Result<Prepared, Error> {
     let mut images = HashMap::new();
     let mut files = HashMap::new();
     for h in s.attachments_of(note)? {
@@ -645,19 +658,36 @@ pub fn note_pdf(s: &Store, note: ItemId, attachment: &mut dyn FnMut(&str) -> Opt
     let changed = ymd(s.get(note)?.changed_ms);
     let date = format!("{:04}-{:02}-{:02}", changed.0, changed.1, changed.2);
     let src = source(s, note, &images, &date)?;
-    let fonts: Vec<Font> = FONTS.iter().flat_map(|b| Font::iter(Bytes::new(*b))).collect();
-    let doc = Doc {
-        library: LazyHash::new(Library::default()),
-        book: LazyHash::new(FontBook::from_fonts(&fonts)),
-        fonts,
-        main: Source::new(file_id("/note.typ"), src),
-        files,
-        today: ymd(now_ms),
-    };
-    let paged: PagedDocument = typst::compile(&doc).output.map_err(|errs| {
-        Error::Layout(errs.iter().filter(|d| d.severity == Severity::Error).map(|d| d.message.to_string()).collect::<Vec<_>>().join("; "))
-    })?;
-    typst_pdf::pdf(&paged, &typst_pdf::PdfOptions::default()).map_err(|errs| Error::Layout(errs.iter().map(|d| d.message.to_string()).collect::<Vec<_>>().join("; ")))
+    Ok(Prepared { src, files, today: ymd(now_ms) })
+}
+
+/// The fonts of the PDF, read once for each process.
+fn fonts() -> &'static (Vec<Font>, LazyHash<FontBook>) {
+    static FONTS_READ: std::sync::OnceLock<(Vec<Font>, LazyHash<FontBook>)> = std::sync::OnceLock::new();
+    FONTS_READ.get_or_init(|| {
+        let fonts: Vec<Font> = FONTS.iter().flat_map(|b| Font::iter(Bytes::new(*b))).collect();
+        let book = LazyHash::new(FontBook::from_fonts(&fonts));
+        (fonts, book)
+    })
+}
+
+impl Prepared {
+    /// Lays out the pages and writes the PDF.
+    pub fn render(self) -> Result<Vec<u8>, Error> {
+        let (fonts, book) = fonts();
+        let doc = Doc {
+            library: LazyHash::new(Library::default()),
+            book: book.clone(),
+            fonts: fonts.clone(),
+            main: Source::new(file_id("/note.typ"), self.src),
+            files: self.files,
+            today: self.today,
+        };
+        let paged: PagedDocument = typst::compile(&doc).output.map_err(|errs| {
+            Error::Layout(errs.iter().filter(|d| d.severity == Severity::Error).map(|d| d.message.to_string()).collect::<Vec<_>>().join("; "))
+        })?;
+        typst_pdf::pdf(&paged, &typst_pdf::PdfOptions::default()).map_err(|errs| Error::Layout(errs.iter().map(|d| d.message.to_string()).collect::<Vec<_>>().join("; ")))
+    }
 }
 
 #[cfg(test)]

@@ -186,6 +186,9 @@ async fn live_sync_attachments_shares_versions_and_mcp() {
             let t = Instant::now();
             let mut at = None;
             let r = c.listen(&stop, Duration::from_secs(40), |e| {
+                if e == chaoz_sync::Event::Alive {
+                    return;
+                }
                 eprintln!("    event {e:?} at {} ms", t.elapsed().as_millis());
                 at = Some(t.elapsed());
                 stop.store(true, Ordering::Relaxed);
