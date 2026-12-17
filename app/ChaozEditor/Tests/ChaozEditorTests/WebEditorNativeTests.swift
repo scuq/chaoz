@@ -362,7 +362,11 @@ import Testing
             e.setEditing(false)
             e.flush()
             #expect((js(e, "return document.querySelector('.cz-mode')?.textContent") as? String) == "Edit")
+            // WebKit gives the keys to the page later: wait until the page has each key, so
+            // that no key of the read mode arrives after the switch to the edit mode.
+            _ = js(e, "window.czKeys = 0; document.addEventListener('keyup', () => window.czKeys++, true); return true")
             for ch in "xyz" { key(e, String(ch)) }
+            #expect(until { (js(e, "return window.czKeys") as? Int) == 3 })
             e.flush()
             #expect(e.text == "Plan\n\n- [ ] call")
             _ = js(e, "document.querySelector('.cz-taskbox')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); document.querySelector('.cz-taskbox')?.click(); return true")
