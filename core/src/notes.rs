@@ -125,10 +125,15 @@ pub(crate) fn derive(db: &Connection, rowid: i64, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Builds the tags and open tasks of each item once, for a store from before F024.
+/// The version of the rules for tags and open tasks. A store with a lower meta value 'derived'
+/// derives them again at open: 1 = F024, 2 = colour codes are not tags (ADR-046).
+pub(crate) const DERIVED: i64 = 2;
+
+/// Builds the tags and open tasks of each item again, for a store from before F024 or with older
+/// tag rules (meta 'derived' lower than DERIVED).
 pub(crate) fn backfill(db: &Connection) -> Result<()> {
     let done: Option<i64> = db.query_row("SELECT value FROM meta WHERE key='derived'", [], |r| r.get(0)).optional()?;
-    if done.is_some() {
+    if done.is_some_and(|v| v >= DERIVED) {
         return Ok(());
     }
     db.execute_batch("BEGIN IMMEDIATE")?;
@@ -140,7 +145,7 @@ pub(crate) fn backfill(db: &Connection) -> Result<()> {
         for (rowid, text) in texts {
             derive(db, rowid, &text)?;
         }
-        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('derived', 1)", [])?;
+        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('derived', ?1)", [DERIVED])?;
         Ok(())
     })();
     db.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;

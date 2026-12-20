@@ -6,8 +6,9 @@
 // text. A change is { at, delete, insert, removed } in UTF-16 units of the text, with the text
 // that it removed, so that a caller can undo it.
 
-// A tag as the core finds it (markdown.rs `tags`): "#", a letter or a digit, up to a space.
-const tagWord = /^#[\p{L}\p{N}]\S*$/u;
+// A tag as the core finds it (markdown.rs `tags`): "#", a letter or a digit, up to a space, and
+// not a colour code such as #E05252 (ADR-046).
+const tagWord = /^#(?!(?:[0-9a-f]{6}|[0-9a-f]{8}|(?=[0-9]*[a-f])[0-9a-f]{3,4})$)[\p{L}\p{N}]\S*$/iu;
 
 /// True for a line that has one or more tags and nothing else.
 export function isTagLine(line) {

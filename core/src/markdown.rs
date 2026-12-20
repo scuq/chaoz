@@ -75,7 +75,8 @@ pub fn spans(text: &str) -> Vec<Span> {
 /// the second line (F075, web/app/src/lib/tagline.js).
 pub fn is_tag_line(line: &str) -> bool {
     let mut words = line.split_whitespace().peekable();
-    words.peek().is_some() && words.all(|w| w.strip_prefix('#').and_then(|r| r.chars().next()).is_some_and(char::is_alphanumeric))
+    words.peek().is_some()
+        && words.all(|w| w.strip_prefix('#').is_some_and(|r| r.chars().next().is_some_and(char::is_alphanumeric) && !is_colour(r)))
 }
 
 /// The text with `tag` on the tag line of the note, or on a new tag line under the title, as
@@ -141,10 +142,22 @@ fn is_fence(line: &str) -> bool {
     line.len() - t.len() <= 3 && (t.starts_with("```") || t.starts_with("~~~"))
 }
 
+/// True for the text after "#" of a colour code: 6 or 8 hex digits, as in #E05252 or #141414, or
+/// 3 or 4 hex digits with a letter, as in #fff. #2027 and #123 stay tags. A colour is not a tag
+/// (ADR-046).
+pub fn is_colour(word: &str) -> bool {
+    word.bytes().all(|b| b.is_ascii_hexdigit())
+        && match word.len() {
+            6 | 8 => true,
+            3 | 4 => word.bytes().any(|b| b.is_ascii_alphabetic()),
+            _ => false,
+        }
+}
+
 /// The #tags of a text, in the order of their first use, each once (case ignored). A tag starts
 /// with "#" at the start of a line or after a space, then a letter or digit, up to the next space;
-/// "/" nests tags, as in #area/project. Tags in code blocks and code spans do not count. The
-/// editor styler marks the same tags (F024).
+/// "/" nests tags, as in #area/project. A colour code such as #E05252 is not a tag (ADR-046).
+/// Tags in code blocks and code spans do not count. The editor styler marks the same tags (F024).
 pub fn tags(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut fence = false;
@@ -168,7 +181,7 @@ pub fn tags(text: &str) -> Vec<String> {
                     if rest.chars().next().is_some_and(char::is_alphanumeric) {
                         let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
                         let tag = rest[..end].trim_end_matches(|c: char| ".,;:!?)]}\"'/".contains(c));
-                        if !tag.is_empty() && !out.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                        if !tag.is_empty() && !is_colour(tag) && !out.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
                             out.push(tag.to_string());
                         }
                         i += end;
@@ -289,5 +302,14 @@ mod tag_tests {
         assert_eq!(add_to_tag_line("Title\nsome #ai text", "ai").as_deref(), Some("Title\n#ai\nsome #ai text"));
         assert_eq!(add_to_tag_line("", "ai").as_deref(), Some("\n#ai"));
         assert!(is_tag_line(" #a #b/c ") && !is_tag_line("") && !is_tag_line("#a b") && !is_tag_line("# heading"));
+        assert!(!is_tag_line("#E05252") && !is_tag_line("#ai #141414"));
+    }
+
+    #[test]
+    fn a_colour_code_is_not_a_tag() {
+        let t = "Logo #repo/jad\nCrimson: #E05252, gray #141414 and #fff; alpha #141414cc #abcd.\n#13857 #2027 #123 #12345 #face1 #E05252x #bad";
+        assert_eq!(tags(t), vec!["repo/jad", "13857", "2027", "123", "12345", "face1", "E05252x"]);
+        assert!(is_colour("E05252") && is_colour("141414") && is_colour("fff") && !is_colour("ai") && !is_colour("12345"));
+        assert!(!is_colour("2027") && is_colour("1f2a") && !is_colour("cafe12x"));
     }
 }

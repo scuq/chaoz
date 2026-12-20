@@ -100,6 +100,25 @@ fn an_old_store_gets_its_tags_at_open() {
     assert_eq!(s.notes(&Todo, 10).unwrap(), [n]);
 }
 
+/// F104: a store with tags of the old rules (meta 'derived' = 1) derives them again at open, so
+/// a colour code such as #E05252 is no longer a tag (ADR-046).
+#[test]
+fn a_store_with_old_tag_rules_drops_colour_tags_at_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let mut s = Store::open(&path).unwrap();
+    let n = s.create(LastIn(ItemId::ROOT), "Logo #design\nCrimson #E05252").unwrap();
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let item: i64 = c.query_row("SELECT item FROM tags LIMIT 1", [], |r| r.get(0)).unwrap();
+    c.execute("INSERT INTO tags(tag, item) VALUES('E05252', ?1)", [item]).unwrap();
+    c.execute_batch("UPDATE meta SET value=1 WHERE key='derived';").unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    assert!(s.notes(&Tag("E05252".into()), 10).unwrap().is_empty());
+    assert_eq!(s.notes(&Tag("design".into()), 10).unwrap(), [n]);
+}
+
 /// F092: a note with the tag #ai-memory is only in the view Memory, in Archived when it is
 /// archived, and in a list of a caller that asks for it. Its tags are not in the tag list.
 #[test]

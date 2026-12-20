@@ -9,6 +9,8 @@ test("tag line: which line is one", () => {
   assert.ok(!isTagLine("# Heading"));
   assert.ok(!isTagLine("#home and text"));
   assert.ok(!isTagLine("#-dash"));
+  assert.ok(!isTagLine("#E05252") && !isTagLine("#ai #141414"), "a colour code is no tag (ADR-046)");
+  assert.equal(cleanTag("E05252"), null);
   assert.deepEqual(tagLineOf("Trip\n#home #Travel\nbody"), { from: 5, to: 18, tags: ["home", "Travel"] });
   assert.equal(tagLineOf("Trip\nbody #home"), null);
   assert.equal(tagLineOf("#home"), null, "the title is no tag line");

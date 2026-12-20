@@ -85,7 +85,9 @@ first change.
   and more.
 - **Tags**: `#` at the start of a line or after a space, then a letter or a digit, up to the
   next space: `#travel`, `#2027`, `#area/project`. A `/` makes a tag below a tag. The case does
-  not count. `# Heading` with a space is a heading, not a tag. A tag in code is not a tag. A tag
+  not count. `# Heading` with a space is a heading, not a tag. A colour code, such as `#E05252`,
+  `#141414` or `#fff`, is not a tag. Put colour codes, issue numbers, and other
+  values with `#` that are not tags in backticks. A tag in code is not a tag. A tag
   in an item counts for its note. Put the tags of a note in its tag line: the second line, with
   only tags, such as `#home #travel`. The apps show this line as badges under the title.
 - **Tasks in a text note**: `- [ ] text` and `- [x] text`.

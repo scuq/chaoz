@@ -13,6 +13,9 @@ const PIPE = 124, COLON = 58, TAB = 9;
 
 const isSpace = (ch) => ch === SP || ch === TAB;
 const isAlnum = (ch) => (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch > 127;
+// A colour code after "#": 6 or 8 hex digits (#E05252), or 3 or 4 with a letter (#fff, not
+// #2027). Not a tag (ADR-046); the same rule as markdown.rs `is_colour`.
+export const isColour = (w) => /^(?:[0-9a-f]{6}|[0-9a-f]{8}|(?=[0-9]*[a-f])[0-9a-f]{3,4})$/i.test(w);
 const isPunct = (ch) => (ch >= 33 && ch <= 47) || (ch >= 58 && ch <= 64) || (ch >= 91 && ch <= 96) || (ch >= 123 && ch <= 126);
 
 /// The position of the "|" that starts a table line (after up to three spaces), or -1.
@@ -188,7 +191,8 @@ function inline(s, from, to, emit) {
     } else if (ch === HASH && (i === 0 || isSpace(s.charCodeAt(i - 1))) && i + 1 < to && isAlnum(s.charCodeAt(i + 1))) {
       let j = i + 1;
       while (j < to && !isSpace(s.charCodeAt(j))) j++;
-      emit(i, j, "tag");
+      // As the core: the trailing punctuation is not part of the word that it checks.
+      if (!isColour(s.slice(i + 1, j).replace(/[.,;:!?)\]}"'/]+$/, ""))) emit(i, j, "tag");
       i = j;
     } else {
       i += 1;

@@ -402,8 +402,8 @@ impl Store {
                 let d = d.max(1);
                 // A new store derives tags and open tasks on each save: no backfill (F024).
                 db.execute(
-                    "INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', ?2), ('derived', 1), ('seq', 1)",
-                    params![d as i64, SCHEMA_VERSION],
+                    "INSERT INTO meta(key, value) VALUES('device', ?1), ('schema', ?2), ('derived', ?3), ('seq', 1)",
+                    params![d as i64, SCHEMA_VERSION, crate::notes::DERIVED],
                 )?;
                 d
             }

@@ -35,6 +35,8 @@ test("the Markdown characters", () => {
   assert.deepEqual(names("> quote", "syntax"), ["> "]);
   assert.deepEqual(names("See also [[Reading list]]. #travel #2027", "syntax"), ["[[", "]]"]);
   assert.deepEqual(names("See also [[Reading list]]. #travel #2027", "tag"), ["#travel", "#2027"]);
+  // ADR-046: a colour code is not a tag, as in the core.
+  assert.deepEqual(names("Crimson #E05252, gray #141414 #fff #13857 #2027 #E05252x", "tag"), ["#13857", "#2027", "#E05252x"]);
 });
 
 test("tables", () => {
