@@ -238,6 +238,7 @@ fn view(filter: &str, tag: &str, since: f64) -> Result<NoteFilter, JsValue> {
         "all" => NoteFilter::All,
         "untagged" => NoteFilter::Untagged,
         "todo" => NoteFilter::Todo,
+        "aitodo" => NoteFilter::AiTodo,
         "today" => NoteFilter::ChangedSince(since as u64),
         "pinned" => NoteFilter::Pinned,
         "shared" => NoteFilter::Shared,

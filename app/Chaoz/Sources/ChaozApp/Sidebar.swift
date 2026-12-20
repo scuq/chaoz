@@ -3,16 +3,17 @@ import ChaozCore
 
 /// An entry of the sidebar: a fixed filter or a tag (F024).
 enum SidebarEntry: Hashable {
-    case all, untagged, todo, today, pinned, shared, archive, aiMemory, trash
+    case all, untagged, todo, aiTodo, today, pinned, shared, archive, aiMemory, trash
     case tag(String)
 
-    static let fixed: [SidebarEntry] = [.all, .untagged, .todo, .today, .pinned, .shared, .archive, .aiMemory, .trash]
+    static let fixed: [SidebarEntry] = [.all, .untagged, .todo, .aiTodo, .today, .pinned, .shared, .archive, .aiMemory, .trash]
 
     var title: String {
         switch self {
         case .all: "All Notes"
         case .untagged: "Untagged"
         case .todo: "Todo"
+        case .aiTodo: "AI Todo"
         case .today: "Today"
         case .pinned: "Pinned"
         case .shared: "Shared"
@@ -28,6 +29,7 @@ enum SidebarEntry: Hashable {
         case .all: "note.text"
         case .untagged: "tag.slash"
         case .todo: "checkmark.square"
+        case .aiTodo: "sparkles.rectangle.stack"
         case .today: "calendar"
         case .pinned: "pin"
         case .shared: "person.2"
@@ -44,6 +46,7 @@ enum SidebarEntry: Hashable {
         case .all: .all
         case .untagged: .untagged
         case .todo: .todo
+        case .aiTodo: .aiTodo
         case .today: .changedSince(ms: UInt64(Calendar.current.startOfDay(for: now).timeIntervalSince1970 * 1000))
         case .pinned: .pinned
         case .shared: .shared

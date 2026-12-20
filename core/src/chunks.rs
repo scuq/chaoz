@@ -190,7 +190,8 @@ pub(crate) fn update(db: &Connection, item: i64, old: &mut Chunks, text: String)
     }
     let gone = &old.list[a + keep_head..b - keep_tail];
     let made = &new[keep_head..new.len() - keep_tail];
-    let marks = |t: &str| t.contains(['#', '[', '`', '~']);
+    // '@' for the mark @ai of an AI todo (ADR-047).
+    let marks = |t: &str| t.contains(['#', '[', '`', '~', '@']);
     let found = gone.iter().any(|c| marks(&old.text[c.at..c.at + c.len])) || made.iter().any(|r| marks(&text[r.0..r.1]));
     let mut del = db.prepare_cached("DELETE FROM chunks WHERE rowid=?1")?;
     for c in gone {

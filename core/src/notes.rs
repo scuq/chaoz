@@ -56,8 +56,11 @@ pub enum NoteFilter {
     All,
     /// Notes without a tag.
     Untagged,
-    /// Notes with an open task: a task item, or a "- [ ]" line in a text.
+    /// Notes with an open task of the user: a task item, or a "- [ ]" line in a text, that does
+    /// not start with @ai (ADR-047).
     Todo,
+    /// Notes with an open task of an agent: a task item or a "- [ ]" line that starts with @ai.
+    AiTodo,
     /// Notes changed at or after this wall time in milliseconds, for example since midnight.
     ChangedSince(u64),
     Pinned,
@@ -85,7 +88,8 @@ CREATE TABLE IF NOT EXISTS places(item INTEGER PRIMARY KEY, key TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS tags(tag TEXT NOT NULL COLLATE NOCASE, item INTEGER NOT NULL,
     PRIMARY KEY(tag, item)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS tags_item ON tags(item);
-CREATE TABLE IF NOT EXISTS open_tasks(item INTEGER PRIMARY KEY) WITHOUT ROWID;
+-- kind: the bits markdown::TASK_HUMAN, TASK_AI and ITEM_AI of the text of the item (ADR-047).
+CREATE TABLE IF NOT EXISTS open_tasks(item INTEGER PRIMARY KEY, kind INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID;
 ";
 
 /// The note of each item of `items` (a query of rowids), as the CTE `note(id)`.
@@ -117,8 +121,9 @@ pub(crate) fn derive(db: &Connection, rowid: i64, text: &str) -> Result<()> {
     for t in markdown::tags(text) {
         ins.execute(params![t, rowid])?;
     }
-    if markdown::has_open_task(text) {
-        db.prepare_cached("INSERT OR IGNORE INTO open_tasks(item) VALUES(?1)")?.execute([rowid])?;
+    let kinds = markdown::task_kinds(text);
+    if kinds != 0 {
+        db.prepare_cached("INSERT OR REPLACE INTO open_tasks(item, kind) VALUES(?1, ?2)")?.execute(params![rowid, kinds])?;
     } else {
         db.prepare_cached("DELETE FROM open_tasks WHERE item=?1")?.execute([rowid])?;
     }
@@ -126,8 +131,9 @@ pub(crate) fn derive(db: &Connection, rowid: i64, text: &str) -> Result<()> {
 }
 
 /// The version of the rules for tags and open tasks. A store with a lower meta value 'derived'
-/// derives them again at open: 1 = F024, 2 = colour codes are not tags (ADR-046).
-pub(crate) const DERIVED: i64 = 2;
+/// derives them again at open: 1 = F024, 2 = colour codes are not tags (ADR-046), 3 = the kind of
+/// each open task (ADR-047).
+pub(crate) const DERIVED: i64 = 3;
 
 /// Builds the tags and open tasks of each item again, for a store from before F024 or with older
 /// tag rules (meta 'derived' lower than DERIVED).
@@ -138,6 +144,13 @@ pub(crate) fn backfill(db: &Connection) -> Result<()> {
     }
     db.execute_batch("BEGIN IMMEDIATE")?;
     let r = (|| -> Result<()> {
+        if done.is_some_and(|v| v < 3) {
+            // Before 3, open_tasks had no column kind.
+            db.execute_batch(
+                "DROP TABLE IF EXISTS open_tasks;
+                 CREATE TABLE open_tasks(item INTEGER PRIMARY KEY, kind INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID;",
+            )?;
+        }
         let texts: Vec<(i64, String)> = db
             .prepare("SELECT item, group_concat(text, '') FROM (SELECT item, text FROM chunks ORDER BY item, ord) GROUP BY item")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -322,7 +335,14 @@ impl Store {
                 root.to_string(),
             ),
             NoteFilter::Todo => (
-                "SELECT item FROM open_tasks UNION SELECT rowid FROM items WHERE state = 1 AND state_ts > 0",
+                "SELECT item FROM open_tasks WHERE kind & 1 UNION SELECT rowid FROM items WHERE state = 1 AND state_ts > 0
+                 AND rowid NOT IN (SELECT item FROM open_tasks WHERE kind & 4)",
+                "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM note)".to_string(),
+                root.to_string(),
+            ),
+            NoteFilter::AiTodo => (
+                "SELECT item FROM open_tasks WHERE kind & 2 UNION SELECT i.rowid FROM items i JOIN open_tasks o
+                 ON o.item = i.rowid WHERE i.state = 1 AND i.state_ts > 0 AND o.kind & 4",
                 "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM note)".to_string(),
                 root.to_string(),
             ),

@@ -235,8 +235,27 @@ fn heading(line: &str) -> Option<(u8, String)> {
     (!text.is_empty()).then(|| (hashes as u8, text.to_string()))
 }
 
+/// A kind of open task in a text (ADR-047): an open task line of the user.
+pub const TASK_HUMAN: u8 = 1;
+/// An open task line of an agent: its text starts with the word @ai, as in "- [ ] @ai build".
+pub const TASK_AI: u8 = 2;
+/// The text starts with the word @ai: an outline item with an open state is then an AI todo.
+pub const ITEM_AI: u8 = 4;
+
+/// True if the text starts with the word @ai (spaces before it do not count).
+pub fn starts_with_ai(text: &str) -> bool {
+    text.trim_start().strip_prefix("@ai").is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+}
+
 /// True if the text has an open task line, such as "- [ ] call", outside code blocks.
 pub fn has_open_task(text: &str) -> bool {
+    task_kinds(text) & (TASK_HUMAN | TASK_AI) != 0
+}
+
+/// The kinds of open tasks in a text, as bits: TASK_HUMAN, TASK_AI, and ITEM_AI (ADR-047).
+/// Task lines in code blocks do not count.
+pub fn task_kinds(text: &str) -> u8 {
+    let mut kinds = if starts_with_ai(text) { ITEM_AI } else { 0 };
     let mut fence = false;
     for line in text.lines() {
         if is_fence(line) {
@@ -246,21 +265,63 @@ pub fn has_open_task(text: &str) -> bool {
         if fence {
             continue;
         }
-        let mut t = line.trim_start();
-        while let Some(r) = t.strip_prefix('>') {
-            t = r.trim_start();
-        }
-        let after = if let Some(r) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
-            Some(r)
-        } else {
-            let d = t.bytes().take_while(u8::is_ascii_digit).count();
-            (d > 0 && d <= 9).then(|| t[d..].strip_prefix(". ").or_else(|| t[d..].strip_prefix(") "))).flatten()
-        };
-        if after.is_some_and(|r| r.starts_with("[ ] ") || r == "[ ]") {
-            return true;
+        if let Some(body) = open_task_body(line) {
+            kinds |= if starts_with_ai(body) { TASK_AI } else { TASK_HUMAN };
         }
     }
-    false
+    kinds
+}
+
+/// The text after the box of an open task line, such as "call" of "- [ ] call", or None.
+fn open_task_body(line: &str) -> Option<&str> {
+    let mut t = line.trim_start();
+    while let Some(r) = t.strip_prefix('>') {
+        t = r.trim_start();
+    }
+    let after = if let Some(r) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
+        Some(r)
+    } else {
+        let d = t.bytes().take_while(u8::is_ascii_digit).count();
+        (d > 0 && d <= 9).then(|| t[d..].strip_prefix(". ").or_else(|| t[d..].strip_prefix(") "))).flatten()
+    }?;
+    if after == "[ ]" { Some("") } else { after.strip_prefix("[ ] ") }
+}
+
+/// The text with "@ai " put after the box of each open task line outside code blocks that does
+/// not have it and that is not in `before`, the text before the change (ADR-047). The MCP tools
+/// mark the new tasks of an agent with it.
+pub fn mark_ai_tasks(text: &str, before: &str) -> String {
+    let old: std::collections::HashSet<&str> = before.lines().map(str::trim).collect();
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut fence = false;
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if is_fence(line) {
+            fence = !fence;
+        } else if !fence
+            && let Some(body) = open_task_body(line.trim_end_matches('\r'))
+            && !starts_with_ai(body)
+            && !old.contains(line.trim())
+        {
+            let bare = line.trim_end_matches('\r');
+            if body.is_empty() {
+                // "- [ ]" with no text.
+                out.push_str(bare);
+                out.push_str(" @ai");
+                out.push_str(&line[bare.len()..]);
+            } else {
+                let at = bare.len() - body.len();
+                out.push_str(&line[..at]);
+                out.push_str("@ai ");
+                out.push_str(&line[at..]);
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -289,6 +350,19 @@ mod tag_tests {
         assert!(has_open_task("> 1. [ ] quoted"));
         assert!(!has_open_task("- [x] done\n```\n- [ ] in code\n```"));
         assert!(!has_open_task("[ ] no list mark"));
+    }
+
+    #[test]
+    fn ai_tasks_are_apart_from_human_tasks() {
+        assert_eq!(task_kinds("x\n- [ ] call"), TASK_HUMAN);
+        assert_eq!(task_kinds("x\n- [ ] @ai build\n- [x] @ai done"), TASK_AI);
+        assert_eq!(task_kinds("x\n- [ ] @ai build\n1. [ ] mine"), TASK_AI | TASK_HUMAN);
+        assert_eq!(task_kinds("x\n- [ ] @aim high"), TASK_HUMAN);
+        assert_eq!(task_kinds("@ai rebuild the image"), ITEM_AI);
+        assert_eq!(task_kinds("```\n- [ ] @ai in code\n```"), 0);
+        let before = "T\n- [ ] old";
+        let after = "T\n- [ ] old\n- [ ] new\n  - [ ] @ai has it\n- [x] done\n```\n- [ ] code\n```\n- [ ]";
+        assert_eq!(mark_ai_tasks(after, before), "T\n- [ ] old\n- [ ] @ai new\n  - [ ] @ai has it\n- [x] done\n```\n- [ ] code\n```\n- [ ] @ai");
     }
 
     #[test]

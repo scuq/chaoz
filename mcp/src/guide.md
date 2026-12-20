@@ -91,16 +91,24 @@ first change.
   in an item counts for its note. Put the tags of a note in its tag line: the second line, with
   only tags, such as `#home #travel`. The apps show this line as badges under the title.
 - **Tasks in a text note**: `- [ ] text` and `- [x] text`.
+- **AI todos and human todos**: an open task that starts with `@ai`, such as `- [ ] @ai rebuild
+  the image`, is an AI todo: work for an agent. The apps show it in AI Todo, not in Todo. The
+  tools `create_note`, `change_text`, `add_item` and `add_items` put `@ai` on each new open task
+  by default (`for: "ai"`). Give `for: "human"` when the task is for the user, also when the user
+  asked you to write it: a shopping list, a checklist, a call to make, a todo of the user. The
+  tasks that are there do not change. To give an AI todo to the user, remove `@ai`; to take a
+  task of the user as an agent, put `@ai` at its start.
 - **Checklists**: an outline with the tag `#list`, such as the text `Groceries\n#list`, is a
   checklist. The apps show its done items under the open ones. Make each item a task: in
-  `outline`, write each line as `- [ ] text`. To tick an item, use `check_item`; do not move it.
+  `outline`, write each line as `- [ ] text`, with `for: "human"` for a list of the user. To tick an item, use `check_item`; do not move it.
 - **Done notes**: a remark on a done task, with the date and time: a line
   `done: 2026-12-12 14:03 — no IoC found`. In an outline it is a line of the item text after
   the first line (use `change_text` with `item`). In a text note it is a line under the task
   line, indented 2 spaces more than the task. The apps hide it behind a mark unless the user
   turns on Show Done Notes. When you mark a task done for a reason the user should keep, add a
   done note. Keep each done note when you change a text.
-- **Views**: Todo shows each note with an open task (a `- [ ]` line or an open task item).
+- **Views**: Todo shows each note with an open task of the user (a `- [ ]` line or an open
+  task item without `@ai`). AI Todo shows each note with an open task with `@ai`.
   Today shows the notes that changed today. Pinned and Archived are set by the user only. search does not find an archived note.
 - **Attachments**: a line `![name](att:HASH)` shows an image, `[name](att:HASH)` a file.
   `get_image` gives an image up to 8 MB. `add_image` adds a PNG, JPEG, GIF or WebP image of at

@@ -9,7 +9,7 @@
 
 const SP = 32, HASH = 35, STAR = 42, PLUS = 43, DASH = 45, DOT = 46, GT = 62, LB = 91;
 const BS = 92, RB = 93, UNDER = 95, BT = 96, LP = 40, RP = 41, TILDE = 126, X = 120, XX = 88;
-const PIPE = 124, COLON = 58, TAB = 9;
+const PIPE = 124, COLON = 58, TAB = 9, AT = 64;
 
 const isSpace = (ch) => ch === SP || ch === TAB;
 const isAlnum = (ch) => (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch > 127;
@@ -188,6 +188,10 @@ function inline(s, from, to, emit) {
       i = delimited(s, i, to, emit);
     } else if (ch === LB) {
       i = link(s, i, to, emit);
+    } else if (ch === AT && (i === 0 || isSpace(s.charCodeAt(i - 1))) && s.startsWith("@ai", i) && (i + 3 === to || isSpace(s.charCodeAt(i + 3)))) {
+      // The mark of an AI todo (ADR-047), as markdown.rs `starts_with_ai`.
+      emit(i, i + 3, "ai");
+      i += 3;
     } else if (ch === HASH && (i === 0 || isSpace(s.charCodeAt(i - 1))) && i + 1 < to && isAlnum(s.charCodeAt(i + 1))) {
       let j = i + 1;
       while (j < to && !isSpace(s.charCodeAt(j))) j++;

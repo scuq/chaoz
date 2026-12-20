@@ -53,7 +53,7 @@ pub const MEMORY_BLOCK_CHARS: usize = 4000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call index with tag ai-memory (the list at the end of these instructions gives them at connect) and read only the notes or sections that apply; write there what the next agent must know (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. To exchange code or snippets with other agents, call add_file with a zip or tar file on an AI memory note: the file is deleted after 5 days; get_file gives it back. To find notes, call index: it gives the title, the tags and the headings of each note in one call; read_note with heading gives one section. The argument note of each tool takes the id of a note or its exact title. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call index with tag ai-memory (the list at the end of these instructions gives them at connect) and read only the notes or sections that apply; write there what the next agent must know (see the guide). A new open task that you write gets @ai and shows in the AI Todo list of the user, not in Todo; for a task of the user, such as a list that the user asked for, give for: human (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. To exchange code or snippets with other agents, call add_file with a zip or tar file on an AI memory note: the file is deleted after 5 days; get_file gives it back. To find notes, call index: it gives the title, the tags and the headings of each note in one call; read_note with heading gives one section. The argument note of each tool takes the id of a note or its exact title. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -255,16 +255,16 @@ pub fn tools(rights: Rights) -> Vec<Value> {
     ];
     if rights.create {
         v.push(tool("create_note", "Makes a new note. Search first: if a note on the subject exists, change it with change_text or add_items. If a note in the connection has the same title (the tags do not count), the call makes nothing and gives the id of that note; with new: true it makes the second note all the same. The first line of the text is the title. With outline, the note is an outline: a Markdown list where each line is one item, an indent of 2 spaces or a tab is one level, \"- [ ] \" is an open task and \"- [x] \" a done task. For an outline, give only the title line and the tags as the text.",
-                    schema(json!({ "text": { "type": "string" }, "outline": { "type": "string", "description": "A Markdown list: one line is one item" }, "new": { "type": "boolean", "description": "Make the note also if a note with the same title exists" } }), &["text"]), false));
+                    schema(json!({ "text": { "type": "string" }, "outline": { "type": "string", "description": "A Markdown list: one line is one item" }, "new": { "type": "boolean", "description": "Make the note also if a note with the same title exists" }, "for": { "type": "string", "enum": ["ai", "human"], "description": "Whose new open tasks these are. Default ai: the tool puts @ai on each new open task, and the task shows in AI Todo. human only if the user asked for a task for the user." } }), &["text"]), false));
     }
     if rights.write {
         v.extend([
             tool("change_text", "Replaces the full text of a note, or of one item with item. Send the complete new text, as literal text and not built with a string replace: the text that you leave out goes. Keep each ![name](att:HASH) line of an attachment. Keep the one [[_TOC_]] line; the tool removes a second one and refuses a text that holds the note twice.",
-                 schema(json!({ "note": note, "item": id, "text": { "type": "string" } }), &["note", "text"]), false),
+                 schema(json!({ "note": note, "item": id, "text": { "type": "string" }, "for": { "type": "string", "enum": ["ai", "human"], "description": "Whose new open tasks these are. Default ai: the tool puts @ai on each new open task, and the task shows in AI Todo. human only if the user asked for a task for the user." } }), &["note", "text"]), false),
             tool("add_item", "Adds one item to the outline of a note: below a parent (the note by default), at the end or after an item. With task, the item is an open task. The text can have more than one line. For many items, use add_items.",
-                 schema(json!({ "note": note, "parent": id, "after": id, "text": { "type": "string" }, "task": { "type": "boolean" } }), &["note", "text"]), false),
+                 schema(json!({ "note": note, "parent": id, "after": id, "text": { "type": "string" }, "task": { "type": "boolean" }, "for": { "type": "string", "enum": ["ai", "human"], "description": "Whose new open tasks these are. Default ai: the tool puts @ai on each new open task, and the task shows in AI Todo. human only if the user asked for a task for the user." } }), &["note", "text"]), false),
             tool("add_items", "Adds many items to the outline of a note in one change: below a parent (the note by default), at the end or after an item. The outline is a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, \"- [ ] \" is an open task and \"- [x] \" a done task.",
-                 schema(json!({ "note": note, "parent": id, "after": id, "outline": { "type": "string" } }), &["note", "outline"]), false),
+                 schema(json!({ "note": note, "parent": id, "after": id, "outline": { "type": "string" }, "for": { "type": "string", "enum": ["ai", "human"], "description": "Whose new open tasks these are. Default ai: the tool puts @ai on each new open task, and the task shows in AI Todo. human only if the user asked for a task for the user." } }), &["note", "outline"]), false),
             tool("move_item", "Moves an item with its items in the same note: below a parent (the note by default), at the end or after an item.",
                  schema(json!({ "note": note, "item": id, "parent": id, "after": id }), &["note", "item"]), false),
             tool("check_item", "Marks a task item done, or open again. A plain item becomes a task. To keep why the task is done, add a done note to the item text with change_text: a line \"done: YYYY-MM-DD HH:MM — remark\" (see the guide).",
@@ -304,6 +304,31 @@ fn limit(args: &Value, default: usize, max: usize) -> usize {
 }
 
 /// The item belongs to the note: the note itself or an item below it.
+/// True if the new open tasks of the call are tasks of the agent: the argument for is not
+/// "human" (ADR-047).
+fn for_ai(args: &Value) -> Result<bool> {
+    match args.get("for").and_then(Value::as_str) {
+        None | Some("ai") => Ok(true),
+        Some("human") => Ok(false),
+        Some(_) => Err(Error::Invalid("for is ai or human".into())),
+    }
+}
+
+/// The text of an item of a task of the agent: with "@ai " at the start (ADR-047).
+fn ai_text(text: &str) -> String {
+    if chaoz_core::markdown::starts_with_ai(text) { text.to_string() } else { format!("@ai {text}") }
+}
+
+/// The lines of an outline with "@ai " on each open task if `ai`.
+fn ai_lines(mut lines: Vec<OutlineLine>, ai: bool) -> Vec<OutlineLine> {
+    if ai {
+        for l in lines.iter_mut().filter(|l| l.state == State::Open) {
+            l.text = ai_text(&l.text);
+        }
+    }
+    lines
+}
+
 fn in_note(s: &Store, note: ItemId, item: ItemId) -> Result<()> {
     if item == note || s.note_of(item)? == Some(note) {
         Ok(())
@@ -910,11 +935,13 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
         }
         "guide" => Ok(json!({ "content": [{ "type": "text", "text": GUIDE }], "isError": false })),
         "create_note" if rights.create => {
+            let ai = for_ai(args)?;
             let lines = match args.get("outline").and_then(Value::as_str) {
-                Some(o) => outline_lines(o)?,
+                Some(o) => ai_lines(outline_lines(o)?, ai),
                 None => Vec::new(),
             };
             let text = &tidy_text(arg_text(args, "text")?)?;
+            let text = &if ai { chaoz_core::markdown::mark_ai_tasks(text, "") } else { text.clone() };
             if !args.get("new").and_then(Value::as_bool).unwrap_or(false)
                 && let Some((id, t)) = same_title(backend, text)
             {
@@ -945,6 +972,8 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
             in_note(s, note, item)?;
             let text = arg_text(args, "text")?;
             let text = if item == note { tidy_text(text)? } else { text.to_string() };
+            // The new open task lines of the agent get @ai; the lines that were there stay.
+            let text = if for_ai(args)? { chaoz_core::markdown::mark_ai_tasks(&text, &s.get(item)?.text) } else { text };
             s.save_text(item, TextChange::Replace(&text))?;
             Ok(json!({ "changed": item.to_string() }))
         }
@@ -953,14 +982,18 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
                 (_, Some(after)) => Position::After(after),
                 (parent, None) => Position::LastIn(parent),
             };
-            let id = s.create(pos, arg_text(args, "text")?)?;
-            if args.get("task").and_then(Value::as_bool) == Some(true) {
+            let task = args.get("task").and_then(Value::as_bool) == Some(true);
+            let ai = for_ai(args)?;
+            let text = arg_text(args, "text")?;
+            let text = if task && ai { ai_text(text) } else { text.to_string() };
+            let id = s.create(pos, &text)?;
+            if task {
                 s.set_state(id, State::Open)?;
             }
             Ok(json!({ "id": id.to_string() }))
         }
         "add_items" => {
-            let lines = outline_lines(arg_text(args, "outline")?)?;
+            let lines = ai_lines(outline_lines(arg_text(args, "outline")?)?, for_ai(args)?);
             if lines.is_empty() {
                 return Err(Error::Invalid("the outline has no lines".into()));
             }

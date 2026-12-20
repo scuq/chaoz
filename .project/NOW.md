@@ -1,9 +1,8 @@
 # Now
 
 Focus:
-- F105 AI todos: a task with @ai is in AI Todo, not in Todo
+- F106
 
 Next:
-- F106
 
 Blockers:

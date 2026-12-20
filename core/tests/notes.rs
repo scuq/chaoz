@@ -100,6 +100,52 @@ fn an_old_store_gets_its_tags_at_open() {
     assert_eq!(s.notes(&Todo, 10).unwrap(), [n]);
 }
 
+/// F105: a task that starts with @ai is in AI Todo and not in Todo, in a text and as an item of
+/// an outline (ADR-047).
+#[test]
+fn ai_todos_are_apart_from_the_todos_of_the_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let mine = s.create(LastIn(ItemId::ROOT), "Mine\n- [ ] call Anna").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let agent = s.create(LastIn(ItemId::ROOT), "Agent\n- [ ] @ai rebuild the image").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let both = s.create(LastIn(ItemId::ROOT), "Both\n- [ ] @ai test\n- [ ] review").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let outline = s.create(LastIn(ItemId::ROOT), "Outline").unwrap();
+    let item = s.create(LastIn(outline), "@ai deploy").unwrap();
+    s.set_state(item, State::Open).unwrap();
+    assert_eq!(s.notes(&Todo, 10).unwrap(), [both, mine]);
+    assert_eq!(s.notes(&AiTodo, 10).unwrap(), [outline, both, agent]);
+    // The user takes the item: without @ai it is a todo of the user.
+    s.save_text(item, TextChange::Replace("deploy")).unwrap();
+    assert_eq!(s.notes(&Todo, 10).unwrap(), [outline, both, mine]);
+    assert_eq!(s.notes(&AiTodo, 10).unwrap(), [both, agent]);
+    s.save_text(agent, TextChange::Replace("Agent\n- [x] @ai rebuild the image")).unwrap();
+    assert_eq!(s.notes(&AiTodo, 10).unwrap(), [both]);
+}
+
+/// F105: a store from before ADR-047 gets the column kind of open_tasks and its AI todos at open.
+#[test]
+fn a_store_from_before_ai_todos_gets_them_at_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.db");
+    let mut s = Store::open(&path).unwrap();
+    let n = s.create(LastIn(ItemId::ROOT), "Agent\n- [ ] @ai build").unwrap();
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(
+        "DROP TABLE open_tasks; CREATE TABLE open_tasks(item INTEGER PRIMARY KEY) WITHOUT ROWID;
+         UPDATE meta SET value=2 WHERE key='derived';",
+    )
+    .unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.notes(&AiTodo, 10).unwrap(), [n]);
+    assert!(s.notes(&Todo, 10).unwrap().is_empty());
+}
+
 /// F104: a store with tags of the old rules (meta 'derived' = 1) derives them again at open, so
 /// a colour code such as #E05252 is no longer a tag (ADR-046).
 #[test]

@@ -6,6 +6,8 @@
     ["all", "All Notes", "M4 5h16v14H4zM7 10h10M7 14h6"],
     ["untagged", "Untagged", "M4 12V5h7l9 9-7 7zM8 9h.01M4 4l16 16"],
     ["todo", "Todo", "M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5"],
+    // The open tasks of the agents: tasks that start with @ai (ADR-047).
+    ["aitodo", "AI Todo", "M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5M19 2l.8 1.7L21.5 4.5l-1.7.8L19 7l-.8-1.7-1.7-.8 1.7-.8z"],
     ["today", "Today", "M4 6h16v13H4zM4 10h16M8 4v3M16 4v3"],
     ["pinned", "Pinned", "M9 4h6l-1 6 3 3H7l3-3zM12 13v7"],
     ["shared", "Shared", "M9 11a3 3 0 100-6 3 3 0 000 6zM3 19c0-3 3-5 6-5s6 2 6 5M17 11a2.5 2.5 0 100-5M21 19c0-2.500-1.500-4-4-4.500"],

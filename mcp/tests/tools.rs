@@ -3,6 +3,7 @@
 use chaoz_core::{ItemId, Position, State, Store};
 use chaoz_mcp::{Backend, LocalBackend, Rights, handle};
 use serde_json::{Value, json};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
 fn rpc(b: &dyn Backend, id: u64, method: &str, params: Value) -> Value {
@@ -135,7 +136,7 @@ fn an_agent_makes_an_outline_in_one_call() {
         .iter()
         .map(|i| (i["depth"].as_u64().unwrap(), i["text"].as_str().unwrap().to_string(), i["state"].as_str().unwrap().to_string()))
         .collect();
-    let want = [(1, "Content", "none"), (2, "About page", "done"), (2, "Photos", "open"), (1, "Design", "none"), (2, "Colors", "none")];
+    let want = [(1, "Content", "none"), (2, "About page", "done"), (2, "@ai Photos", "open"), (1, "Design", "none"), (2, "Colors", "none")];
     assert_eq!(items, want.map(|(d, t, s)| (d, t.to_string(), s.to_string())));
 
     // Many items below an item, in one version.
@@ -146,7 +147,7 @@ fn an_agent_makes_an_outline_in_one_call() {
     assert!(after <= before + 2, "one change: {before} -> {after}");
     let s = store.lock().unwrap();
     let below: Vec<String> = s.children(item).unwrap().iter().map(|c| s.get(*c).unwrap().text).collect();
-    assert_eq!(below, ["seat", "ticket"]);
+    assert_eq!(below, ["seat", "@ai ticket"]);
     drop(s);
 
     // After an item: the new items go between.
@@ -522,6 +523,35 @@ fn a_tool_takes_the_title_of_a_note() {
 }
 
 /// F102: initialize lists the AI memory notes, each title on one line, marked as data.
+/// F105: the new open tasks of an agent get @ai, and with for: human they stay tasks of the user
+/// (ADR-047).
+#[test]
+fn the_new_tasks_of_an_agent_are_ai_todos() {
+    let (_dir, store, note, item) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let n = note.to_string();
+    let a = tool(&b, "add_item", json!({ "note": n, "text": "pack", "task": true }))["structuredContent"]["id"].as_str().unwrap().to_string();
+    let h = tool(&b, "add_item", json!({ "note": n, "text": "buy socks", "task": true, "for": "human" }))["structuredContent"]["id"].as_str().unwrap().to_string();
+    let p = tool(&b, "add_item", json!({ "note": n, "text": "plain" }))["structuredContent"]["id"].as_str().unwrap().to_string();
+    let ids = tool(&b, "add_items", json!({ "note": n, "outline": "- [ ] test\n- [x] built\n- note" }))["structuredContent"]["ids"].clone();
+    tool(&b, "change_text", json!({ "note": n, "text": "Trip #travel\n\n- [ ] old\n- [ ] @ai has it" }));
+    tool(&b, "change_text", json!({ "note": n, "text": "Trip #travel\n\n- [ ] old\n- [ ] @ai has it\n- [ ] new" }));
+    assert_eq!(tool(&b, "add_item", json!({ "note": n, "text": "x", "for": "robot" }))["isError"], true);
+    let made = tool(&b, "create_note", json!({ "text": "Shopping\n- [ ] milk", "for": "human" }))["structuredContent"]["id"].as_str().unwrap().to_string();
+    let s = store.lock().unwrap();
+    let text = |id: &str| s.get(ItemId::from_str(id).unwrap()).unwrap().text;
+    assert_eq!(text(&a), "@ai pack");
+    assert_eq!(text(&h), "buy socks");
+    assert_eq!(text(&p), "plain");
+    let texts: Vec<String> = ids.as_array().unwrap().iter().map(|v| text(v.as_str().unwrap())).collect();
+    assert_eq!(texts, ["@ai test", "built", "note"]);
+    // The first change_text marks the two new lines; the second only the line that is new.
+    assert_eq!(s.get(note).unwrap().text, "Trip #travel\n\n- [ ] @ai old\n- [ ] @ai has it\n- [ ] @ai new");
+    assert_eq!(text(&made), "Shopping\n- [ ] milk");
+    assert_eq!(s.get(item).unwrap().text, "book the train", "a task of the user stays");
+    drop(s);
+}
+
 #[test]
 fn initialize_lists_the_ai_memory_notes() {
     let (_dir, store, _note, _) = setup();

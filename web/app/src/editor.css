@@ -195,6 +195,8 @@
 .cz-formatbar-levels .heading2 { font-size: 1.1em; font-weight: 700; }
 .cz-formatbar-levels .heading3 { font-weight: 700; }
 .cz-tag { color: var(--blood-red); background: var(--editor-pill); border-radius: 0.6em; padding: 0.05em 0.35em; }
+/* The mark @ai of an AI todo (ADR-047). */
+.cz-ai { background: var(--editor-pill); border-radius: 0.6em; padding: 0.05em 0.35em; font-size: 0.85em; opacity: 0.85; }
 .cz-syntax { color: var(--editor-syntax); font-weight: 400; }
 
 /* A code block is a box (F067). With hidden Markdown and no cursor in it, the fences show

@@ -138,9 +138,12 @@ for (const name of names) {
     await page.locator(".sidebar button", { hasText: "travel" }).click();
     await page.waitForFunction(() => document.querySelectorAll(".list li").length === 1);
     assert.deepEqual(await titles(page), ["Trip to Lisbon"]);
-    await page.locator(".sidebar button", { hasText: "Todo" }).click();
+    await page.locator(".sidebar button", { hasText: /^\s*Todo\s*$/ }).click();
     await page.waitForFunction(() => document.querySelectorAll(".list li").length === 2);
     assert.deepEqual(await titles(page), ["Trip to Lisbon", "Groceries"]);
+    // No note has a task with @ai (ADR-047).
+    await page.locator(".sidebar button", { hasText: "AI Todo" }).click();
+    await page.waitForSelector(".list .none");
     await page.locator(".sidebar button", { hasText: "Trash" }).click();
     await page.waitForSelector(".list .none");
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();

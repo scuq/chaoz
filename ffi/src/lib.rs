@@ -154,8 +154,10 @@ pub enum NoteFilter {
     /// The notes that are not archived.
     All,
     Untagged,
-    /// Notes with an open task item or a "- [ ]" line.
+    /// Notes with an open task of the user: a task item or a "- [ ]" line without @ai.
     Todo,
+    /// Notes with an open task of an agent, which starts with @ai (ADR-047).
+    AiTodo,
     /// Notes changed at or after this wall time in milliseconds.
     ChangedSince { ms: u64 },
     Pinned,
@@ -175,6 +177,7 @@ impl From<NoteFilter> for core::NoteFilter {
             NoteFilter::All => core::NoteFilter::All,
             NoteFilter::Untagged => core::NoteFilter::Untagged,
             NoteFilter::Todo => core::NoteFilter::Todo,
+            NoteFilter::AiTodo => core::NoteFilter::AiTodo,
             NoteFilter::ChangedSince { ms } => core::NoteFilter::ChangedSince(ms),
             NoteFilter::Pinned => core::NoteFilter::Pinned,
             NoteFilter::Archived => core::NoteFilter::Archived,
