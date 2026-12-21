@@ -6,6 +6,7 @@
   import { readModeOn, setReadModeOn } from "./lib/readmode.js";
   import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
   import { backupAll } from "./lib/export.js";
+  import { allowed as remindersAllowed, allow as allowReminders } from "./lib/reminders.js";
   import { scopeText, rightsText, endpointSpec, endpointForm, callLine, endOfDay } from "./lib/endpoints.js";
 
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
@@ -16,6 +17,8 @@
   let dialog = $state(null);
 
   const set = (change) => onchange({ ...settings, ...change });
+  // Reminders of tasks (F106): the browser asks the user once.
+  let reminders = $state(remindersAllowed() ? "granted" : typeof Notification === "undefined" ? "denied" : Notification.permission);
 
   // ---------- AI endpoints ----------
   const SCOPES = [
@@ -207,6 +210,20 @@
       <span class="label">Format bar</span>
       <label class="check"><input type="checkbox" checked={bar} onchange={(e) => setFormatBarShown(e.currentTarget.checked)} /> Show the bar of the common commands under a note</label>
       <span></span>
+    </div>
+  </section>
+
+  <h3>Reminders</h3>
+  <section aria-label="Reminders">
+    <div class="row">
+      {#if reminders === "granted"}
+        <span class="hint">On. A task with a date, such as - [ ] call Anna @2026-12-22 14:30, shows a notification at that time while chaoz is open in a tab.</span>
+      {:else if reminders === "denied"}
+        <span class="hint">The browser blocks the notifications of this page. Allow them in the settings of the browser.</span>
+      {:else}
+        <button onclick={async () => (reminders = await allowReminders())}>Allow Notifications</button>
+        <span class="hint">A task with a date, such as - [ ] call Anna @2026-12-22 14:30, shows a notification at that time while chaoz is open in a tab.</span>
+      {/if}
     </div>
   </section>
 

@@ -98,6 +98,10 @@ first change.
   asked you to write it: a shopping list, a checklist, a call to make, a todo of the user. The
   tasks that are there do not change. To give an AI todo to the user, remove `@ai`; to take a
   task of the user as an agent, put `@ai` at its start.
+- **Reminders**: a date on an open task reminds the user at that local time: `- [ ] call Anna
+  @2026-12-22 14:30`, or `@2026-12-22` for 09:00. The Mac app and an open web client show a
+  notification. A done task does not remind. On an item of an outline, put the date in the item
+  text. Set a reminder only when the user asks for one.
 - **Checklists**: an outline with the tag `#list`, such as the text `Groceries\n#list`, is a
   checklist. The apps show its done items under the open ones. Make each item a task: in
   `outline`, write each line as `- [ ] text`, with `for: "human"` for a list of the user. To tick an item, use `check_item`; do not move it.

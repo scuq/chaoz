@@ -287,6 +287,86 @@ fn open_task_body(line: &str) -> Option<&str> {
     if after == "[ ]" { Some("") } else { after.strip_prefix("[ ] ") }
 }
 
+/// The reminder of a task (ADR-047): the time as "YYYY-MM-DD HH:MM" in local time, and the text of
+/// the task without the mark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskReminder {
+    /// True for a task line "- [ ] ..." in the text; false for the first line of an outline item,
+    /// which reminds only while the item is an open task.
+    pub line: bool,
+    pub at: String,
+    pub text: String,
+}
+
+/// The first reminder mark in `s`: "@YYYY-MM-DD", "@YYYY-MM-DD HH:MM" or "@YYYY-MM-DDTHH:MM", at
+/// the start or after a space, and then the end or a space. Gives the range of the mark and the
+/// time; with no time, 09:00.
+pub fn find_reminder(s: &str) -> Option<(usize, usize, String)> {
+    let b = s.as_bytes();
+    let digits = |from: usize, n: usize| b.len() >= from + n && b[from..from + n].iter().all(u8::is_ascii_digit);
+    let num = |from: usize, n: usize| s[from..from + n].parse::<u32>().unwrap_or(0);
+    let mut i = 0;
+    while let Some(k) = s[i..].find('@') {
+        let at = i + k;
+        i = at + 1;
+        if at > 0 && !b[at - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let d = at + 1;
+        if !(digits(d, 4) && b.get(d + 4) == Some(&b'-') && digits(d + 5, 2) && b.get(d + 7) == Some(&b'-') && digits(d + 8, 2)) {
+            continue;
+        }
+        let (month, day) = (num(d + 5, 2), num(d + 8, 2));
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+            continue;
+        }
+        let mut end = d + 10;
+        let mut time = "09:00".to_string();
+        let t = end + 1;
+        if matches!(b.get(end), Some(b' ' | b'T')) && digits(t, 2) && b.get(t + 2) == Some(&b':') && digits(t + 3, 2) && num(t, 2) < 24 && num(t + 3, 2) < 60 {
+            time = s[t..t + 5].to_string();
+            end = t + 5;
+        }
+        if end < b.len() && !b[end].is_ascii_whitespace() {
+            continue;
+        }
+        return Some((at, end, format!("{} {time}", &s[d..d + 10])));
+    }
+    None
+}
+
+/// The text without the reminder mark, with the spaces around it made one.
+fn without_reminder(s: &str, from: usize, to: usize) -> String {
+    format!("{} {}", s[..from].trim_end(), s[to..].trim_start()).trim().to_string()
+}
+
+/// The reminders of a text (ADR-047): one for each open task line with a mark @DATE outside code
+/// blocks, and one for the first line of the text if it has a mark and is no task line, for an
+/// outline item. A done task has none.
+pub fn reminders(text: &str) -> Vec<TaskReminder> {
+    let mut out = Vec::new();
+    if let Some(first) = text.lines().next()
+        && open_task_body(first).is_none()
+        && let Some((a, b, at)) = find_reminder(first)
+    {
+        out.push(TaskReminder { line: false, at, text: without_reminder(first, a, b) });
+    }
+    let mut fence = false;
+    for line in text.lines() {
+        if is_fence(line) {
+            fence = !fence;
+            continue;
+        }
+        if !fence
+            && let Some(body) = open_task_body(line)
+            && let Some((a, b, at)) = find_reminder(body)
+        {
+            out.push(TaskReminder { line: true, at, text: without_reminder(body, a, b) });
+        }
+    }
+    out
+}
+
 /// The text with "@ai " put after the box of each open task line outside code blocks that does
 /// not have it and that is not in `before`, the text before the change (ADR-047). The MCP tools
 /// mark the new tasks of an agent with it.
@@ -350,6 +430,18 @@ mod tag_tests {
         assert!(has_open_task("> 1. [ ] quoted"));
         assert!(!has_open_task("- [x] done\n```\n- [ ] in code\n```"));
         assert!(!has_open_task("[ ] no list mark"));
+    }
+
+    #[test]
+    fn reminders_are_found_on_open_tasks() {
+        let r = |line, at: &str, text: &str| TaskReminder { line, at: at.into(), text: text.into() };
+        assert_eq!(
+            reminders("T\n- [ ] call Anna @2026-12-22 14:30\n- [ ] @ai build @2026-12-23\n- [x] done @2026-12-24\n```\n- [ ] @2026-12-25\n```"),
+            [r(true, "2026-12-22 14:30", "call Anna"), r(true, "2026-12-23 09:00", "@ai build")]
+        );
+        assert_eq!(reminders("deploy @2026-12-22T08:05 now"), [r(false, "2026-12-22 08:05", "deploy now")]);
+        assert!(reminders("- [ ] a@2026-12-22 b @2026-13-01 c @2026-12-22x @2026-12-2").is_empty());
+        assert_eq!(find_reminder("x @2026-12-22 25:00"), Some((2, 13, "2026-12-22 09:00".into())));
     }
 
     #[test]

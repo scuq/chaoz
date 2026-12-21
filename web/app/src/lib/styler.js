@@ -188,6 +188,11 @@ function inline(s, from, to, emit) {
       i = delimited(s, i, to, emit);
     } else if (ch === LB) {
       i = link(s, i, to, emit);
+    } else if (ch === AT && (i === 0 || isSpace(s.charCodeAt(i - 1))) && reminderAt(s, i, to) > i) {
+      // A reminder @YYYY-MM-DD [HH:MM] of a task (F106), as markdown.rs `find_reminder`.
+      const j = reminderAt(s, i, to);
+      emit(i, j, "due");
+      i = j;
     } else if (ch === AT && (i === 0 || isSpace(s.charCodeAt(i - 1))) && s.startsWith("@ai", i) && (i + 3 === to || isSpace(s.charCodeAt(i + 3)))) {
       // The mark of an AI todo (ADR-047), as markdown.rs `starts_with_ai`.
       emit(i, i + 3, "ai");
@@ -202,6 +207,18 @@ function inline(s, from, to, emit) {
       i += 1;
     }
   }
+}
+
+const REMINDER = /^@(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/;
+
+/// The end of a reminder mark at `i`, or -1: the month 1 to 12, the day 1 to 31, a time below
+/// 24:00 or none, and then a space or the end. A bad time is not part of the mark.
+function reminderAt(s, i, to) {
+  const m = REMINDER.exec(s.slice(i, Math.min(to, i + 17)));
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return -1;
+  let end = i + 11;
+  if (m[4] !== undefined && +m[4] < 24 && +m[5] < 60) end = i + 17;
+  return end === to || isSpace(s.charCodeAt(end)) ? end : -1;
 }
 
 /// A code span: a run of backticks up to a run of the same length.

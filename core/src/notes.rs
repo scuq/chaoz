@@ -76,6 +76,18 @@ pub enum NoteFilter {
     Memory,
 }
 
+/// A reminder of an open task (ADR-047).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    pub note: ItemId,
+    /// The item with the task: the note for a task line of a text note.
+    pub item: ItemId,
+    /// "YYYY-MM-DD HH:MM" in local time.
+    pub at: String,
+    /// The text of the task without the box and the mark.
+    pub text: String,
+}
+
 /// The tag of an AI memory note (ADR-044).
 pub const MEMORY_TAG: &str = "ai-memory";
 
@@ -90,6 +102,11 @@ CREATE TABLE IF NOT EXISTS tags(tag TEXT NOT NULL COLLATE NOCASE, item INTEGER N
 CREATE INDEX IF NOT EXISTS tags_item ON tags(item);
 -- kind: the bits markdown::TASK_HUMAN, TASK_AI and ITEM_AI of the text of the item (ADR-047).
 CREATE TABLE IF NOT EXISTS open_tasks(item INTEGER PRIMARY KEY, kind INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID;
+-- The reminders of the open tasks of an item (ADR-047): at is 'YYYY-MM-DD HH:MM' in local time;
+-- line 1 for a task line of the text, 0 for the item itself while it is an open task.
+CREATE TABLE IF NOT EXISTS reminders(item INTEGER NOT NULL, at TEXT NOT NULL, line INTEGER NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS reminders_item ON reminders(item);
+CREATE INDEX IF NOT EXISTS reminders_at ON reminders(at);
 ";
 
 /// The note of each item of `items` (a query of rowids), as the CTE `note(id)`.
@@ -121,6 +138,11 @@ pub(crate) fn derive(db: &Connection, rowid: i64, text: &str) -> Result<()> {
     for t in markdown::tags(text) {
         ins.execute(params![t, rowid])?;
     }
+    db.prepare_cached("DELETE FROM reminders WHERE item=?1")?.execute([rowid])?;
+    let mut rem = db.prepare_cached("INSERT INTO reminders(item, at, line, text) VALUES(?1, ?2, ?3, ?4)")?;
+    for r in markdown::reminders(text) {
+        rem.execute(params![rowid, r.at, r.line, r.text])?;
+    }
     let kinds = markdown::task_kinds(text);
     if kinds != 0 {
         db.prepare_cached("INSERT OR REPLACE INTO open_tasks(item, kind) VALUES(?1, ?2)")?.execute(params![rowid, kinds])?;
@@ -132,8 +154,8 @@ pub(crate) fn derive(db: &Connection, rowid: i64, text: &str) -> Result<()> {
 
 /// The version of the rules for tags and open tasks. A store with a lower meta value 'derived'
 /// derives them again at open: 1 = F024, 2 = colour codes are not tags (ADR-046), 3 = the kind of
-/// each open task (ADR-047).
-pub(crate) const DERIVED: i64 = 3;
+/// each open task, 4 = reminders (ADR-047).
+pub(crate) const DERIVED: i64 = 4;
 
 /// Builds the tags and open tasks of each item again, for a store from before F024 or with older
 /// tag rules (meta 'derived' lower than DERIVED).
@@ -372,6 +394,29 @@ impl Store {
             _ => st.query_map(params![limit], |r| r.get(0))?.collect::<rusqlite::Result<Vec<ItemId>>>(),
         };
         Ok(rows?)
+    }
+
+    /// The reminders of the open tasks of the notes that are not in the trash, the earliest
+    /// first (ADR-047). The time is "YYYY-MM-DD HH:MM" in local time: the client turns it into a
+    /// date.
+    pub fn reminders(&self) -> Result<Vec<Reminder>> {
+        let rows: Vec<(ItemId, String, String)> = self
+            .db
+            .prepare_cached(
+                "SELECT i.id, r.at, r.text FROM reminders r JOIN items i ON i.rowid = r.item
+                 WHERE r.line = 1 OR (i.state = 1 AND i.state_ts > 0) ORDER BY r.at, i.id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (item, at, text) in rows {
+            if let Some(note) = self.note_of(item)?
+                && note != ItemId::TRASH
+            {
+                out.push(Reminder { note, item, at, text });
+            }
+        }
+        Ok(out)
     }
 
     /// True if the note is an AI memory note: it or an item below it has the tag `ai-memory`.

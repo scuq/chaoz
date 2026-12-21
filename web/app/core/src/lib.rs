@@ -262,6 +262,24 @@ pub fn tags() -> Result<Array, JsValue> {
     })
 }
 
+/// The reminders of the open tasks, the earliest first (ADR-047): an array of [note, item, at,
+/// text], with at as "YYYY-MM-DD HH:MM" in local time.
+#[wasm_bindgen]
+pub fn reminders() -> Result<Array, JsValue> {
+    with_store(|s| {
+        let out = Array::new();
+        for r in s.reminders()? {
+            let row = Array::new();
+            row.push(&r.note.to_string().into());
+            row.push(&r.item.to_string().into());
+            row.push(&r.at.into());
+            row.push(&r.text.into());
+            out.push(&row);
+        }
+        Ok(out)
+    })
+}
+
 /// The text of an item.
 #[wasm_bindgen]
 pub fn text(item: &str) -> Result<String, JsValue> {

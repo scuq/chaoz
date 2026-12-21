@@ -1,0 +1,130 @@
+import AppKit
+import ChaozCore
+import UserNotifications
+
+/// The plan of the reminders of the tasks (F106, ADR-047), with no system call, so that the tests
+/// can check it. A reminder has an id from its note, its time, and its text.
+struct ReminderPlan: Equatable {
+    struct Entry: Equatable {
+        let id: String
+        let note: String
+        let date: Date
+        let text: String
+        let at: String
+    }
+
+    /// macOS keeps at most 64 pending notifications of an app.
+    static let maxPending = 60
+    /// At most this many missed reminders show at once.
+    static let maxMissed = 5
+    /// A missed reminder older than this does not show.
+    static let missedWindow: TimeInterval = 7 * 86400
+
+    /// The reminders to schedule, the earliest first.
+    var schedule: [Entry] = []
+    /// The reminders that are due and were never scheduled: they show now.
+    var now: [Entry] = []
+    /// The ids that are scheduled or shown, for the next plan.
+    var known: Set<String> = []
+
+    /// The local time of "YYYY-MM-DD HH:MM".
+    static func date(_ at: String, calendar: Calendar = .current) -> Date? {
+        let p = at.split(whereSeparator: { $0 == "-" || $0 == " " || $0 == ":" }).compactMap { Int($0) }
+        guard p.count == 5 else { return nil }
+        return calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: p[3], minute: p[4]))
+    }
+
+    static func entries(_ rows: [Reminder], calendar: Calendar = .current) -> [Entry] {
+        rows.compactMap { r in
+            date(r.at, calendar: calendar).map { Entry(id: "chaoz.reminder|\(r.note)|\(r.at)|\(r.text)", note: r.note, date: $0, text: r.text, at: r.at) }
+        }
+    }
+
+    /// `known` nil: the first start of the app; the reminders of the past do not show.
+    static func make(_ entries: [Entry], known: Set<String>?, now: Date) -> ReminderPlan {
+        var plan = ReminderPlan()
+        let past = entries.filter { $0.date <= now }
+        let future = entries.filter { $0.date > now }
+        if let known {
+            plan.now = Array(past.filter { !known.contains($0.id) && now.timeIntervalSince($0.date) < missedWindow }.suffix(maxMissed))
+        }
+        plan.schedule = Array(future.prefix(maxPending))
+        plan.known = Set(past.map(\.id)).union(plan.schedule.map(\.id))
+        return plan
+    }
+}
+
+/// Shows the reminders of the tasks as notifications of macOS. A scheduled notification shows
+/// also when the app does not run; a reminder that came by sync while the app did not run shows
+/// at the next start. A click opens the note.
+@MainActor
+final class Reminders: NSObject, UNUserNotificationCenterDelegate {
+    private static let knownKey = "chaoz.reminders.known"
+    private var last: [ReminderPlan.Entry]?
+    /// No notification before start: the snapshot mode and the benchmarks never start it.
+    private var started = false
+    var onOpen: ((String) -> Void)?
+
+    /// Notifications need an app bundle: `swift run` and the tests have none.
+    private var center: UNUserNotificationCenter? {
+        Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
+    }
+
+    func start() {
+        guard let center else { return }
+        started = true
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// Plans the notifications again if the reminders changed.
+    func update(_ store: ChaozStore) {
+        guard started, let center, let rows = try? store.reminders() else { return }
+        let entries = ReminderPlan.entries(rows)
+        guard entries != last else { return }
+        last = entries
+        let d = UserDefaults.standard
+        let known = (d.array(forKey: Self.knownKey) as? [String]).map(Set.init)
+        let plan = ReminderPlan.make(entries, known: known, now: Date())
+        d.set(Array(plan.known), forKey: Self.knownKey)
+        let wanted = Set(plan.schedule.map(\.id))
+        center.getPendingNotificationRequests { pending in
+            let mine = pending.map(\.identifier).filter { $0.hasPrefix("chaoz.reminder|") }
+            let gone = mine.filter { !wanted.contains($0) }
+            if !gone.isEmpty { center.removePendingNotificationRequests(withIdentifiers: gone) }
+            let have = Set(mine)
+            for e in plan.schedule where !have.contains(e.id) {
+                let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: e.date)
+                center.add(Self.request(e, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+            }
+            for e in plan.now {
+                center.add(Self.request(e, trigger: nil))
+            }
+        }
+    }
+
+    private nonisolated static func request(_ e: ReminderPlan.Entry, trigger: UNNotificationTrigger?) -> UNNotificationRequest {
+        let c = UNMutableNotificationContent()
+        c.title = e.text.isEmpty ? "Reminder" : e.text
+        c.body = e.at
+        c.sound = .default
+        c.userInfo = ["note": e.note]
+        return UNNotificationRequest(identifier: e.id, content: c, trigger: trigger)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .list])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let note = response.notification.request.content.userInfo["note"] as? String
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let note { self.onOpen?(note) }
+            }
+        }
+        completionHandler()
+    }
+}

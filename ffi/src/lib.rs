@@ -189,6 +189,17 @@ impl From<NoteFilter> for core::NoteFilter {
     }
 }
 
+/// A reminder of an open task (ADR-047).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Reminder {
+    pub note: String,
+    /// The item with the task: the note for a task line of a text note.
+    pub item: String,
+    /// "YYYY-MM-DD HH:MM" in local time.
+    pub at: String,
+    pub text: String,
+}
+
 /// A tag of the notes and the number of notes with it.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct TagCount {
@@ -626,6 +637,16 @@ impl ChaozStore {
     /// The notes of a filter of the sidebar: pinned notes first, then the newest change first.
     pub fn notes(&self, filter: NoteFilter, limit: u32) -> Result<Vec<String>> {
         Ok(self.lock().notes(&filter.into(), limit as usize)?.into_iter().map(|i| i.to_string()).collect())
+    }
+
+    /// The reminders of the open tasks of the notes that are not in the trash, the earliest first.
+    pub fn reminders(&self) -> Result<Vec<Reminder>> {
+        Ok(self
+            .lock()
+            .reminders()?
+            .into_iter()
+            .map(|r| Reminder { note: r.note.to_string(), item: r.item.to_string(), at: r.at, text: r.text })
+            .collect())
     }
 
     /// The tags of the notes that are not archived or in the trash, sorted by name.

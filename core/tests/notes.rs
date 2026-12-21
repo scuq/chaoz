@@ -126,6 +126,32 @@ fn ai_todos_are_apart_from_the_todos_of_the_user() {
     assert_eq!(s.notes(&AiTodo, 10).unwrap(), [both]);
 }
 
+/// F106: the reminders of open tasks, in a text and on an outline item; a done task, a task in
+/// the trash, and a plain item with a date have none (ADR-047).
+#[test]
+fn open_tasks_give_their_reminders() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(dir.path().join("s.db")).unwrap();
+    let text = s.create(LastIn(ItemId::ROOT), "Calls\n- [ ] call Anna @2026-12-22 14:30\n- [x] old @2026-12-01").unwrap();
+    let outline = s.create(LastIn(ItemId::ROOT), "Plan").unwrap();
+    let item = s.create(LastIn(outline), "deploy @2026-12-21").unwrap();
+    s.set_state(item, State::Open).unwrap();
+    s.create(LastIn(outline), "party @2026-12-31").unwrap();
+    let at = |s: &Store| s.reminders().unwrap().into_iter().map(|r| (r.note, r.item, r.at, r.text)).collect::<Vec<_>>();
+    assert_eq!(
+        at(&s),
+        [
+            (outline, item, "2026-12-21 09:00".to_string(), "deploy".to_string()),
+            (text, text, "2026-12-22 14:30".to_string(), "call Anna".to_string()),
+        ]
+    );
+    s.set_state(item, State::Done).unwrap();
+    s.save_text(text, TextChange::Replace("Calls\n- [ ] call Anna @2026-12-23 08:00")).unwrap();
+    assert_eq!(at(&s), [(text, text, "2026-12-23 08:00".to_string(), "call Anna".to_string())]);
+    s.delete(text).unwrap();
+    assert!(at(&s).is_empty());
+}
+
 /// F105: a store from before ADR-047 gets the column kind of open_tasks and its AI todos at open.
 #[test]
 fn a_store_from_before_ai_todos_gets_them_at_open() {

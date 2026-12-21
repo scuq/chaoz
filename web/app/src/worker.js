@@ -92,6 +92,8 @@ const api = {
     rest();
   },
   tags: () => core.tags(),
+  // The reminders of the open tasks (F106).
+  reminders: () => core.reminders(),
   // Back up all notes (F079): the core writes the zip with the files of the attachments.
   async backup() {
     const hashes = [];

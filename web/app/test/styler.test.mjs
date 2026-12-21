@@ -35,6 +35,8 @@ test("the Markdown characters", () => {
   assert.deepEqual(names("> quote", "syntax"), ["> "]);
   assert.deepEqual(names("See also [[Reading list]]. #travel #2027", "syntax"), ["[[", "]]"]);
   assert.deepEqual(names("See also [[Reading list]]. #travel #2027", "tag"), ["#travel", "#2027"]);
+  // F106: a reminder mark, with or without a time; a bad time is not part of it.
+  assert.deepEqual(names("- [ ] call @2026-12-22 14:30 x @2026-12-23 and @2026-12-24 25:00 a@2026-12-22 @2026-13-01 @2026-12-22x", "due"), ["@2026-12-22 14:30", "@2026-12-23", "@2026-12-24"]);
   // ADR-047: @ai is the mark of an AI todo; @aim and mail@ai are not.
   assert.deepEqual(names("- [ ] @ai rebuild @aim mail@ai @ai", "ai"), ["@ai", "@ai"]);
   // ADR-046: a colour code is not a tag, as in the core.

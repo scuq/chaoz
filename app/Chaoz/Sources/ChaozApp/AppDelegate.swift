@@ -52,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     /// A short message in the status line, for example after Save Version.
     private var flash: String?
     private var watcher: StoreWatcher?
+    /// The notifications of the reminders of tasks (F106).
+    private let reminders = Reminders()
     /// The editor area: the text of the note, or its outline (F018), both in the web view.
     private let area = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 760))
     /// The first display is over: a note with items opens as an outline. Before it, the text shows,
@@ -217,6 +219,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 if let id = self.current, !self.outlineShowing, self.hasOutline(id) { self.showOutline() }
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
+                if !snapshot {
+                    self.reminders.onOpen = { [weak self] note in
+                        guard let self else { return }
+                        NSApp.activate()
+                        self.window.makeKeyAndOrderFront(nil)
+                        self.show(note)
+                    }
+                    self.reminders.start()
+                    self.reminders.update(self.store)
+                }
                 if !snapshot {
                     self.sync.host = self
                     self.sync.start()
@@ -452,6 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                                 request: HelpText.mark((try? store.requestState(note: id)) ?? nil))
         }
         list.show(rows, selected: current)
+        reminders.update(store)
     }
 
     static func title(_ text: String) -> String { NotePreview.title(text) }

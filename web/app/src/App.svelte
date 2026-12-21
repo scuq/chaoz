@@ -4,6 +4,7 @@
   import { start, call, stop } from "./lib/store.js";
   import { allowed, guide } from "./lib/gate.js";
   import { saver } from "./lib/saver.js";
+  import { watchReminders } from "./lib/reminders.js";
   import { Outline } from "./lib/outline.js";
   import { outlineCommands } from "./lib/outlinekeys.js";
   import { markdown, opml, fileName, download, backupAll } from "./lib/export.js";
@@ -477,6 +478,11 @@
       await refresh();
       sync = await call("syncState");
       phase = "ready";
+      // The reminders of the tasks, while the page is open (F106).
+      watchReminders(() => call("reminders"), (note) => {
+        entry = { filter: "all", tag: "" };
+        refresh().then(() => select(note));
+      });
       // The server sent the user back after the consent: the device gets its tokens.
       if (signInAnswer()) {
         try {
