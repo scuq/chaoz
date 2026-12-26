@@ -78,8 +78,11 @@ text note or an outline is built once, in `web/app/src`, for all clients. On iOS
 outline has a bar of commands above the keyboard. `WebEditorNativeTests` and `WebOutlineTests` use
 AppKit key events and run only on macOS. Run the tests with `--no-parallel`. `BenchmarkTests` and
 the benchmarks in `WebOutlineTests` need a window that shows: run them in release on the
-reference Mac with the screen on. To see that a broken budget fails the tests, set
-`CHAOZ_BENCH_SCALE=0.01`. The skill `.claude/skills/codemirror-editor` describes the
+reference Mac with the screen on, and on an iPhone. To see that a broken budget fails the tests, set
+`CHAOZ_BENCH_SCALE=0.01` (`TEST_RUNNER_CHAOZ_BENCH_SCALE` for `scripts/test-ios.sh`). The iOS
+Simulator does not represent a phone: there the median must be inside 4 times the budget, and the
+p99 is only printed. `CHAOZ_SIMULATOR=iPad scripts/test-ios.sh ...` runs the tests on an iPad
+Simulator. The skill `.claude/skills/codemirror-editor` describes the
 editor and its bridge to the app.
 
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.

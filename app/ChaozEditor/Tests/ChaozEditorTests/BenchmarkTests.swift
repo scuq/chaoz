@@ -4,12 +4,23 @@ import ChaozEditor
 import Testing
 
 /// The editor benchmarks of principle 1, through the protocol. Run them in release
-/// on the reference Mac of F005. CHAOZ_BENCH_SCALE multiplies each budget, for example 0.01 to
-/// see that a broken budget fails.
+/// on the reference Mac of F005 and on an iPhone (ADR-048): there the p99 must be inside the budget.
+/// CHAOZ_BENCH_SCALE multiplies each budget, for example 0.01 to see that a broken budget fails.
+///
+/// The iOS Simulator does not represent a phone: on 2026-12-27 its medians of the same benchmark
+/// went from 25 ms to 128 ms between three runs, and one key took 659 ms. In the Simulator the
+/// median must be inside `simulatorScale` times the budget, to find a large regression, and the
+/// p99 is only printed.
 @MainActor
 @Suite(.serialized) struct BenchmarkTests {
     static let note = testNote(words: 100_000, longParagraphWords: 2_000)
-    static let scale = Double(ProcessInfo.processInfo.environment["CHAOZ_BENCH_SCALE"] ?? "") ?? 1
+    #if targetEnvironment(simulator)
+    static let simulator = true
+    #else
+    static let simulator = false
+    #endif
+    static let simulatorScale = 4.0
+    static let scale = Double(ProcessInfo.processInfo.environment["CHAOZ_BENCH_SCALE"] ?? "") ?? (simulator ? simulatorScale : 1)
 
     func ms(_ f: () -> Void) -> Double {
         let t = CACurrentMediaTime()
@@ -17,12 +28,16 @@ import Testing
         return (CACurrentMediaTime() - t) * 1000
     }
 
+    /// Prints the numbers and gives the value that the budget limits: the p99, or the median in
+    /// the Simulator.
     func report(_ name: String, _ samples: [Double], budget: Double) -> Double {
         let s = samples.sorted()
         let p99 = s[min(s.count - 1, Int((Double(s.count - 1) * 0.99).rounded()))]
-        print(String(format: "bench: %@: median %.2f ms, p99 %.2f ms, max %.2f ms, budget %.1f ms",
-                     name, s[s.count / 2], p99, s.last!, budget * Self.scale))
-        return p99
+        let median = s[s.count / 2]
+        print(String(format: "bench: %@: median %.2f ms, p99 %.2f ms, max %.2f ms, budget %.1f ms for the %@%@",
+                     name, median, p99, s.last!, budget * Self.scale, Self.simulator ? "median" : "p99",
+                     Self.simulator ? " (Simulator)" : ""))
+        return Self.simulator ? median : p99
     }
 
     /// A new editor in a window, as the app opens a note. Fonts are loaded before, as at the
