@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import QuartzCore
 import ChaozEditor
 import Testing
 
@@ -27,7 +28,7 @@ import Testing
     /// A new editor in a window, as the app opens a note. Fonts are loaded before, as at the
     /// cold start of the app.
     func editor() -> Host {
-        let h = Host(makeEditor(), size: NSSize(width: 900, height: 1000))
+        let h = Host(makeEditor(), size: CGSize(width: 900, height: 1000))
         h.editor.open("warm **up**", at: 0)
         h.editor.flush()
         return h

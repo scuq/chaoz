@@ -1,6 +1,6 @@
-// Builds the page of the engine WebEditor of the Mac app (F065, F068, ADR-041) from
-// src/host/mac.js: one classic script and one style sheet with the editor and the outline of the
-// web client, and the IBM Plex fonts of the app, into
+// Builds the page of the engine WebEditor of the Mac app and the iOS app (F065, F068, ADR-041,
+// ADR-048) from src/host/mac.js: one classic script and one style sheet with the editor and the
+// outline of the web client, and the IBM Plex fonts of the app, into
 // app/ChaozEditor/Sources/ChaozEditor/WebEditor/. A classic script, because a module script does
 // not load from a file address in WKWebView. Vite builds it, for the Svelte of the outline.
 // Usage: node scripts/build-mac-editor.mjs

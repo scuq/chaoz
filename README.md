@@ -62,7 +62,9 @@ swift test --package-path app/ChaozCore
 scripts/test-ios.sh app/ChaozCore ChaozCore   # the same tests on an iPhone Simulator
 node web/app/scripts/build-mac-editor.mjs   # the page of the note editor; needs web/app/node_modules
 swift test -c release --no-parallel --package-path app/ChaozEditor \
-    --filter "ContractTests|WebEditorNativeTests|WebOutlineTests"
+    --filter "ContractTests|WebEditorNativeTests|WebOutlineTests|RestoreTests"
+scripts/test-ios.sh app/ChaozEditor ChaozEditor -configuration Release ENABLE_TESTABILITY=YES \
+    -parallel-testing-enabled NO -skip-testing:ChaozEditorTests/BenchmarkTests
 ```
 
 `scripts/build-swift-core.sh` builds the Rust library for macOS, iOS, and the iOS Simulator, and
@@ -71,8 +73,10 @@ slices need the Rust targets from rustup (the script adds them). `CHAOZ_MAC_ONLY
 macOS slice, as `scripts/build-app.sh` does.
 
 `app/ChaozEditor` is the editor of the app: `WebEditor` shows the editor and the outline of the
-web client in a WKWebView (ADR-041, ADR-042). So a feature of a text note or an outline is built
-once, in `web/app/src`, for both clients. Run the tests with `--no-parallel`. `BenchmarkTests` and
+web client in a WKWebView (ADR-041, ADR-042), on macOS and on iOS (ADR-048). So a feature of a
+text note or an outline is built once, in `web/app/src`, for all clients. On iOS the
+outline has a bar of commands above the keyboard. `WebEditorNativeTests` and `WebOutlineTests` use
+AppKit key events and run only on macOS. Run the tests with `--no-parallel`. `BenchmarkTests` and
 the benchmarks in `WebOutlineTests` need a window that shows: run them in release on the
 reference Mac with the screen on. To see that a broken budget fails the tests, set
 `CHAOZ_BENCH_SCALE=0.01`. The skill `.claude/skills/codemirror-editor` describes the

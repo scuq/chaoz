@@ -12,3 +12,4 @@ Next:
 - F116
 
 Blockers:
+- F110: the device measurement needs the iPhone connected (it was offline on 2026-12-27).

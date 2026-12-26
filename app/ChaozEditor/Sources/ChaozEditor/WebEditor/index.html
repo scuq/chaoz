@@ -4,6 +4,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- iOS (ADR-048): the width of the device, no zoom, and the text size of the page. macOS ignores it. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="editor.css">
 <style>
   @font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans-Regular.otf"); font-weight: 400; font-style: normal; }
@@ -17,6 +19,7 @@
   @font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-Regular.otf"); font-weight: 400; font-style: normal; }
   @font-face { font-family: "IBM Plex Mono"; src: url("fonts/IBMPlexMono-Bold.otf"); font-weight: 700; font-style: normal; }
   html, body, #app, #editor, #outline { height: 100%; margin: 0; background: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
   #app { background: var(--background); color: var(--text); font-family: var(--sans); }
   [hidden] { display: none !important; }
   #app .cm-editor { background: var(--background); }

@@ -1,3 +1,5 @@
+// Through the input path of AppKit: macOS only.
+#if os(macOS)
 import AppKit
 import WebKit
 @testable import ChaozEditor
@@ -382,3 +384,4 @@ import Testing
         }
     }
 }
+#endif

@@ -1,4 +1,12 @@
+#if os(macOS)
 import AppKit
+/// The view of the platform: NSView on macOS, UIView on iOS (ADR-048).
+public typealias PlatformView = NSView
+#else
+import UIKit
+/// The view of the platform: NSView on macOS, UIView on iOS (ADR-048).
+public typealias PlatformView = UIView
+#endif
 
 // The boundary of the editor. The rest of the app uses only the types in this file. The engine
 // is WebEditor: the editor of the web client in a WKWebView (ADR-041).
@@ -203,7 +211,7 @@ public extension NoteEditorDelegate {
 @MainActor
 public protocol NoteEditor: AnyObject {
     /// The view to put in a window.
-    var view: NSView { get }
+    var view: PlatformView { get }
     var delegate: (any NoteEditorDelegate)? { get set }
     /// Shows the text with the cursor at `location`, which is on the screen. Clears the undo
     /// history and the changes.

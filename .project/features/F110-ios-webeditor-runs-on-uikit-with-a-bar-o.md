@@ -1,11 +1,11 @@
 ---
 id: F110
 title: iOS: WebEditor runs on UIKit with a bar of outline commands above the keyboard
-status: planned
+status: in_progress
 phase: P05
 tags: [app, ios]
 decisions: [ADR-048]
-files: [app/ChaozEditor/, web/app/src/host/, web/app/scripts/build-mac-editor.mjs]
+files: [app/ChaozEditor/, web/app/scripts/build-mac-editor.mjs, scripts/test-ios.sh, .github/workflows/app.yml, .claude/skills/codemirror-editor/SKILL.md, README.md]
 ---
 
 ## Goal

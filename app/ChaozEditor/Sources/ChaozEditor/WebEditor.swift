@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import WebKit
 
 // The engine of text notes (ADR-041, F065, F066): the editor of the web client (CodeMirror 6,
@@ -21,6 +25,10 @@ import WebKit
 //   `attachmentFile` gives. A pasted or dropped file goes to the delegate (`attach`).
 // - Find in Note (performFindPanelAction:) opens the find panel of the editor.
 // - The page cannot go to a different address: a dropped link or file does not replace it.
+// - If the web content process ends (iOS ends it under memory pressure), the page loads again
+//   and gets the text, the selection, and the outline back from the copy (F110).
+// - On iOS (ADR-048), `view` is a container with the web view and the outline bar: the commands
+//   of the outline that a touch keyboard has no keys for, above the keyboard (OutlineBar.swift).
 // - The page also shows the outline of a note (OutlineView.svelte of the web client, ADR-042) in
 //   place of the editor. The rows come from the store, and each command goes back to the store as
 //   the steps of outline_edit, through `outlineDelegate`.
@@ -61,7 +69,14 @@ public struct OutlineMode: Equatable, Sendable {
 @MainActor
 public final class WebEditor: NSObject, NoteEditor {
     public let webView: WKWebView
+    #if os(macOS)
     public var view: NSView { webView }
+    #else
+    public var view: UIView { container }
+    private lazy var container = EditorContainer(editor: self)
+    /// The bar of outline commands above the keyboard.
+    var outlineBar: OutlineBar { container.bar }
+    #endif
     public weak var delegate: (any NoteEditorDelegate)?
 
     /// False: calls do not wait for the page. See the header.
@@ -71,6 +86,12 @@ public final class WebEditor: NSObject, NoteEditor {
 
     /// The time from `init` until the page is ready, in ms: the cost of a cold editor.
     public private(set) var loadTime: Double?
+    /// How often the page loaded again after its process ended.
+    public private(set) var restarts = 0
+    /// True from the end of the process until the page has the text again.
+    private var restoring = false
+    /// The last mode of `setEditing`, for a page that loads again.
+    private var editingMode: Bool?
 
     private let mirror = NSMutableString()
     private var changes: [TextSplice] = []
@@ -91,6 +112,7 @@ public final class WebEditor: NSObject, NoteEditor {
     /// on. In the read mode the page shows the button Edit at the top right; only a tick of a
     /// task changes the note. The page starts in the edit mode.
     public func setEditing(_ on: Bool) {
+        editingMode = on
         call("return await chaoz.setEditing(on)", ["on": on])
     }
 
@@ -134,7 +156,7 @@ public final class WebEditor: NSObject, NoteEditor {
         let images = AttachmentScheme()
         config.setURLSchemeHandler(images, forURLScheme: "chaoz-att")
         config.userContentController = WKUserContentController()
-        let web = EditorWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: config)
+        let web = EditorWebView(frame: CGRect(x: 0, y: 0, width: 600, height: 400), configuration: config)
         webView = web
         super.init()
         web.editor = self
@@ -148,7 +170,17 @@ public final class WebEditor: NSObject, NoteEditor {
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.navigationDelegate = Relay.navigation
         // The page draws its own background, with the color of the theme.
+        #if os(macOS)
         webView.setValue(false, forKey: "drawsBackground")
+        #else
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        // The page scrolls the editor itself: the web view does not scroll, bounce, or zoom.
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        #endif
         if let url = Self.pageURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
@@ -220,7 +252,11 @@ public final class WebEditor: NSObject, NoteEditor {
     }
 
     public func focus() {
+        #if os(macOS)
         webView.window?.makeFirstResponder(webView)
+        #else
+        _ = webView.becomeFirstResponder()
+        #endif
         call("return await chaoz.focus()")
     }
 
@@ -249,6 +285,7 @@ public final class WebEditor: NSObject, NoteEditor {
     /// With `item`, that item shows, with the text from `at` to `at + length` selected (a match).
     public func openOutline(_ json: String, item: String? = nil, at: Int = 0, length: Int = 0) {
         showsOutline = true
+        outlineShown()
         let shows: Any = item.map { ["id": $0, "at": at, "length": length] as [String: Any] } ?? NSNull()
         call("return await chaoz.openOutline(json, item)", ["json": json, "item": shows])
     }
@@ -258,6 +295,7 @@ public final class WebEditor: NSObject, NoteEditor {
         guard showsOutline else { return }
         showsOutline = false
         outlineMode = OutlineMode()
+        outlineShown()
         call("return await chaoz.closeOutline()")
     }
 
@@ -266,6 +304,7 @@ public final class WebEditor: NSObject, NoteEditor {
     /// of new items.
     public func convertToOutline(_ json: String, done: @escaping (Int) -> Void = { _ in }) {
         showsOutline = true
+        outlineShown()
         call("return await chaoz.textToOutline(json)", ["json": json]) { done(($0 as? NSNumber)?.intValue ?? 0) }
     }
 
@@ -277,6 +316,7 @@ public final class WebEditor: NSObject, NoteEditor {
             guard let self, let text = value as? String else { return done(nil) }
             self.showsOutline = false
             self.outlineMode = OutlineMode()
+            self.outlineShown()
             self.open(text, at: (text as NSString).length)
             done(text)
         }
@@ -308,8 +348,9 @@ public final class WebEditor: NSObject, NoteEditor {
         call("return await chaoz.refreshImages()")
     }
 
-    /// Find in Note: "show", "next", "previous", or "close".
-    func find(_ action: String) {
+    /// Find in Note: "show", "next", "previous", or "close". On iOS, the app calls it from its
+    /// own button or key, because iOS has no find panel action for the web view.
+    public func find(_ action: String) {
         call("return await chaoz.find(action)", ["action": action])
     }
 
@@ -425,8 +466,9 @@ public final class WebEditor: NSObject, NoteEditor {
         switch type {
         case "ready":
             ready = true
-            loadTime = (CACurrentMediaTime() - started) * 1000
+            if loadTime == nil { loadTime = (CACurrentMediaTime() - started) * 1000 }
             applyLook()
+            if restoring { restore() }
             let calls = early
             early = []
             for (body, arguments, completion) in calls { call(body, arguments, completion: completion) }
@@ -453,7 +495,11 @@ public final class WebEditor: NSObject, NoteEditor {
             // itself cannot navigate.
             if let text = m["url"] as? String, let url = URL(string: text),
                let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+                #if os(macOS)
                 NSWorkspace.shared.open(url)
+                #else
+                UIApplication.shared.open(url)
+                #endif
             }
             reply(nil, nil)
         case "attach":
@@ -496,6 +542,40 @@ public final class WebEditor: NSObject, NoteEditor {
         }
     }
 
+    /// The web content process ended: the page loads again, and `restore` gives it the state.
+    fileprivate func restart() {
+        guard ready || restoring, let url = Self.pageURL else { return }
+        NSLog("WebEditor: the web content process ended; the page loads again")
+        ready = false
+        restoring = true
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    /// Gives a page that loaded again the text, the selection, the modes, and the outline of the
+    /// copy. The text keeps its number, so that the changes that the app did not take yet stay.
+    private func restore() {
+        restoring = false
+        // The answer of open sets the copy of the selection to the cursor: keep the selection first.
+        let kept = sel
+        call("return await chaoz.open(text, at, gen)", ["text": mirror as String, "at": kept.location, "gen": gen])
+        if kept.length > 0 {
+            call("return await chaoz.select(location, length)", ["location": kept.location, "length": kept.length])
+        }
+        if !isEditable { call("return await chaoz.setEditable(on)", ["on": false]) }
+        if let on = editingMode { call("return await chaoz.setEditing(on)", ["on": on]) }
+        if showsOutline, let json = outlineDelegate?.outlineRows() {
+            call("return await chaoz.openOutline(json, item)", ["json": json, "item": NSNull()])
+        }
+        restarts += 1
+    }
+
+    /// The outline shows or hides: the bar of outline commands follows it on iOS.
+    private func outlineShown() {
+        #if os(iOS)
+        container.showsBar = showsOutline
+        #endif
+    }
+
     /// The theme and the reading settings as the CSS values of web/app/src/editor.css.
     private func applyLook() {
         guard ready else { return }
@@ -523,6 +603,9 @@ public final class WebEditor: NSObject, NoteEditor {
             "--reading-height": "\(r.lineHeight)",
             "--reading-width": r.lineWidth.map { "\(Double($0) / 2)em" } ?? "none",
         ]
+        #if os(iOS)
+        container.bar.apply(theme)
+        #endif
         let numbers: [String: Any] = ["fontSize": r.fontSize, "lineHeight": r.lineHeight, "lineWidth": r.lineWidth.map { $0 as Any } ?? NSNull(), "doneNotes": r.showsDoneNotes, "formatBar": r.showsFormatBar]
         call("return await chaoz.setLook(values, hide, reading)", ["values": values, "hide": r.hidesMarkdown, "reading": numbers])
     }
@@ -531,6 +614,7 @@ public final class WebEditor: NSObject, NoteEditor {
 /// The web view of the editor: Find in Note goes to the find panel of the editor.
 private final class EditorWebView: WKWebView {
     weak var editor: WebEditor?
+    #if os(macOS)
 
     /// The menu of a right click starts with the commands of the done notes (F091). They go up
     /// the responder chain to the owner of the menus, which also sets the check mark.
@@ -556,6 +640,7 @@ private final class EditorWebView: WKWebView {
         if item.action == #selector(performFindPanelAction(_:)) { return true }
         return super.validateUserInterfaceItem(item)
     }
+    #endif
 }
 
 /// The bytes of an attachment for an image of the page: chaoz-att://file/HASH.
@@ -610,7 +695,7 @@ private final class Navigation: NSObject, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        NSLog("WebEditor: the web content process ended")
+        MainActor.assumeIsolated { (webView as? EditorWebView)?.editor?.restart() }
     }
 }
 

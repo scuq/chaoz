@@ -7,7 +7,7 @@ import PackageDescription
 
 let package = Package(
     name: "ChaozEditor",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS("27.0"), .iOS("27.0")],
     products: [.library(name: "ChaozEditor", targets: ["ChaozEditor"])],
     dependencies: [.package(path: "../ChaozCore")],
     targets: [

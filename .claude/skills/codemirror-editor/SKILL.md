@@ -10,7 +10,7 @@ One editor and one outline, two hosts:
 | Host | Entry | How it gets the editor |
 |---|---|---|
 | Web client | `web/app/src/NoteView.svelte` and `OutlineView.svelte` | `createEditor()` from `web/app/src/lib/editor.js`, bundled by Vite |
-| Mac app, `WebEditor` (ADR-041, ADR-042) | `web/app/src/host/mac.js` | the same `createEditor()` and `OutlineView.svelte`, bundled by `web/app/scripts/build-mac-editor.mjs` into one classic script in a WKWebView |
+| Mac app and iOS app, `WebEditor` (ADR-041, ADR-042, ADR-048) | `web/app/src/host/mac.js` | the same `createEditor()` and `OutlineView.svelte`, bundled by `web/app/scripts/build-mac-editor.mjs` into one classic script in a WKWebView |
 
 A change in `editor.js`, `styler.js`, `commands.js`, `outline.js`, `OutlineView.svelte` or
 `editor.css` changes both hosts. Make a change of the look or the behaviour of a text note or an
@@ -127,6 +127,15 @@ behind the protocol `NoteEditor` in `app/ChaozEditor/Sources/ChaozEditor/NoteEdi
   - WKWebView answers on the **main queue**, so a call from a block of the main queue never gets its answer. A Task on the main actor, `DispatchQueue.main.async`, and a Swift Testing test on the main actor are such blocks.
   - The app sets `waits = false`: calls go out and the copy is correct at once.
   - The tests run their bodies through `onRunLoop` in `Support.swift`.
+- **iOS** (F110, ADR-048) uses the same page and the same `WebEditor.swift`, with no host of its
+  own. The AppKit and UIKit parts are behind `#if os(macOS)`. On iOS, `view` is `EditorContainer`
+  in `OutlineBar.swift`: the web view, and the bar of outline commands on the top edge of the
+  keyboard (`keyboardLayoutGuide`), shown only while an outline shows. The web view does not scroll
+  or zoom: the page has the viewport tag and scrolls the editor itself.
+- **The page loads again** when its web content process ends (iOS ends it under memory pressure):
+  `restore()` gives it the text, the selection, the modes, and the outline from the copy, with the
+  same `gen`. `RestoreTests` end the process with SIGKILL. `_killWebContentProcess` of WebKit does
+  not tell the navigation delegate.
 - **The page is one classic script** (`format: "iife"`). A module script does not load from a file
   address in WKWebView. The fonts are copied next to it and loaded with `@font-face`, because the
   fonts of the app bundle do not reach the web content process.

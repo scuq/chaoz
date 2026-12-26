@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import ChaozEditor
 
 /// The editor under test: the WebEditor (ADR-041).
@@ -26,6 +30,7 @@ func nextEvent() {
     RunLoop.current.run(mode: .default, before: Date())
 }
 
+#if os(macOS)
 /// A window with one editor in it.
 @MainActor
 final class Host {
@@ -53,6 +58,29 @@ final class Host {
 
     func close() { window.orderOut(nil) }
 }
+#else
+/// A window with one editor in it.
+@MainActor
+final class Host {
+    let window: UIWindow
+    let editor: any NoteEditor
+
+    init(_ editor: (any NoteEditor)? = nil, size: CGSize = CGSize(width: 800, height: 600)) {
+        let editor = editor ?? makeEditor()
+        let root = UIViewController()
+        window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = root
+        editor.view.frame = root.view.bounds
+        editor.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.view.addSubview(editor.view)
+        window.makeKeyAndVisible()
+        self.editor = editor
+        editor.flush()
+    }
+
+    func close() { window.isHidden = true }
+}
+#endif
 
 /// Records what the editor tells its owner, and takes the keys in `take`.
 @MainActor

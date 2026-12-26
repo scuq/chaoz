@@ -1,3 +1,5 @@
+// Through the input path of AppKit: macOS only.
+#if os(macOS)
 import AppKit
 import ChaozCore
 import WebKit
@@ -380,3 +382,4 @@ import Testing
         }
     }
 }
+#endif
