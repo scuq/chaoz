@@ -6,7 +6,8 @@
   import { readModeOn, setReadModeOn } from "./lib/readmode.js";
   import { THEMES, FONTS, LIMITS, DEFAULTS } from "./lib/settings.js";
   import { backupAll } from "./lib/export.js";
-  import { allowed as remindersAllowed, allow as allowReminders } from "./lib/reminders.js";
+  import { allowed as remindersAllowed, allow as allowReminders, soundOn, setSoundOn } from "./lib/reminders.js";
+  import { playChime } from "./lib/chime.js";
   import { scopeText, rightsText, endpointSpec, endpointForm, callLine, endOfDay } from "./lib/endpoints.js";
 
   /// `settings` and `onchange(next)`: the reading settings. `hide` and `onhide()`: the Markdown
@@ -224,6 +225,10 @@
         <button onclick={async () => (reminders = await allowReminders())}>Allow Notifications</button>
         <span class="hint">A task with a date, such as - [ ] call Anna @2026-12-22 14:30, shows a notification at that time while chaoz is open in a tab.</span>
       {/if}
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" checked={soundOn()} onchange={(e) => setSoundOn(e.currentTarget.checked)} /> Play a chime</label>
+      <button onclick={playChime}>Play</button>
     </div>
   </section>
 

@@ -28,6 +28,8 @@ cp app/Chaoz/.build/release/Chaoz "$APP/Contents/MacOS/Chaoz"
 cp target/aarch64-apple-darwin/release/chaoz "$APP/Contents/Helpers/chaoz"
 cp app/Chaoz/Resources/Fonts/* "$APP/Contents/Resources/Fonts/"
 cp app/Chaoz/Resources/Chaoz.icns "$APP/Contents/Resources/"
+# The chime of a reminder (F107).
+cp app/Chaoz/Resources/Reminder.wav "$APP/Contents/Resources/"
 # The resources of the editor: the page of the WebEditor.
 cp -R app/Chaoz/.build/release/ChaozEditor_ChaozEditor.bundle "$APP/Contents/Resources/"
 # WebEditor.pageURL finds the page in one of these two layouts of the bundle.

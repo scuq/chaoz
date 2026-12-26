@@ -103,11 +103,16 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// The 8-bit chime of a reminder (F107), in Contents/Resources of the app bundle.
+    /// scripts/chime-wav.mjs makes it; System Settings › Notifications › Chaoz turns it off.
+    nonisolated static let soundFile = "Reminder.wav"
+
     private nonisolated static func request(_ e: ReminderPlan.Entry, trigger: UNNotificationTrigger?) -> UNNotificationRequest {
         let c = UNMutableNotificationContent()
         c.title = e.text.isEmpty ? "Reminder" : e.text
         c.body = e.at
-        c.sound = .default
+        c.sound = Bundle.main.url(forResource: soundFile, withExtension: nil) == nil
+            ? .default : UNNotificationSound(named: UNNotificationSoundName(soundFile))
         c.userInfo = ["note": e.note]
         return UNNotificationRequest(identifier: e.id, content: c, trigger: trigger)
     }

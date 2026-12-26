@@ -3,7 +3,14 @@
 // While a tab is open, the page shows a browser notification for each reminder that is due. A
 // reminder that came while no tab was open shows once, at the next start.
 
+import { playChime } from "./chime.js";
+
 const KEY = "chaoz.reminders.checked";
+const SOUND = "chaoz.reminders.sound";
+
+/// True if a reminder plays the chime (F107); on by default.
+export const soundOn = () => localStorage.getItem(SOUND) !== "off";
+export const setSoundOn = (on) => localStorage.setItem(SOUND, on ? "on" : "off");
 /// At most this many reminders that were missed show at a start.
 export const MISSED_MAX = 5;
 
@@ -46,8 +53,11 @@ export function watchReminders(rows, open, every = 30_000) {
       localStorage.setItem(KEY, String(now));
       return;
     }
-    for (const [note, , at, text] of due(await rows(), since, now, start)) {
-      const n = new Notification(text || "Reminder", { body: `chaoz · ${at}`, tag: `${note}|${at}|${text}` });
+    const list = due(await rows(), since, now, start);
+    const sound = list.length > 0 && soundOn();
+    if (sound) playChime();
+    for (const [note, , at, text] of list) {
+      const n = new Notification(text || "Reminder", { body: `chaoz · ${at}`, tag: `${note}|${at}|${text}`, silent: sound });
       n.onclick = () => {
         window.focus();
         open(note);
