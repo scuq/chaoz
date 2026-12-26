@@ -457,7 +457,9 @@ fn unauthorized(state: &AppState, id: &str) -> Response {
 
 /// The user and the endpoint of a request: the long token of the endpoint, or an OAuth token
 /// with the scope of the endpoint. Also the way of sign-in and the name of the OAuth grant.
-fn caller(state: &AppState, headers: &HeaderMap, id: &str) -> std::result::Result<(User, Endpoint, &'static str, String), Response> {
+/// A request with a token that the endpoint refuses goes into the audit log as mcp_token_refused
+/// (F108). A request with no token does not: a client sends it first, to find the sign-in.
+fn caller(state: &AppState, addr: &str, headers: &HeaderMap, id: &str) -> std::result::Result<(User, Endpoint, &'static str, String), Response> {
     let t = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -468,20 +470,27 @@ fn caller(state: &AppState, headers: &HeaderMap, id: &str) -> std::result::Resul
     if t.is_empty() {
         return Err(unauthorized(state, id));
     }
+    let id_text: String = id.chars().take(64).collect();
+    let refuse = |why: &str| {
+        let _ = state.store.audit("server", addr, "mcp_token_refused", &format!("{id_text}: {why}"));
+        unauthorized(state, id)
+    };
     let found = if t.starts_with("chaoz_mcp_") {
         match state.store.endpoint_by_token(t).map_err(fail)? {
             Some(e) if e.id == id => state.store.user(&e.owner).map_err(fail)?.map(|u| (u, e, "token", String::new())),
-            _ => None,
+            Some(_) => return Err(refuse("long token of a different endpoint")),
+            None => return Err(refuse("unknown long token")),
         }
     } else {
         match state.store.bearer(t).map_err(fail)? {
             Some(b) if b.grant.scope == format!("mcp:{id}") => {
                 state.store.endpoint(id).map_err(fail)?.filter(|e| e.owner == b.user.id).map(|e| (b.user, e, "oauth", b.grant.name))
             }
-            _ => None,
+            Some(b) => return Err(refuse(&format!("OAuth token of grant {} with the scope {}", b.grant.name, b.grant.scope))),
+            None => return Err(refuse("unknown, expired, or revoked OAuth token")),
         }
     };
-    let Some((user, e, how, name)) = found else { return Err(unauthorized(state, id)) };
+    let Some((user, e, how, name)) = found else { return Err(refuse("the endpoint is gone or has a different owner")) };
     if user.locked || !e.live(now_ms()) {
         return Err((StatusCode::FORBIDDEN, Json(json!({ "error": "endpoint_off", "error_description": "the endpoint is off or ended" }))).into_response());
     }
@@ -489,7 +498,7 @@ fn caller(state: &AppState, headers: &HeaderMap, id: &str) -> std::result::Resul
 }
 
 async fn mcp(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, UrlPath(id): UrlPath<String>, body: axum::body::Body) -> Response {
-    let (user, endpoint, how, grant) = match caller(&state, &headers, &id) {
+    let (user, endpoint, how, grant) = match caller(&state, &addr.0.to_string(), &headers, &id) {
         Ok(c) => c,
         Err(res) => return res,
     };

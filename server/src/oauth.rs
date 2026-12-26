@@ -101,8 +101,9 @@ pub struct Bearer {
 /// Why the token endpoint gave no token.
 #[derive(Debug)]
 pub enum TokenError {
-    /// The code or the token is wrong, old, used, or revoked, or the account is locked.
-    InvalidGrant,
+    /// The code or the token is wrong, old, used, or revoked, or the account is locked. The text
+    /// says which check failed, for the audit log (F108); the client does not get it.
+    InvalidGrant(&'static str),
     Other(Error),
 }
 
@@ -222,19 +223,32 @@ impl Store {
             )
             .optional()?;
         let Some((user_id, code_client, code_redirect, code_challenge, scope, name, expires, used)) = row else {
-            return Err(TokenError::InvalidGrant);
+            return Err(TokenError::InvalidGrant("unknown code"));
         };
         if let Some(grant_id) = used {
             revoke(&tx, &grant_id)?;
             tx.commit()?;
-            return Err(TokenError::InvalidGrant);
+            return Err(TokenError::InvalidGrant("code used a second time: grant revoked"));
         }
         let now = now_ms();
         let proof = bool::from(subtle::ConstantTimeEq::ct_eq(challenge(verifier).as_bytes(), code_challenge.as_bytes()));
-        if expires <= now || code_client != client_id || code_redirect != redirect_uri || !proof || !user_active(&tx, &user_id)? {
+        let wrong = if expires <= now {
+            Some("code expired")
+        } else if code_client != client_id {
+            Some("code of a different client")
+        } else if code_redirect != redirect_uri {
+            Some("different redirect address")
+        } else if !proof {
+            Some("PKCE verifier does not match")
+        } else if !user_active(&tx, &user_id)? {
+            Some("account locked")
+        } else {
+            None
+        };
+        if let Some(why) = wrong {
             tx.execute("DELETE FROM auth_codes WHERE hash = ?1", [&hash])?;
             tx.commit()?;
-            return Err(TokenError::InvalidGrant);
+            return Err(TokenError::InvalidGrant(why));
         }
         let grant_id = token()?;
         tx.execute(
@@ -263,19 +277,25 @@ impl Store {
             )
             .optional()?;
         let Some((grant_id, expires, used, grant_client, user_id, scope, revoked)) = row else {
-            return Err(TokenError::InvalidGrant);
+            return Err(TokenError::InvalidGrant("unknown refresh token"));
         };
         if grant_client != client_id {
-            return Err(TokenError::InvalidGrant);
+            return Err(TokenError::InvalidGrant("refresh token of a different client"));
         }
         if used.is_some() {
             revoke(&tx, &grant_id)?;
             tx.commit()?;
-            return Err(TokenError::InvalidGrant);
+            return Err(TokenError::InvalidGrant("refresh token used a second time: grant revoked"));
         }
         let now = now_ms();
-        if revoked.is_some() || expires <= now || !user_active(&tx, &user_id)? {
-            return Err(TokenError::InvalidGrant);
+        if revoked.is_some() {
+            return Err(TokenError::InvalidGrant("grant revoked"));
+        }
+        if expires <= now {
+            return Err(TokenError::InvalidGrant("refresh token expired"));
+        }
+        if !user_active(&tx, &user_id)? {
+            return Err(TokenError::InvalidGrant("account locked"));
         }
         tx.execute("UPDATE tokens SET used_ms = ?1 WHERE hash = ?2", params![now, hash])?;
         let tokens = issue(&tx, &grant_id, &scope)?;
@@ -493,10 +513,21 @@ fn back(state: &AppState, redirect_uri: &str, client_state: Option<&str>, pairs:
     web::see_other(url.as_str())
 }
 
+/// Puts a refused OAuth request into the audit log (F108). An error of the log does not change
+/// the answer to the client.
+fn refused(state: &AppState, addr: &str, action: &str, detail: &str) {
+    let _ = state.store.audit("server", addr, action, detail);
+}
+
 /// Checks an authorization request. The client and the redirect address come first: if one of
-/// them is wrong, the browser stays here. Each other error goes back to the client.
-fn check(state: &AppState, p: &Authorize) -> std::result::Result<Checked, Response> {
-    let stay = |text: &str| web::message(StatusCode::BAD_REQUEST, "The request is not valid", text);
+/// them is wrong, the browser stays here. Each other error goes back to the client. Each refusal
+/// goes into the audit log as authorize_refused (F108).
+fn check(state: &AppState, addr: &str, p: &Authorize) -> std::result::Result<Checked, Response> {
+    let client_text = p.client_id.as_deref().unwrap_or("-").chars().take(64).collect::<String>();
+    let stay = |text: &str| {
+        refused(state, addr, "authorize_refused", &format!("client {client_text}: {text}"));
+        web::message(StatusCode::BAD_REQUEST, "The request is not valid", text)
+    };
     let client = match p.client_id.as_deref().map(|id| state.store.client(id)) {
         Some(Ok(Some(c))) => c,
         Some(Err(e)) => return Err(web::AppError::from(e).into_response()),
@@ -505,7 +536,10 @@ fn check(state: &AppState, p: &Authorize) -> std::result::Result<Checked, Respon
     let Some(redirect_uri) = p.redirect_uri.clone().filter(|u| redirect_matches(&client.redirect_uris, u)) else {
         return Err(stay("The client did not register this redirect address."));
     };
-    let fail = |error: &str, text: &str| back(state, &redirect_uri, p.state.as_deref(), &[("error", error), ("error_description", text)]);
+    let fail = |error: &str, text: &str| {
+        refused(state, addr, "authorize_refused", &format!("{}: {error}: {text}", client.name));
+        back(state, &redirect_uri, p.state.as_deref(), &[("error", error), ("error_description", text)])
+    };
     if p.response_type.as_deref() != Some("code") {
         return Err(fail("unsupported_response_type", "only the response type code"));
     }
@@ -533,8 +567,8 @@ fn check(state: &AppState, p: &Authorize) -> std::result::Result<Checked, Respon
 }
 
 /// The consent page. A user who is not signed in goes to the sign-in page first.
-async fn authorize_page(State(state): State<AppState>, headers: HeaderMap, uri: axum::http::Uri, Query(p): Query<Authorize>) -> Web {
-    let c = match check(&state, &p) {
+async fn authorize_page(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, uri: axum::http::Uri, Query(p): Query<Authorize>) -> Web {
+    let c = match check(&state, &addr.0.to_string(), &p) {
         Ok(c) => c,
         Err(res) => return Ok(res),
     };
@@ -591,7 +625,7 @@ async fn authorize_page(State(state): State<AppState>, headers: HeaderMap, uri: 
 
 /// The answer of the user on the consent page.
 async fn authorize_decision(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, headers: HeaderMap, Form(p): Form<Authorize>) -> Web {
-    let c = match check(&state, &p) {
+    let c = match check(&state, &addr.0.to_string(), &p) {
         Ok(c) => c,
         Err(res) => return Ok(res),
     };
@@ -627,38 +661,48 @@ struct TokenRequest {
 }
 
 async fn token_endpoint(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, Form(req): Form<TokenRequest>) -> Web {
-    let missing = || Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_request", "a parameter is missing"));
-    let Some(client_id) = req.client_id.as_deref() else { return missing() };
+    let ip = addr.0.to_string();
+    let grant = req.grant_type.as_deref().unwrap_or("-");
+    let client_text = req.client_id.as_deref().unwrap_or("-").chars().take(64).collect::<String>();
+    // Each refusal goes into the audit log as token_refused, with the reason (F108).
+    let refuse = |status: StatusCode, error: &str, text: &str, why: &str| {
+        refused(&state, &ip, "token_refused", &format!("{grant}, client {client_text}: {why}"));
+        Ok(oauth_error(status, error, text))
+    };
+    let missing = |name: &str| refuse(StatusCode::BAD_REQUEST, "invalid_request", "a parameter is missing", &format!("no {name}"));
+    let Some(client_id) = req.client_id.as_deref() else { return missing("client_id") };
     let result = match req.grant_type.as_deref() {
         Some("authorization_code") => {
-            let (Some(code), Some(redirect), Some(verifier)) = (req.code.as_deref(), req.redirect_uri.as_deref(), req.code_verifier.as_deref()) else {
-                return missing();
-            };
+            let Some(code) = req.code.as_deref() else { return missing("code") };
+            let Some(redirect) = req.redirect_uri.as_deref() else { return missing("redirect_uri") };
+            let Some(verifier) = req.code_verifier.as_deref() else { return missing("code_verifier") };
             state.store.exchange_code(code, client_id, redirect, verifier)
         }
         Some("refresh_token") => {
-            let Some(refresh) = req.refresh_token.as_deref() else { return missing() };
+            let Some(refresh) = req.refresh_token.as_deref() else { return missing("refresh_token") };
             state.store.refresh(refresh, client_id)
         }
-        _ => return Ok(oauth_error(StatusCode::BAD_REQUEST, "unsupported_grant_type", "only authorization_code and refresh_token")),
+        _ => return refuse(StatusCode::BAD_REQUEST, "unsupported_grant_type", "only authorization_code and refresh_token", "unsupported grant type"),
     };
     match result {
         Ok(tokens) => {
+            // An endpoint grant has the scope mcp:<id>, but the client asked for the scope mcp of
+            // the resource metadata, with the endpoint as the resource. The answer gives the scope
+            // that the client asked for: a client such as Claude drops a token with a different
+            // scope (F108).
+            let scope = if tokens.scope.starts_with("mcp:") { "mcp" } else { tokens.scope.as_str() };
             let mut res = Json(json!({
                 "access_token": tokens.access,
                 "token_type": "Bearer",
                 "expires_in": ACCESS_SECONDS,
                 "refresh_token": tokens.refresh,
-                "scope": tokens.scope,
+                "scope": scope,
             }))
             .into_response();
             res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(res)
         }
-        Err(TokenError::InvalidGrant) => {
-            state.store.audit("server", &addr.0.to_string(), "token_refused", req.grant_type.as_deref().unwrap_or(""))?;
-            Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_grant", "the code or the token is not valid"))
-        }
+        Err(TokenError::InvalidGrant(why)) => refuse(StatusCode::BAD_REQUEST, "invalid_grant", "the code or the token is not valid", why),
         Err(TokenError::Other(e)) => Err(e.into()),
     }
 }

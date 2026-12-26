@@ -468,7 +468,7 @@ async fn a_reused_refresh_token_revokes_the_grant() -> AnyResult<()> {
     assert_eq!(refresh(&server, &http, &client_id, &text(&third, "refresh_token")).await.0, 400);
     let page = http.get(url(&server, "/account")).send().await?.text().await?;
     assert!(page.contains("No device and no agent is connected."), "{page}");
-    assert!(server.state.store.audit_log(20)?.iter().any(|e| e.action == "token_refused"));
+    assert!(server.state.store.audit_log(20)?.iter().any(|e| e.action == "token_refused" && e.detail.contains("used a second time")));
     server.stop().await;
     Ok(())
 }

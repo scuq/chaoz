@@ -290,9 +290,23 @@ async fn an_agent_works_on_the_notes_in_the_scope_of_an_endpoint_over_each_http_
     assert_eq!(out["error"]["code"], -32602);
     let (_, _, out, _) = post(&h2, &server, &rpath, &oauth_token, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["structuredContent"]["text"], "Diary\n\nsecret");
-    // The token of an endpoint works only there.
+    // The token of an endpoint works only there. The audit log keeps the refusal (F108).
     let (status, _, _, challenge) = post(&h2, &server, &path, &oauth_token, &init).await;
     assert_eq!(status, 401);
+    let log = server.state.store.audit_log(20)?;
+    assert!(log.iter().any(|e| e.action == "mcp_token_refused" && e.detail.contains("ChatGPT") && e.detail.contains(&format!("mcp:{rid}"))), "{:?}", log.iter().map(|e| &e.detail).collect::<Vec<_>>());
+    // The token answer gives the scope mcp that the client asked for, not mcp:<id> (F108).
+    let store = &server.state.store;
+    let client = store.register_client("Claude", &[CALLBACK.to_string()]).unwrap();
+    let code = store.new_code(&alice, &client, CALLBACK, &oauth::challenge(VERIFIER), &format!("mcp:{rid}"), "Claude").unwrap();
+    let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", CALLBACK), ("client_id", client.as_str()), ("code_verifier", VERIFIER)];
+    let answer: Value = h2.post(url(&server, "/oauth/token")).form(&form).send().await?.json().await?;
+    assert_eq!(answer["scope"], "mcp");
+    let (status, _, _, _) = post(&h2, &server, &rpath, answer["access_token"].as_str().unwrap(), &init).await;
+    assert_eq!(status, 200, "the token works at its endpoint");
+    let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", CALLBACK), ("client_id", client.as_str())];
+    assert_eq!(h2.post(url(&server, "/oauth/token")).form(&form).send().await?.status(), 400);
+    assert!(store.audit_log(5)?.iter().any(|e| e.action == "token_refused" && e.detail.contains("no code_verifier")));
     assert!(challenge.unwrap().contains(&format!("/.well-known/oauth-protected-resource/mcp/{id}")));
     let res = h2.get(url(&server, "/v1/sync/notes?since=0")).bearer_auth(&oauth_token).send().await?;
     assert_eq!(res.status(), 403);

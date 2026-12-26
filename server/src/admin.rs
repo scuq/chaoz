@@ -481,7 +481,7 @@ async fn connections(State(state): State<AppState>, headers: HeaderMap, axum::ex
             )
         })
         .collect();
-    let failed = state.store.audit_since(&["sign_in_failed", "token_refused", "admin_sign_in_failed"], now_ms() - days * 24 * 3600 * 1000, 200)?;
+    let failed = state.store.audit_since(&["sign_in_failed", "token_refused", "authorize_refused", "mcp_token_refused", "admin_sign_in_failed"], now_ms() - days * 24 * 3600 * 1000, 200)?;
     let failed_rows: String = failed
         .iter()
         .map(|e| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n", web::time_text(e.at_ms), esc(&e.action), esc(&e.actor), esc(&e.addr)))

@@ -340,6 +340,13 @@ Only a user who can write the note changes the request.
 `finish_request` sets the state `done` with the answer and the versions that the endpoint made after the take.
 The server never calls an agent. The agent asks for open requests when its user tells it to, or on a schedule at its provider.
 The audit log gets the entry `mcp_call` for each call of a tool, with the endpoint, the tool, and the note.
+The token answer of an endpoint grant gives the scope `mcp`, the scope that the client asked for.
+
+The audit log also keeps each refused sign-in of a client, with the reason and never with a token:
+
+- `authorize_refused`: the authorization request is not valid, for example an unknown client, a redirect address that the client did not register, or an endpoint that is off.
+- `token_refused`: the token endpoint gave no token, for example a missing parameter, an expired code, or a PKCE verifier that does not match.
+- `mcp_token_refused`: an MCP request has a token that the endpoint refuses, for example an expired token or a token of a different endpoint. A request with no token does not get an entry: a client sends it first, to find the sign-in.
 `GET /v1/endpoints/ID/log` gives these entries to the app.
 
 ### Web client
