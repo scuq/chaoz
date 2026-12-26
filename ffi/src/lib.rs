@@ -1119,10 +1119,16 @@ impl SyncFetched {
     }
 }
 
+/// The keychain access group that the iOS app and its extensions share (ADR-048).
+#[cfg(target_os = "ios")]
+const IOS_ACCESS_GROUP: &str = "6X9SR4MVJ7.at.73c.chaoz.shared";
+
 fn vault() -> Arc<dyn chaoz_sync::Vault> {
     #[cfg(target_os = "macos")]
     return Arc::new(chaoz_sync::vault::Keychain::new("app"));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "ios")]
+    return Arc::new(chaoz_sync::vault::Keychain::shared("app", IOS_ACCESS_GROUP));
+    #[cfg(not(target_vendor = "apple"))]
     Arc::new(chaoz_sync::MemoryVault::default())
 }
 

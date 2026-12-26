@@ -15,7 +15,8 @@ IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Stefan Nistelberger (6X9SR4
 VERSION="${VERSION:-$(cat app/Chaoz/VERSION)}"
 BUILD="$(git rev-list --count HEAD)"
 
-scripts/build-swift-core.sh
+# The Mac app needs only the macOS slice of the core.
+CHAOZ_MAC_ONLY=1 scripts/build-swift-core.sh
 # The page of the note editor (ADR-041): the editor of the web client for the WebEditor.
 (cd web/app && { [ -d node_modules ] || npm ci; } && node scripts/build-mac-editor.mjs)
 swift build -c release --package-path app/Chaoz --product Chaoz

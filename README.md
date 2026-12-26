@@ -59,13 +59,16 @@ You need Rust 1.90 or later. For the Swift package, you need Xcode 27 on a Mac w
 cargo test --workspace
 scripts/build-swift-core.sh
 swift test --package-path app/ChaozCore
+scripts/test-ios.sh app/ChaozCore ChaozCore   # the same tests on an iPhone Simulator
 node web/app/scripts/build-mac-editor.mjs   # the page of the note editor; needs web/app/node_modules
 swift test -c release --no-parallel --package-path app/ChaozEditor \
     --filter "ContractTests|WebEditorNativeTests|WebOutlineTests"
 ```
 
-`scripts/build-swift-core.sh` builds the Rust library and generates the Swift code with UniFFI.
-Run it again after each change in `core/` or `ffi/`.
+`scripts/build-swift-core.sh` builds the Rust library for macOS, iOS, and the iOS Simulator, and
+generates the Swift code with UniFFI. Run it again after each change in `core/` or `ffi/`. The iOS
+slices need the Rust targets from rustup (the script adds them). `CHAOZ_MAC_ONLY=1` builds only the
+macOS slice, as `scripts/build-app.sh` does.
 
 `app/ChaozEditor` is the editor of the app: `WebEditor` shows the editor and the outline of the
 web client in a WKWebView (ADR-041, ADR-042). So a feature of a text note or an outline is built

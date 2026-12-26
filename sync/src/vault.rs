@@ -1,4 +1,4 @@
-//! Where a device keeps its sign-in: the macOS Keychain, a file, or memory for tests.
+//! Where a device keeps its sign-in: the keychain of macOS or iOS, a file, or memory for tests.
 
 #[cfg(not(target_family = "wasm"))]
 use crate::Error;
@@ -79,26 +79,42 @@ impl Vault for FileVault {
     }
 }
 
-/// The sign-in as a generic password in the login keychain of macOS.
-#[cfg(target_os = "macos")]
+/// The sign-in as a generic password in the keychain: the login keychain on macOS, and the
+/// data-protection keychain on iOS, where an access group lets the extensions of the app read it
+/// (ADR-048).
+#[cfg(target_vendor = "apple")]
 pub struct Keychain {
     pub service: String,
     pub account: String,
+    /// The keychain access group, with the team prefix. None uses the default group of the program.
+    pub access_group: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 impl Keychain {
     /// The item of chaoz for one program, for example "app" or "cli".
     pub fn new(program: &str) -> Self {
-        Keychain { service: "chaoz sync".into(), account: program.into() }
+        Keychain { service: "chaoz sync".into(), account: program.into(), access_group: None }
+    }
+
+    /// The item of chaoz for one program in a shared keychain access group.
+    pub fn shared(program: &str, access_group: &str) -> Self {
+        Keychain { access_group: Some(access_group.into()), ..Self::new(program) }
+    }
+
+    fn options(&self) -> security_framework::passwords::PasswordOptions {
+        let mut o = security_framework::passwords::PasswordOptions::new_generic_password(&self.service, &self.account);
+        if let Some(group) = &self.access_group {
+            o.set_access_group(group);
+        }
+        o
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 impl Vault for Keychain {
     fn load(&self) -> Result<Option<Account>> {
-        use security_framework::passwords::get_generic_password;
-        match get_generic_password(&self.service, &self.account) {
+        match security_framework::passwords::generic_password(self.options()) {
             Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).map_err(|e| Error::Vault(e.to_string()))?)),
             // errSecItemNotFound
             Err(e) if e.code() == -25300 => Ok(None),
@@ -107,10 +123,10 @@ impl Vault for Keychain {
     }
     fn save(&self, account: &Account) -> Result<()> {
         let bytes = serde_json::to_vec(account).map_err(|e| Error::Vault(e.to_string()))?;
-        security_framework::passwords::set_generic_password(&self.service, &self.account, &bytes).map_err(|e| Error::Vault(e.to_string()))
+        security_framework::passwords::set_generic_password_options(&bytes, self.options()).map_err(|e| Error::Vault(e.to_string()))
     }
     fn delete(&self) -> Result<()> {
-        match security_framework::passwords::delete_generic_password(&self.service, &self.account) {
+        match security_framework::passwords::delete_generic_password_options(self.options()) {
             Err(e) if e.code() != -25300 => Err(Error::Vault(e.to_string())),
             _ => Ok(()),
         }

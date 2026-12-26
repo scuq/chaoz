@@ -57,11 +57,19 @@ func tempStore() throws -> (ChaozStore, URL) {
     }
 }
 
+#if os(iOS)
+@Test func theStoreOnIOSIsOneFileThatOpens() throws {
+    let db = StoreLocation.defaultStore()
+    #expect(db.lastPathComponent == "chaoz.db")
+    #expect(FileManager.default.fileExists(atPath: db.deletingLastPathComponent().path))
+}
+#else
 @Test func theStoreIsInApplicationSupportOfTheRealHome() {
     let db = StoreLocation.defaultStore().path
     #expect(db == StoreLocation.realHome().path + "/Library/Application Support/chaoz/chaoz.db")
     #expect(!db.contains("/Library/Containers/"), "not in the container of the app")
 }
+#endif
 
 @Test func backUpAllNotesWritesOneZip() throws {
     let (store, dir) = try tempStore()

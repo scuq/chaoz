@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "ChaozCore",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS("27.0"), .iOS("27.0")],
     products: [.library(name: "ChaozCore", targets: ["ChaozCore"])],
     targets: [
         .binaryTarget(name: "chaoz_ffiFFI", path: "ChaozFFI.xcframework"),
