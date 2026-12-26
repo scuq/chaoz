@@ -12,7 +12,7 @@ files: [server/src/oauth.rs, server/src/mcp.rs, server/src/admin.rs, server/test
 Claude connects to an MCP endpoint with OAuth, and the operator sees in the audit log why a sign-in of a client failed.
 
 ## Requirements
-- Claude asks for scope=mcp with the endpoint as the resource. The token answer gave the scope mcp:<id>, and Claude dropped the token: on omni each token exchange of Claude got 200 and was not used. The answer now gives the scope mcp for an endpoint grant.
+- The token answer gives the scope mcp for an endpoint grant: the scope that the client asked for. It was not the cause of the failed connect of Claude: Cloudflare blocked each request with the user agent Claude-User (its own 403 page, before Traefik). Claude does discovery, registration, and the token with a different user agent, so these worked. The fix for that is in Cloudflare, not in the server.
 - The audit log keeps authorize_refused, token_refused (with the reason: missing parameter, expired code, PKCE, used code, and so on), and mcp_token_refused (a token that the endpoint refuses; not a request with no token). No token goes into the log.
 - The admin page counts the new entries with the refused tokens.
 
