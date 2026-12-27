@@ -1,7 +1,7 @@
 ---
 id: F113
 title: iOS: sign-in with ASWebAuthenticationSession and sync in the foreground and in BGAppRefreshTask
-status: planned
+status: done
 phase: P05
 tags: [app, ios]
 decisions: [ADR-048]
@@ -19,3 +19,4 @@ The iOS app signs in to the server and syncs with no user action while it runs.
 - A change on the phone shows on the Mac at once when both are open.
 
 ## Acceptance
+sync/src/login.rs has begin_app_login and Login::finish_callback beside the loopback sign-in, and the FFI exposes sync_begin_app_login and SyncLogin.finish_callback; a sync test signs in with chaoz://callback and refuses a callback of a different sign-in or address. The server accepts exactly chaoz://callback for a client registration (server 0.3.23 on omni), and the test the_ios_app_signs_in_with_its_custom_scheme_redirect covers it. The iOS app signs in through ASWebAuthenticationSession and syncs at launch, on the return to the foreground, on the live channel while active, and in BGAppRefreshTask. The owner signed in on the iPhone against chaoz.abyle.org, and a change on the phone showed on the Mac.
