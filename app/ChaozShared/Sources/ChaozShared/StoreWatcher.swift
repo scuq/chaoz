@@ -4,13 +4,13 @@ import Foundation
 /// store file. Writes go to the write-ahead log, so the watcher watches that file; the caller
 /// compares data_version to skip its own writes.
 @MainActor
-final class StoreWatcher {
+public final class StoreWatcher {
     private let wal: String
     private var source: DispatchSourceFileSystemObject?
     private var pending: DispatchWorkItem?
     private let onChange: () -> Void
 
-    init(store path: String, onChange: @escaping () -> Void) {
+    public init(store path: String, onChange: @escaping () -> Void) {
         wal = path + "-wal"
         self.onChange = onChange
         watch()

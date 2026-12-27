@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [app, web]
 decisions: [ADR-047]
-files: [web/app/src/lib/chime.js, web/app/src/lib/reminders.js, web/app/src/SettingsDialog.svelte, web/app/test/reminders.test.mjs, scripts/chime-wav.mjs, scripts/build-app.sh, app/Chaoz/Resources/Reminder.wav, app/Chaoz/Sources/ChaozApp/Reminders.swift, app/Chaoz/Tests/ChaozAppTests/ReminderTests.swift]
+files: [web/app/src/lib/chime.js, web/app/src/lib/reminders.js, web/app/src/SettingsDialog.svelte, web/app/test/reminders.test.mjs, scripts/chime-wav.mjs, scripts/build-app.sh, app/Chaoz/Resources/Reminder.wav, app/ChaozShared/Sources/ChaozShared/Reminders.swift, app/Chaoz/Tests/ChaozAppTests/ReminderTests.swift]
 ---
 
 ## Goal

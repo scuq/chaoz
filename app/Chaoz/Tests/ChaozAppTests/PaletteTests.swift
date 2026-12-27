@@ -3,6 +3,7 @@ import ChaozCore
 import Foundation
 import Testing
 @testable import ChaozApp
+import ChaozShared
 
 @MainActor
 @Suite(.serialized) struct PaletteTests {
@@ -24,7 +25,7 @@ import Testing
         #expect(model.rows(for: ">").count == items.count, "> alone shows each command")
         for item in items {
             let found = model.rows(for: ">" + item.title).compactMap { row -> PaletteCommand? in
-                if case .command(let c) = row, c.item === item { return c }
+                if case .command(let c) = row, c.source === item { return c }
                 return nil
             }
             #expect(found.count == 1, "\(item.title) is in the palette")

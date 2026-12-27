@@ -1,4 +1,5 @@
 import AppKit
+import ChaozShared
 
 /// The palette (Command-K): one field over the commands and the notes. Up and Down choose a
 /// row, Return runs it, Escape closes the palette. The mouse is not necessary.

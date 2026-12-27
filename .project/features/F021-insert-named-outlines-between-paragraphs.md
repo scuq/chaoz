@@ -5,7 +5,7 @@ status: done
 phase: P02
 tags: [app, outliner]
 decisions: [ADR-022]
-files: [app/Chaoz/Sources/ChaozApp/Outliner/, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/NotePreview.swift, README.md]
+files: [app/Chaoz/Sources/ChaozApp/Outliner/, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/ChaozShared/Sources/ChaozShared/NotePreview.swift, README.md]
 ---
 
 ## Goal

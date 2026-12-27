@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [core, web, app]
 decisions: [ADR-047]
-files: [core/src/markdown.rs, core/src/notes.rs, core/src/lib.rs, core/src/peer.rs, core/tests/notes.rs, ffi/src/lib.rs, web/app/core/src/lib.rs, web/app/src/worker.js, web/app/src/App.svelte, web/app/src/SettingsDialog.svelte, web/app/src/lib/reminders.js, web/app/src/lib/styler.js, web/app/src/editor.css, web/app/test/reminders.test.mjs, web/app/test/styler.test.mjs, mcp/src/guide.md, app/Chaoz/Sources/ChaozApp/Reminders.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Tests/ChaozAppTests/ReminderTests.swift]
+files: [core/src/markdown.rs, core/src/notes.rs, core/src/lib.rs, core/src/peer.rs, core/tests/notes.rs, ffi/src/lib.rs, web/app/core/src/lib.rs, web/app/src/worker.js, web/app/src/App.svelte, web/app/src/SettingsDialog.svelte, web/app/src/lib/reminders.js, web/app/src/lib/styler.js, web/app/src/editor.css, web/app/test/reminders.test.mjs, web/app/test/styler.test.mjs, mcp/src/guide.md, app/ChaozShared/Sources/ChaozShared/Reminders.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Tests/ChaozAppTests/ReminderTests.swift]
 ---
 
 ## Goal

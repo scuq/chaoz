@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [server, mcp, app, web]
 decisions: [ADR-030]
-files: [server/src/mcp.rs, server/src/store.rs, server/tests/mcp.rs, ffi/src/lib.rs, app/Chaoz/Sources/ChaozApp/Endpoints.swift, app/Chaoz/Tests/ChaozAppTests/EndpointTests.swift, web/app/src/SettingsDialog.svelte, web/app/src/lib/endpoints.js, web/app/test/settings.test.mjs, web/app/test/sync.mjs, README.md, docs/server.md]
+files: [server/src/mcp.rs, server/src/store.rs, server/tests/mcp.rs, ffi/src/lib.rs, app/Chaoz/Sources/ChaozApp/Endpoints.swift, app/ChaozShared/Tests/ChaozSharedTests/EndpointTests.swift, web/app/src/SettingsDialog.svelte, web/app/src/lib/endpoints.js, web/app/test/settings.test.mjs, web/app/test/sync.mjs, README.md, docs/server.md]
 ---
 
 ## Goal

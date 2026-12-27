@@ -1,20 +1,10 @@
 import AppKit
 import ChaozCore
+import ChaozShared
 
-/// The texts of the history window, apart from the views for the tests (F034).
+/// The body of a version in the history window, with the fonts and colors of the Mac.
 @MainActor
-enum HistoryText {
-    /// The first line of a row: the time and the author, with a mark for an agent.
-    static func title(_ v: VersionEntry, calendar: Calendar = .current, now: Date = Date()) -> String {
-        let at = Date(timeIntervalSince1970: Double(v.atMs) / 1000)
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = calendar.timeZone
-        f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : "yyyy-MM-dd HH:mm"
-        let who = v.author.isEmpty ? "before the history" : v.author
-        return "\(f.string(from: at))  ·  \(who)\(v.agent ? " (agent)" : "")"
-    }
-
+extension HistoryText {
     /// A version as Markdown, or compared with the current note: each added line with "+ ", each
     /// removed line with "− " and struck through. Gray marks the lines that stay, so that the
     /// change stands out with no new color (ADR-018).

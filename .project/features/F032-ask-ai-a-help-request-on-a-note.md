@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [app, core, store, sync]
 decisions: [ADR-026, ADR-029]
-files: [core/src/attach.rs, core/src/peer.rs, core/src/store.rs, core/src/lib.rs, core/Cargo.toml, server/src/attach.rs, server/src/sync.rs, server/src/app.rs, server/src/config.rs, server/src/store.rs, server/src/lib.rs, sync/src/lib.rs, sync/tests/client.rs, cli/src/export.rs, cli/src/main.rs, cli/tests/cli.rs, ffi/src/lib.rs, app/ChaozEditor/Sources/ChaozEditor/TextKit2Editor.swift, app/ChaozEditor/Sources/ChaozEditor/NoteEditor.swift, app/ChaozEditor/Tests/ChaozEditorTests/AttachmentTests.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/Sync.swift, app/Chaoz/Sources/ChaozApp/NoteList.swift, app/Chaoz/Sources/ChaozApp/NotePreview.swift, app/Chaoz/Tests/ChaozAppTests/NoteListTests.swift, docs/server.md, README.md]
+files: [core/src/attach.rs, core/src/peer.rs, core/src/store.rs, core/src/lib.rs, core/Cargo.toml, server/src/attach.rs, server/src/sync.rs, server/src/app.rs, server/src/config.rs, server/src/store.rs, server/src/lib.rs, sync/src/lib.rs, sync/tests/client.rs, cli/src/export.rs, cli/src/main.rs, cli/tests/cli.rs, ffi/src/lib.rs, app/ChaozEditor/Sources/ChaozEditor/TextKit2Editor.swift, app/ChaozEditor/Sources/ChaozEditor/NoteEditor.swift, app/ChaozEditor/Tests/ChaozEditorTests/AttachmentTests.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/Sync.swift, app/Chaoz/Sources/ChaozApp/NoteList.swift, app/ChaozShared/Sources/ChaozShared/NotePreview.swift, app/Chaoz/Tests/ChaozAppTests/NoteListTests.swift, docs/server.md, README.md]
 ---
 
 ## Goal

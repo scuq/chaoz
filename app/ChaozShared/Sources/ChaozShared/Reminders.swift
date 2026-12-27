@@ -1,47 +1,47 @@
-import AppKit
+import Foundation
 import ChaozCore
 import UserNotifications
 
 /// The plan of the reminders of the tasks (F106, ADR-047), with no system call, so that the tests
 /// can check it. A reminder has an id from its note, its time, and its text.
-struct ReminderPlan: Equatable {
-    struct Entry: Equatable {
-        let id: String
-        let note: String
-        let date: Date
-        let text: String
-        let at: String
+public struct ReminderPlan: Equatable {
+    public struct Entry: Equatable {
+        public let id: String
+        public let note: String
+        public let date: Date
+        public let text: String
+        public let at: String
     }
 
-    /// macOS keeps at most 64 pending notifications of an app.
-    static let maxPending = 60
+    /// macOS and iOS keep at most 64 pending notifications of an app.
+    public static let maxPending = 60
     /// At most this many missed reminders show at once.
-    static let maxMissed = 5
+    public static let maxMissed = 5
     /// A missed reminder older than this does not show.
-    static let missedWindow: TimeInterval = 7 * 86400
+    public static let missedWindow: TimeInterval = 7 * 86400
 
     /// The reminders to schedule, the earliest first.
-    var schedule: [Entry] = []
+    public var schedule: [Entry] = []
     /// The reminders that are due and were never scheduled: they show now.
-    var now: [Entry] = []
+    public var now: [Entry] = []
     /// The ids that are scheduled or shown, for the next plan.
-    var known: Set<String> = []
+    public var known: Set<String> = []
 
     /// The local time of "YYYY-MM-DD HH:MM".
-    static func date(_ at: String, calendar: Calendar = .current) -> Date? {
+    public static func date(_ at: String, calendar: Calendar = .current) -> Date? {
         let p = at.split(whereSeparator: { $0 == "-" || $0 == " " || $0 == ":" }).compactMap { Int($0) }
         guard p.count == 5 else { return nil }
         return calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: p[3], minute: p[4]))
     }
 
-    static func entries(_ rows: [Reminder], calendar: Calendar = .current) -> [Entry] {
+    public static func entries(_ rows: [Reminder], calendar: Calendar = .current) -> [Entry] {
         rows.compactMap { r in
             date(r.at, calendar: calendar).map { Entry(id: "chaoz.reminder|\(r.note)|\(r.at)|\(r.text)", note: r.note, date: $0, text: r.text, at: r.at) }
         }
     }
 
     /// `known` nil: the first start of the app; the reminders of the past do not show.
-    static func make(_ entries: [Entry], known: Set<String>?, now: Date) -> ReminderPlan {
+    public static func make(_ entries: [Entry], known: Set<String>?, now: Date) -> ReminderPlan {
         var plan = ReminderPlan()
         let past = entries.filter { $0.date <= now }
         let future = entries.filter { $0.date > now }
@@ -58,19 +58,19 @@ struct ReminderPlan: Equatable {
 /// also when the app does not run; a reminder that came by sync while the app did not run shows
 /// at the next start. A click opens the note.
 @MainActor
-final class Reminders: NSObject, UNUserNotificationCenterDelegate {
+public final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     private static let knownKey = "chaoz.reminders.known"
     private var last: [ReminderPlan.Entry]?
     /// No notification before start: the snapshot mode and the benchmarks never start it.
     private var started = false
-    var onOpen: ((String) -> Void)?
+    public var onOpen: ((String) -> Void)?
 
     /// Notifications need an app bundle: `swift run` and the tests have none.
     private var center: UNUserNotificationCenter? {
         Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
     }
 
-    func start() {
+    public func start() {
         guard let center else { return }
         started = true
         center.delegate = self
@@ -78,7 +78,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Plans the notifications again if the reminders changed.
-    func update(_ store: ChaozStore) {
+    public func update(_ store: ChaozStore) {
         guard started, let center, let rows = try? store.reminders() else { return }
         let entries = ReminderPlan.entries(rows)
         guard entries != last else { return }
@@ -105,7 +105,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
 
     /// The 8-bit chime of a reminder (F107), in Contents/Resources of the app bundle.
     /// scripts/chime-wav.mjs makes it; System Settings › Notifications › Chaoz turns it off.
-    nonisolated static let soundFile = "Reminder.wav"
+    public nonisolated static let soundFile = "Reminder.wav"
 
     private nonisolated static func request(_ e: ReminderPlan.Entry, trigger: UNNotificationTrigger?) -> UNNotificationRequest {
         let c = UNMutableNotificationContent()
@@ -117,12 +117,12 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         return UNNotificationRequest(identifier: e.id, content: c, trigger: trigger)
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound, .list])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let note = response.notification.request.content.userInfo["note"] as? String
         DispatchQueue.main.async {

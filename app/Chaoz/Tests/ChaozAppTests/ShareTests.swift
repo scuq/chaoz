@@ -2,6 +2,7 @@ import ChaozCore
 import Foundation
 import Testing
 @testable import ChaozApp
+import ChaozShared
 
 /// F033: the texts of a shared note in the list, the status line, and Note › Share.
 @MainActor

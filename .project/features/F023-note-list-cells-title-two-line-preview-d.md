@@ -5,7 +5,7 @@ status: done
 phase: P01
 tags: [app, design]
 decisions: []
-files: [app/Chaoz/Sources/ChaozApp/NoteList.swift, app/Chaoz/Sources/ChaozApp/NotePreview.swift, app/Chaoz/Sources/ChaozApp/Noir.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Tests/ChaozAppTests/NoteListTests.swift, README.md]
+files: [app/Chaoz/Sources/ChaozApp/NoteList.swift, app/ChaozShared/Sources/ChaozShared/NotePreview.swift, app/Chaoz/Sources/ChaozApp/Noir.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Tests/ChaozAppTests/NoteListTests.swift, README.md]
 ---
 
 ## Goal

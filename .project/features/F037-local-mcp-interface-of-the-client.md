@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [ai, cli]
 decisions: [ADR-030, ADR-016]
-files: [core/src/store.rs, core/src/version.rs, core/src/help.rs, core/tests/two_handles.rs, mcp/src/lib.rs, mcp/src/local.rs, cli/Cargo.toml, cli/src/main.rs, cli/src/mcp.rs, cli/tests/mcp.rs, ffi/src/lib.rs, server/src/mcp.rs, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/Help.swift, app/Chaoz/Tests/ChaozAppTests/HelpTests.swift, Cargo.lock, README.md]
+files: [core/src/store.rs, core/src/version.rs, core/src/help.rs, core/tests/two_handles.rs, mcp/src/lib.rs, mcp/src/local.rs, cli/Cargo.toml, cli/src/main.rs, cli/src/mcp.rs, cli/tests/mcp.rs, ffi/src/lib.rs, server/src/mcp.rs, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/Help.swift, app/ChaozShared/Tests/ChaozSharedTests/HelpTests.swift, Cargo.lock, README.md]
 ---
 
 ## Goal

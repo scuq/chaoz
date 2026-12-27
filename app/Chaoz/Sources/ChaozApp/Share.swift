@@ -1,5 +1,6 @@
 import AppKit
 import ChaozCore
+import ChaozShared
 
 /// Note › Share (F033): the owner adds a user by name with the role read or write, changes a
 /// role, and removes a member. A member sees the owner and its role, and can leave the note.

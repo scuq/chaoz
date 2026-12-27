@@ -60,6 +60,8 @@ cargo test --workspace
 scripts/build-swift-core.sh
 swift test --package-path app/ChaozCore
 scripts/test-ios.sh app/ChaozCore ChaozCore   # the same tests on an iPhone Simulator
+swift test --package-path app/ChaozShared
+scripts/test-ios.sh app/ChaozShared ChaozShared
 node web/app/scripts/build-mac-editor.mjs   # the page of the note editor; needs web/app/node_modules
 swift test -c release --no-parallel --package-path app/ChaozEditor \
     --filter "ContractTests|WebEditorNativeTests|WebOutlineTests|RestoreTests"
@@ -71,6 +73,11 @@ scripts/test-ios.sh app/ChaozEditor ChaozEditor -configuration Release ENABLE_TE
 generates the Swift code with UniFFI. Run it again after each change in `core/` or `ffi/`. The iOS
 slices need the Rust targets from rustup (the script adds them). `CHAOZ_MAC_ONLY=1` builds only the
 macOS slice, as `scripts/build-app.sh` does.
+
+`app/ChaozShared` holds the logic of the Mac app that needs no AppKit, for the Mac app and the
+iOS app (ADR-048): the sync controller (each app gives its `SyncPlatform`), the palette model, the
+sidebar entries, the reminder plan, the note preview, and the texts of Ask AI, History, and AI
+Endpoints. Its tests run on macOS and on the iOS Simulator.
 
 `app/ChaozEditor` is the editor of the app: `WebEditor` shows the editor and the outline of the
 web client in a WKWebView (ADR-041, ADR-042), on macOS and on iOS (ADR-048). So a feature of a

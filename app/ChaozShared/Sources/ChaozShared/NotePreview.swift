@@ -2,9 +2,9 @@ import Foundation
 
 /// The text of a note as the note list shows it: the title, and a preview of the text after it
 /// without the Markdown marks (F023).
-enum NotePreview {
+public enum NotePreview {
     /// The hashes of the images of attachments in a text, up to `limit` (F032).
-    static func imageHashes(_ text: String, limit: Int = 3) -> [String] {
+    public static func imageHashes(_ text: String, limit: Int = 3) -> [String] {
         var out: [String] = []
         var rest = Substring(text)
         while out.count < limit, let r = rest.range(of: "](att:") {
@@ -19,7 +19,7 @@ enum NotePreview {
     }
 
     /// The lines of the text that have content, trimmed, without a table of contents (F073).
-    static func lines(_ text: String) -> [Substring] {
+    public static func lines(_ text: String) -> [Substring] {
         text.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && NoteParts.id(inLine: $0) == nil && $0.lowercased() != "[[_toc_]]" }
@@ -27,7 +27,7 @@ enum NotePreview {
     }
 
     /// The first line with content, as plain text.
-    static func title(_ text: String) -> String {
+    public static func title(_ text: String) -> String {
         guard let l = lines(text).first else { return "New note" }
         let t = plain(l)
         return t.isEmpty ? "New note" : String(t.prefix(80))
@@ -35,7 +35,7 @@ enum NotePreview {
 
     /// The lines after the title as plain text in one paragraph, for two lines of the list.
     /// Code blocks, fences, table rules, and horizontal rules are left out.
-    static func preview(_ text: String, limit: Int = 240) -> String {
+    public static func preview(_ text: String, limit: Int = 240) -> String {
         var out = ""
         var inFence = false
         for l in lines(text).dropFirst() {
@@ -57,7 +57,7 @@ enum NotePreview {
 
     /// One line without the marks of headings, quotes, lists, tasks, emphasis, code, links,
     /// images, and tables.
-    static func plain(_ line: Substring) -> String {
+    public static func plain(_ line: Substring) -> String {
         var s = String(line)
         // Line marks: quotes, then a heading, list item, or task.
         while s.hasPrefix(">") { s = String(s.dropFirst()).trimmingCharacters(in: .whitespaces) }

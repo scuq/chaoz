@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [ai, app, core]
 decisions: [ADR-030]
-files: [core/src/help.rs, core/src/lib.rs, core/src/store.rs, core/src/peer.rs, core/src/error.rs, core/tests/help.rs, mcp/src/lib.rs, mcp/src/local.rs, mcp/tests/tools.rs, server/src/mcp.rs, server/src/sync.rs, sync/tests/client.rs, ffi/src/lib.rs, app/Chaoz/Sources/ChaozApp/Help.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/NoteList.swift, app/Chaoz/Sources/ChaozApp/History.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/Sync.swift, app/Chaoz/Tests/ChaozAppTests/HelpTests.swift, docs/server.md, README.md]
+files: [core/src/help.rs, core/src/lib.rs, core/src/store.rs, core/src/peer.rs, core/src/error.rs, core/tests/help.rs, mcp/src/lib.rs, mcp/src/local.rs, mcp/tests/tools.rs, server/src/mcp.rs, server/src/sync.rs, sync/tests/client.rs, ffi/src/lib.rs, app/Chaoz/Sources/ChaozApp/Help.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/NoteList.swift, app/Chaoz/Sources/ChaozApp/History.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/Sync.swift, app/ChaozShared/Tests/ChaozSharedTests/HelpTests.swift, docs/server.md, README.md]
 ---
 
 ## Goal

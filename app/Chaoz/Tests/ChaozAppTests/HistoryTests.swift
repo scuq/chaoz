@@ -3,22 +3,11 @@ import ChaozCore
 import Foundation
 import Testing
 @testable import ChaozApp
+import ChaozShared
 
 /// F034: the texts of Note › History, and a restore with its undo in a scratch store.
 @MainActor
 @Suite struct HistoryTests {
-    @Test func aRowShowsTheTimeTheAuthorAndTheAgent() {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC")!
-        let at: UInt64 = 1_796_515_200_000 // 2026-12-06 00:00 UTC
-        let v = VersionEntry(seq: 3, atMs: at + 9 * 3_600_000, author: "Claude", agent: true, summary: "+3 words")
-        let sameDay = Date(timeIntervalSince1970: Double(at) / 1000 + 20 * 3600)
-        #expect(HistoryText.title(v, calendar: cal, now: sameDay) == "09:00  ·  Claude (agent)")
-        let later = Date(timeIntervalSince1970: Double(at) / 1000 + 3 * 86400)
-        let first = VersionEntry(seq: 1, atMs: at, author: "", agent: false, summary: "first version")
-        #expect(HistoryText.title(first, calendar: cal, now: later) == "2026-12-06 00:00  ·  before the history")
-    }
-
     @Test func theComparisonMarksTheAddedAndTheRemovedLines() {
         let font = NSFont.systemFont(ofSize: 12)
         let s = HistoryText.body(version: "Plan\nold line\nend", current: "Plan\nnew line\nend", font: font)

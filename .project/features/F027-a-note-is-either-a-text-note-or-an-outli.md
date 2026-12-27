@@ -5,7 +5,7 @@ status: done
 phase: P02
 tags: [app, outliner]
 decisions: [ADR-023, ADR-020]
-files: [app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/Outliner/, app/Chaoz/Tests/ChaozAppTests/NoteModeTests.swift, app/Chaoz/Tests/ChaozAppTests/OutlinerTests.swift, app/Chaoz/Tests/ChaozAppTests/OutlineCommandTests.swift, cli/src/export.rs, README.md]
+files: [app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/Outliner/, app/ChaozShared/Tests/ChaozSharedTests/NoteModeTests.swift, app/Chaoz/Tests/ChaozAppTests/OutlinerTests.swift, app/Chaoz/Tests/ChaozAppTests/OutlineCommandTests.swift, cli/src/export.rs, README.md]
 ---
 
 ## Goal

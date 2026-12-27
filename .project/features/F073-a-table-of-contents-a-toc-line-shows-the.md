@@ -5,7 +5,7 @@ status: done
 phase: P01
 tags: []
 decisions: []
-files: [web/app/src/lib/toc.js, web/app/src/lib/editor.js, web/app/src/editor.css, web/app/src/lib/preview.js, app/Chaoz/Sources/ChaozApp/NotePreview.swift, app/Chaoz/Tests/ChaozAppTests/NoteListTests.swift, web/app/test/toc.test.mjs, web/app/test/e2e.mjs, web/app/test.sh, mcp/src/guide.md, README.md]
+files: [web/app/src/lib/toc.js, web/app/src/lib/editor.js, web/app/src/editor.css, web/app/src/lib/preview.js, app/ChaozShared/Sources/ChaozShared/NotePreview.swift, app/Chaoz/Tests/ChaozAppTests/NoteListTests.swift, web/app/test/toc.test.mjs, web/app/test/e2e.mjs, web/app/test.sh, mcp/src/guide.md, README.md]
 ---
 
 ## Goal

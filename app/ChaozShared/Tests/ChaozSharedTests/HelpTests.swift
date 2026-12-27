@@ -1,7 +1,7 @@
 import ChaozCore
 import Foundation
 import Testing
-@testable import ChaozApp
+@testable import ChaozShared
 
 /// F036: the texts of a help request in the bar over the note and in the note list, and the
 /// request in a store through the interface of the core.

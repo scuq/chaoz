@@ -1,9 +1,7 @@
-import AppKit
 import ChaozCore
-import ChaozEditor
 import Foundation
 import Testing
-@testable import ChaozApp
+@testable import ChaozShared
 
 /// F027: a note is a text note or an outline, set by its items (ADR-023). The convert in both
 /// directions is in WebOutlineTests of ChaozEditor and in the tests of the web client.

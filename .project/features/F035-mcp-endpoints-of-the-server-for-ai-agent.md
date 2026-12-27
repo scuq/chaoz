@@ -5,7 +5,7 @@ status: done
 phase: P03
 tags: [ai, server]
 decisions: [ADR-030, ADR-028]
-files: [mcp/, Cargo.toml, Cargo.lock, core/src/notes.rs, server/src/mcp.rs, server/src/oauth.rs, server/src/sync.rs, server/src/store.rs, server/src/app.rs, server/src/lib.rs, server/Cargo.toml, server/tests/mcp.rs, server/tests/sync.rs, sync/src/lib.rs, sync/tests/client.rs, ffi/src/lib.rs, ffi/Cargo.toml, app/Chaoz/Sources/ChaozApp/Endpoints.swift, app/Chaoz/Sources/ChaozApp/Settings.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/Sync.swift, app/Chaoz/Tests/ChaozAppTests/EndpointTests.swift, docs/server.md, README.md]
+files: [mcp/, Cargo.toml, Cargo.lock, core/src/notes.rs, server/src/mcp.rs, server/src/oauth.rs, server/src/sync.rs, server/src/store.rs, server/src/app.rs, server/src/lib.rs, server/Cargo.toml, server/tests/mcp.rs, server/tests/sync.rs, sync/src/lib.rs, sync/tests/client.rs, ffi/src/lib.rs, ffi/Cargo.toml, app/Chaoz/Sources/ChaozApp/Endpoints.swift, app/Chaoz/Sources/ChaozApp/Settings.swift, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/Sync.swift, app/ChaozShared/Tests/ChaozSharedTests/EndpointTests.swift, docs/server.md, README.md]
 ---
 
 ## Goal

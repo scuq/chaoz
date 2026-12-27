@@ -3,37 +3,11 @@ import ChaozEditor
 import Foundation
 import Testing
 @testable import ChaozApp
+import ChaozShared
 
 /// F023: the cells of the note list.
 @MainActor
 @Suite struct NoteListTests {
-    @Test func thePreviewHasNoMarkdownMarks() {
-        let note = """
-        # The **benchmark** finished
-
-        ## Results (7 days)
-        - [x] a *done* task with `code`
-        > a quote with a [link](https://a.b) and [[Other note]] and ![img](a.png)
-        snake_case_word stays, _this_ goes, ~~gone~~ too
-
-        ```
-        let x = 1
-        ```
-        | Variant | AUC |
-        |---|---|
-        | SecureBERT | 0.80 |
-        ---
-        """
-        #expect(NotePreview.title(note) == "The benchmark finished")
-        #expect(NotePreview.preview(note) ==
-            "Results (7 days) a done task with code a quote with a link and Other note and "
-            + "snake_case_word stays, this goes, gone too Variant · AUC SecureBERT · 0.80")
-        #expect(NotePreview.preview("only a title") == "")
-        #expect(NotePreview.preview("t\n" + String(repeating: "word ", count: 200)).count == 240)
-        #expect(NotePreview.title("") == "New note")
-        #expect(NotePreview.title("[[_TOC_]]\nReal title") == "Real title", "a table of contents is no text (F073)")
-    }
-
     @Test func aRightClickOnANoteHasAMenu() {
         let list = NoteList()
         _ = list.view
@@ -48,25 +22,6 @@ import Testing
         #expect(today.contains(":") || today.contains("."), "a time: \(today)")
         let lastYear = cal.date(byAdding: .year, value: -1, to: now)!
         #expect(list.dateText(lastYear, now: now).contains(String(cal.component(.year, from: lastYear))))
-    }
-}
-
-/// F024: the tag tree of the sidebar.
-@MainActor
-@Suite struct SidebarTests {
-    @Test func tagsNestAtTheSlash() {
-        let roots = SidebarNode.tree(["idea", "work/chaoz", "Work/ops/net", "work"])
-        #expect(roots.map(\.title) == ["idea", "work"])
-        let work = roots[1]
-        #expect(work.entry == .tag("work"))
-        #expect(work.children.map(\.title) == ["chaoz", "ops"])
-        #expect(work.children[1].children.map(\.entry) == [.tag("Work/ops/net")])
-    }
-
-    @Test func todayStartsAtMidnight() {
-        let now = Date()
-        guard case .changedSince(let ms) = SidebarEntry.today.filter(now: now) else { Issue.record("no time"); return }
-        #expect(Double(ms) / 1000 == Calendar.current.startOfDay(for: now).timeIntervalSince1970)
     }
 }
 
@@ -110,14 +65,6 @@ import Testing
 }
 
 /// F032: the list shows up to three images of a note.
-@Suite struct ImageListTests {
-    @Test func theListTakesTheFirstThreeImagesOnly() {
-        let h = (0..<5).map { String(repeating: String($0), count: 64) }
-        let text = "Shots\n![a](att:\(h[0]))\n[file](att:\(h[1]))\n![b](att:\(h[2])) ![c](att:\(h[3]))\n![d](att:\(h[4]))\n![a](att:\(h[0]))"
-        #expect(NotePreview.imageHashes(text) == [h[0], h[2], h[3]], "a link to a file is not an image")
-    }
-}
-
 /// F031: a note that the server refused is read-only in the store, and the editor does not take keys.
 @MainActor
 @Suite struct ReadOnlyNoteTests {

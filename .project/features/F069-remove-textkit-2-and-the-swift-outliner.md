@@ -5,7 +5,7 @@ status: done
 phase: P02
 tags: [editor, app, outline]
 decisions: [ADR-042]
-files: [app/ChaozEditor/Sources/ChaozEditor/, app/ChaozEditor/Tests/ChaozEditorTests/, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/Chaoz/Sources/ChaozApp/NoteParts.swift, app/Chaoz/Tests/ChaozAppTests/, web/app/src/host/mac.js, web/app/src/OutlineView.svelte, README.md, .claude/skills/codemirror-editor/SKILL.md, .project/config, .github/workflows/app.yml]
+files: [app/ChaozEditor/Sources/ChaozEditor/, app/ChaozEditor/Tests/ChaozEditorTests/, app/Chaoz/Sources/ChaozApp/AppDelegate.swift, app/Chaoz/Sources/ChaozApp/MainMenu.swift, app/ChaozShared/Sources/ChaozShared/NoteParts.swift, app/Chaoz/Tests/ChaozAppTests/, web/app/src/host/mac.js, web/app/src/OutlineView.svelte, README.md, .claude/skills/codemirror-editor/SKILL.md, .project/config, .github/workflows/app.yml]
 ---
 
 ## Goal

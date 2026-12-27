@@ -1,7 +1,7 @@
 import ChaozCore
 import Foundation
 import Testing
-@testable import ChaozApp
+@testable import ChaozShared
 
 /// F035: the texts and the checks of Settings › AI Endpoints.
 @MainActor
@@ -37,17 +37,5 @@ import Testing
         #expect(EndpointText.scopeIndex(kept) == 3)
         #expect(EndpointText.scopeItems(keeping: ["a", "b"]).last == "Its 2 notes")
         #expect(EndpointText.scopeItems(keeping: []) == EndpointText.scopes)
-    }
-
-    /// F083: selecting an endpoint fills the form, and New empties it.
-    @Test func theWindowFillsTheFormWithTheSelectedEndpoint() {
-        let w = EndpointsWindow()
-        let spec = EndpointSpec(name: "claude-code-macosx", scope: "tag", tag: "ai", notes: [], shared: false, write: true, create: true, endsMs: 0, mark: "ai-assisted")
-        let e = EndpointInfo(id: "e1", url: "https://example.test/mcp/e1", spec: spec, enabled: true, hasToken: false)
-        w.show([e])
-        w.fill(e)
-        #expect(w.editing?.id == "e1")
-        w.startNew()
-        #expect(w.editing == nil)
     }
 }

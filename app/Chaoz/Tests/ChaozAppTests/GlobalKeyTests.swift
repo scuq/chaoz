@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import Foundation
 import Testing
 @testable import ChaozApp
+import ChaozShared
 
 @MainActor
 @Suite(.serialized) struct GlobalKeyTests {

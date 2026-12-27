@@ -2,6 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import ChaozCore
 import ChaozEditor
+import ChaozShared
 
 /// The editor of text notes and outlines: the editor and the outline of the web client in a web
 /// view (ADR-041, ADR-042). Its calls do not wait for the page.
@@ -42,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
     private var settings = AppSettings.load()
     private var settingsWindow: SettingsWindow?
     /// The sync with the server (F031).
-    let sync = SyncController()
+    let sync = SyncController(platform: .mac)
     /// Note › History of the open note (F034).
     private var historyWindow: HistoryWindow?
     /// Note › Share of the open note (F033).
