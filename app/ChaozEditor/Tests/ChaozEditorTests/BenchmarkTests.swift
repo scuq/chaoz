@@ -102,6 +102,17 @@ import Testing
                 })
             }
             #expect(apply(e.takeChanges(), to: text) == e.text)
+            // The work of a key without the wait for the next frame: the key, and the layout that
+            // isVisible reads. Only printed: on a display with frames of 16.7 ms (60 Hz), the
+            // measure above is at least one frame, so this shows how much of it is the editor.
+            var work: [Double] = []
+            for ch in "and a second sentence with more words in it " {
+                work.append(ms {
+                    e.simulate(.type(String(ch)))
+                    _ = e.isVisible(e.selection.location)
+                })
+            }
+            _ = report("key press, work without the frame (printed only)", work, budget: 16)
             #expect(report("key press in a paragraph of 2,000 words", samples, budget: 16) <= 16 * Self.scale)
         }
     }

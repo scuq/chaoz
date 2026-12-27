@@ -1,0 +1,56 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		E341978539A281F82F8D3582 /* ref:HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
+		A9D667CB4F5F6E33F4A69C76 /* ref:BenchmarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchmarkTests.swift; sourceTree = "<group>"; };
+		12EE1FD37D2475C7A7490F45 /* ref:ContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContractTests.swift; sourceTree = "<group>"; };
+		23ED00D0AC77B20AE2BAF21F /* ref:OutlineBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutlineBarTests.swift; sourceTree = "<group>"; };
+		E07BA64B0805FCBEDBF72715 /* ref:RestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreTests.swift; sourceTree = "<group>"; };
+		0D8F1C62D18DC5F940075FC8 /* ref:Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Support.swift; sourceTree = "<group>"; };
+		449F36BABB0FF4DD25A10D30 /* ref:WebEditorNativeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebEditorNativeTests.swift; sourceTree = "<group>"; };
+		21A57E071546848B0E2CD684 /* ref:WebOutlineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebOutlineTests.swift; sourceTree = "<group>"; };
+		FE930DE1182D979D65C54991 /* ref:app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EditorTestHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2F24C8D5B9A5A8BD5B02F193 /* ref:xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChaozEditorDeviceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		24DC624609BDDB3FF09CD2DA /* bf:HostApp.swift */ = {isa = PBXBuildFile; fileRef = E341978539A281F82F8D3582; };
+		265228509B710BD6D2C4DFBA /* bf:BenchmarkTests.swift */ = {isa = PBXBuildFile; fileRef = A9D667CB4F5F6E33F4A69C76; };
+		2C0DE03DCEADEC4DD80FF5CF /* bf:ContractTests.swift */ = {isa = PBXBuildFile; fileRef = 12EE1FD37D2475C7A7490F45; };
+		8CB07C7CF09BCDC8E39FB8D3 /* bf:OutlineBarTests.swift */ = {isa = PBXBuildFile; fileRef = 23ED00D0AC77B20AE2BAF21F; };
+		766FD375685B74FE0189D763 /* bf:RestoreTests.swift */ = {isa = PBXBuildFile; fileRef = E07BA64B0805FCBEDBF72715; };
+		B990973C0E0201EF56B0A90F /* bf:Support.swift */ = {isa = PBXBuildFile; fileRef = 0D8F1C62D18DC5F940075FC8; };
+		19278C09A21BD422E03BADF5 /* bf:WebEditorNativeTests.swift */ = {isa = PBXBuildFile; fileRef = 449F36BABB0FF4DD25A10D30; };
+		508342746B42336943EACEE6 /* bf:WebOutlineTests.swift */ = {isa = PBXBuildFile; fileRef = 21A57E071546848B0E2CD684; };
+		5C6B2A4DAFB9B078EE4912CB /* bf:pkg:ChaozEditor */ = {isa = PBXBuildFile; productRef = 2450DA171BB73371098EDBCA; };
+		DDC2C93EAE5E24A90A9BD0DA /* bf:pkg:ChaozCore */ = {isa = PBXBuildFile; productRef = 9281C969B38AE40BA7203326; };
+		518DA81DB9B99529C0C0AEBE /* group:main */ = {isa = PBXGroup; children = (E32D6E90B3A7591CF1BCE04F, A0937472EE5878FA82CB0F7E, 547D009064F7C3F13BEF3460, ); sourceTree = "<group>"; };
+		E32D6E90B3A7591CF1BCE04F /* group:host */ = {isa = PBXGroup; children = (E341978539A281F82F8D3582, ); path = Host; sourceTree = "<group>"; };
+		A0937472EE5878FA82CB0F7E /* group:tests */ = {isa = PBXGroup; children = (A9D667CB4F5F6E33F4A69C76, 12EE1FD37D2475C7A7490F45, 23ED00D0AC77B20AE2BAF21F, E07BA64B0805FCBEDBF72715, 0D8F1C62D18DC5F940075FC8, 449F36BABB0FF4DD25A10D30, 21A57E071546848B0E2CD684, ); name = ChaozEditorTests; path = ../Tests/ChaozEditorTests; sourceTree = "<group>"; };
+		547D009064F7C3F13BEF3460 /* group:products */ = {isa = PBXGroup; children = (FE930DE1182D979D65C54991, 2F24C8D5B9A5A8BD5B02F193, ); name = Products; sourceTree = "<group>"; };
+		8176D7678BAE4C46845358D3 /* ph:app:src */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (24DC624609BDDB3FF09CD2DA, ); runOnlyForDeploymentPostprocessing = 0; };
+		0CD125DB77DB5E95C85E0AE4 /* ph:app:fw */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		8A5478AFB023933B4611F16B /* ph:t:src */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (265228509B710BD6D2C4DFBA, 2C0DE03DCEADEC4DD80FF5CF, 8CB07C7CF09BCDC8E39FB8D3, 766FD375685B74FE0189D763, B990973C0E0201EF56B0A90F, 19278C09A21BD422E03BADF5, 508342746B42336943EACEE6, ); runOnlyForDeploymentPostprocessing = 0; };
+		FEF8D579FBA94F3805A65C6C /* ph:t:fw */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (5C6B2A4DAFB9B078EE4912CB, DDC2C93EAE5E24A90A9BD0DA, ); runOnlyForDeploymentPostprocessing = 0; };
+		0D0672C1D1EF9C50B4B5CE91 /* pkg:editor */ = {isa = XCLocalSwiftPackageReference; relativePath = ..; };
+		3A145FCFE53BA5B3CED3A1CA /* pkg:core */ = {isa = XCLocalSwiftPackageReference; relativePath = ../../ChaozCore; };
+		2450DA171BB73371098EDBCA /* pd:ChaozEditor */ = {isa = XCSwiftPackageProductDependency; package = 0D0672C1D1EF9C50B4B5CE91; productName = ChaozEditor; };
+		9281C969B38AE40BA7203326 /* pd:ChaozCore */ = {isa = XCSwiftPackageProductDependency; package = 3A145FCFE53BA5B3CED3A1CA; productName = ChaozCore; };
+		431387EB7262E1CFC79B125E /* proxy */ = {isa = PBXContainerItemProxy; containerPortal = 46F86FAA6BBF9AC94A7E4595; proxyType = 1; remoteGlobalIDString = E3435DDA2687639586BF0B70; remoteInfo = EditorTestHost; };
+		2254342BECCEAFBD04538E0A /* dep */ = {isa = PBXTargetDependency; target = E3435DDA2687639586BF0B70; targetProxy = 431387EB7262E1CFC79B125E; };
+		E3435DDA2687639586BF0B70 /* target:app */ = {isa = PBXNativeTarget; buildConfigurationList = A3916763AE9CB67624F00ECC; buildPhases = (8176D7678BAE4C46845358D3, 0CD125DB77DB5E95C85E0AE4, ); buildRules = (); dependencies = (); name = EditorTestHost; productName = EditorTestHost; productReference = FE930DE1182D979D65C54991; productType = "com.apple.product-type.application"; };
+		A700229C3AC2DAE057FE5B27 /* target:tests */ = {isa = PBXNativeTarget; buildConfigurationList = 259BF4564684EE09F4ACC229; buildPhases = (8A5478AFB023933B4611F16B, FEF8D579FBA94F3805A65C6C, ); buildRules = (); dependencies = (2254342BECCEAFBD04538E0A, ); name = ChaozEditorDeviceTests; packageProductDependencies = (2450DA171BB73371098EDBCA, 9281C969B38AE40BA7203326, ); productName = ChaozEditorDeviceTests; productReference = 2F24C8D5B9A5A8BD5B02F193; productType = "com.apple.product-type.bundle.unit-test"; };
+		46F86FAA6BBF9AC94A7E4595 /* project */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2730; LastUpgradeCheck = 2730; TargetAttributes = {A700229C3AC2DAE057FE5B27 = {TestTargetID = E3435DDA2687639586BF0B70; }; }; }; buildConfigurationList = F9FBB92E94E3EF23FA14607F; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = 518DA81DB9B99529C0C0AEBE; packageReferences = (0D0672C1D1EF9C50B4B5CE91, 3A145FCFE53BA5B3CED3A1CA, ); productRefGroup = 547D009064F7C3F13BEF3460; projectDirPath = ""; projectRoot = ""; targets = (E3435DDA2687639586BF0B70, A700229C3AC2DAE057FE5B27, ); };
+		A6311276B5558DC6B3A63897 /* bc:project:Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = 6X9SR4MVJ7; IPHONEOS_DEPLOYMENT_TARGET = 27.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; ENABLE_TESTABILITY = YES; ONLY_ACTIVE_ARCH = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; }; name = Debug; };
+		B1A6BA24E2449642761D05AF /* bc:app:Debug */ = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_CFBundleDisplayName = "chaoz tests"; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; PRODUCT_BUNDLE_IDENTIFIER = at.73c.chaoz.editortesthost; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", ); }; name = Debug; };
+		37E902DD848E66AAD286064E /* bc:tests:Debug */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EditorTestHost.app/EditorTestHost"; GENERATE_INFOPLIST_FILE = YES; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; PRODUCT_BUNDLE_IDENTIFIER = at.73c.chaoz.editortesthost.tests; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
+		BBA2393AB3483A1F60BE4CC7 /* bc:project:Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = 6X9SR4MVJ7; IPHONEOS_DEPLOYMENT_TARGET = 27.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-O"; SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; }; name = Release; };
+		65732099BBF5ECECB77425D2 /* bc:app:Release */ = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_CFBundleDisplayName = "chaoz tests"; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; PRODUCT_BUNDLE_IDENTIFIER = at.73c.chaoz.editortesthost; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", ); }; name = Release; };
+		0D9E9206F409702959E9DF64 /* bc:tests:Release */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EditorTestHost.app/EditorTestHost"; GENERATE_INFOPLIST_FILE = YES; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; PRODUCT_BUNDLE_IDENTIFIER = at.73c.chaoz.editortesthost.tests; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
+		F9FBB92E94E3EF23FA14607F /* cl:project */ = {isa = XCConfigurationList; buildConfigurations = (A6311276B5558DC6B3A63897, BBA2393AB3483A1F60BE4CC7, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A3916763AE9CB67624F00ECC /* cl:app */ = {isa = XCConfigurationList; buildConfigurations = (B1A6BA24E2449642761D05AF, 65732099BBF5ECECB77425D2, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		259BF4564684EE09F4ACC229 /* cl:tests */ = {isa = XCConfigurationList; buildConfigurations = (37E902DD848E66AAD286064E, 0D9E9206F409702959E9DF64, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* project */;
+}

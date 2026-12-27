@@ -82,7 +82,9 @@ reference Mac with the screen on, and on an iPhone. To see that a broken budget 
 `CHAOZ_BENCH_SCALE=0.01` (`TEST_RUNNER_CHAOZ_BENCH_SCALE` for `scripts/test-ios.sh`). The iOS
 Simulator does not represent a phone: there the median must be inside 4 times the budget, and the
 p99 is only printed. `CHAOZ_SIMULATOR=iPad scripts/test-ios.sh ...` runs the tests on an iPad
-Simulator. The skill `.claude/skills/codemirror-editor` describes the
+Simulator. `scripts/test-ios-device.sh` runs the same tests with the budgets of principle 1 on a
+connected iPhone or iPad, in the host app of `app/ChaozEditor/DeviceTests` (signed with team
+6X9SR4MVJ7). The skill `.claude/skills/codemirror-editor` describes the
 editor and its bridge to the app.
 
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.

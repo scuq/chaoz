@@ -5,7 +5,7 @@ status: in_progress
 phase: P05
 tags: [app, ios]
 decisions: [ADR-048]
-files: [app/ChaozEditor/, web/app/scripts/build-mac-editor.mjs, scripts/test-ios.sh, .github/workflows/app.yml, .claude/skills/codemirror-editor/SKILL.md, README.md]
+files: [app/ChaozEditor/, web/app/scripts/build-mac-editor.mjs, scripts/test-ios.sh, scripts/test-ios-device.sh, .github/workflows/app.yml, .claude/skills/codemirror-editor/SKILL.md, README.md]
 ---
 
 ## Goal

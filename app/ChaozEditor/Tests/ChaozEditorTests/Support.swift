@@ -68,7 +68,14 @@ final class Host {
     init(_ editor: (any NoteEditor)? = nil, size: CGSize = CGSize(width: 800, height: 600)) {
         let editor = editor ?? makeEditor()
         let root = UIViewController()
-        window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // In the host app on a device (DeviceTests/), the window joins the scene of the app. The
+        // test tool of the Simulator has no application and no scene.
+        if let scene = Self.application?.connectedScenes.first as? UIWindowScene {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
         window.rootViewController = root
         editor.view.frame = root.view.bounds
         editor.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -79,6 +86,11 @@ final class Host {
     }
 
     func close() { window.isHidden = true }
+
+    /// The application, if the tests run in one.
+    static var application: UIApplication? {
+        UIApplication.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? UIApplication
+    }
 }
 #endif
 

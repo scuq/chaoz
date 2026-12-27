@@ -16,10 +16,14 @@ import Testing
 
     /// Ends the web content process with SIGKILL, as the system does under memory pressure. The
     /// process id is a private key of WebKit: tests only. (_killWebContentProcess of WebKit does
-    /// not tell the navigation delegate.)
+    /// not tell the navigation delegate.) On a device, the sandbox does not let the app end a
+    /// different process: then the test makes the call of the system to the navigation delegate,
+    /// and the page loads again with no state, as after a real end.
     func kill(_ e: WebEditor) -> Bool {
-        guard let pid = (e.webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return false }
-        Darwin.kill(pid, SIGKILL)
+        let pid = (e.webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+        if pid <= 0 || Darwin.kill(pid, SIGKILL) != 0 {
+            e.webView.navigationDelegate?.webViewWebContentProcessDidTerminate?(e.webView)
+        }
         return until { e.restarts == 1 }
     }
 
