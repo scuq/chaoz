@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Outline } from "../src/lib/outline.js";
-import { cardGroups, coverChange, coverHash, episodeProgress, watchState } from "../src/lib/cards.js";
+import { cardGroups, coverChange, coverHash, detailText, episodeProgress, rating, ratingChange, watchState } from "../src/lib/cards.js";
 
 test("the watch preset reads the existing hierarchy and task states", () => {
   const outline = new Outline([
@@ -75,4 +75,21 @@ test("a season is watched, partly watched with its episodes, or unwatched", () =
   assert.equal(s4.progress, null);
   assert.equal(episodeProgress({ text: "Season 1 · watched 8/8", children: [] }).watched, 8);
   assert.equal(watchState({ state: "open" }, { watched: 8, total: 8 }), "watched");
+});
+
+test("a rating line is set, replaced and removed, and the other text stays", () => {
+  const apply = (text, change) => (change ? text.slice(0, change.at) + change.insert + text.slice(change.at + change.delete) : text);
+  const original = "A film (2024) · Netflix\nSeen with friends\n";
+  assert.equal(rating(original), 0);
+  const rated = apply(original, ratingChange(original, 4));
+  assert.equal(rated, "A film (2024) · Netflix\nSeen with friends\nRating: 4/5\n");
+  assert.equal(rating(rated), 4);
+  assert.equal(detailText({ text: rated }), "A film (2024) · Netflix\nSeen with friends");
+  const changed = apply(rated, ratingChange(rated, 2));
+  assert.equal(rating(changed), 2);
+  assert.equal(ratingChange(changed, 2), null);
+  assert.equal(apply(changed, ratingChange(changed, 0)), original);
+  assert.equal(ratingChange(original, 0), null);
+  assert.equal(rating("Rating: 5/5"), 0, "the title line is no rating");
+  assert.equal(rating("Book\nrating: 3 / 5"), 3);
 });

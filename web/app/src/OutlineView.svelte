@@ -19,7 +19,7 @@
   // next row, Backspace at the start merges the item into the row above, Tab and Shift+Tab indent
   // and outdent. In the title row, Tab is a tab.
   import OutlineCards from "./OutlineCards.svelte";
-  import { cardGroups, coverChange } from "./lib/cards.js";
+  import { cardGroups, coverChange, ratingChange } from "./lib/cards.js";
   import { onMount, tick, untrack } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
   import { runScopeHandlers } from "@codemirror/view";
@@ -106,6 +106,20 @@
     const { at, delete: count, insert } = change;
     const removed = node.text.slice(at, at + count);
     pushUndo("Cover", () => [["splice", id, at, insert.length, removed]], () => [id]);
+    model.save(node, [change], node.text.slice(0, at) + insert + node.text.slice(at + count));
+    changed();
+  }
+
+  // A star in Cards sets the rating line of an item (F117); 0 removes it. It works in the read
+  // mode, as a watch mark does, but not on a shared note.
+  function saveRating(id, value) {
+    if (shared) return;
+    const node = model.byId.get(id);
+    const change = node && ratingChange(node.text, value);
+    if (!change) return;
+    const { at, delete: count, insert } = change;
+    const removed = node.text.slice(at, at + count);
+    pushUndo("Rating", () => [["splice", id, at, insert.length, removed]], () => [id]);
     model.save(node, [change], node.text.slice(0, at) + insert + node.text.slice(at + count));
     changed();
   }
@@ -1333,7 +1347,7 @@
     </label>
   </div>
   {#if presentation !== "outline"}
-    <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} canToggle={!shared} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} />
+    <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} canToggle={!shared} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} onrate={saveRating} />
   {/if}
   <div class="outline-box" hidden={presentation !== "outline"}>
   {#if hoist}

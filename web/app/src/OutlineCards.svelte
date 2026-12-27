@@ -1,10 +1,10 @@
 <script>
-  import { coverHash, detailText, watchState } from "./lib/cards.js";
+  import { coverHash, detailText, rating, watchState } from "./lib/cards.js";
   import { getImageAddress } from "./lib/editor.js";
 
   /// `readOnly`: no change of the text (the read mode or a shared note), so no cover button.
-  /// `canToggle`: a click on a watch mark changes the state, also in the read mode.
-  let { title, groups, readOnly, canToggle = !readOnly, attach, ontoggle, oncover } = $props();
+  /// `canToggle`: a click on a watch mark or a star changes the item, also in the read mode.
+  let { title, groups, readOnly, canToggle = !readOnly, attach, ontoggle, oncover, onrate } = $props();
 
   const LABELS = { watched: "Watched", partial: "Partly watched", unwatched: "Unwatched" };
   const markLabel = (watch, progress) => (watch === "partial" ? `Partly watched, ${progress.watched} of ${progress.total} episodes` : LABELS[watch]);
@@ -94,6 +94,25 @@
   </button>
 {/snippet}
 
+<!-- Five stars of the rating of an item. A click on a star sets the rating; a click on the
+     current rating removes it. -->
+{#snippet stars(item, name)}
+  {@const value = rating(item.text)}
+  <div class="stars" role="group" aria-label={value ? `Rating of ${name}: ${value} of 5` : `Rate ${name}`}>
+    {#each [1, 2, 3, 4, 5] as n}
+      <button
+        class="star"
+        class:on={n <= value}
+        aria-pressed={n === value}
+        aria-label={`${n} of 5`}
+        title={!canToggle ? `${value} of 5` : n === value ? "Click to remove the rating" : `Rate ${n} of 5`}
+        disabled={!canToggle}
+        onclick={() => onrate?.(item.id, n === value ? 0 : n)}
+      >★</button>
+    {/each}
+  </div>
+{/snippet}
+
 {#snippet stateText(watch, progress)}
   <span class="state {watch}">{watch === "partial" ? `${progress.watched} of ${progress.total} episodes` : LABELS[watch]}</span>
 {/snippet}
@@ -120,6 +139,7 @@
 {#snippet card(entry)}
   {@const { item, title: name, kind, meta, seasons, notes, next } = entry}
   {@const cover = coverHash(item.text)}
+  {@const rateable = kind === "card" || rating(item.text) > 0 || (kind === "movie" ? watchState(item) === "watched" : entry.finished || seasons.some(({ watch }) => watch !== "unwatched"))}
   <article class="card" class:with-cover={cover || (attach && !readOnly)}>
     {#if cover || (attach && !readOnly)}
       <div class="cover">
@@ -161,6 +181,7 @@
       {#if kind === "movie"}
         <div class="season movie">{@render mark(item, watchState(item), null)}{@render stateText(watchState(item), null)}</div>
       {/if}
+      {#if rateable && (canToggle || rating(item.text))}{@render stars(item, name)}{/if}
       {#if seasons.length || notes.length || item.text.split("\n").slice(1).some((line) => detailText({text: line}))}
         <details>
           <summary>{seasons.length ? `All seasons (${seasons.length})` : "Details"}</summary>
@@ -257,6 +278,13 @@
   .season { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
   .season span { color: var(--secondary-text); }
   .movie { margin-top: 8px; }
+  .stars { display: flex; gap: 2px; margin-top: 6px; }
+  .star { padding: 0 1px; background: none; font-size: 18px; line-height: 1; color: color-mix(in srgb, currentColor 25%, transparent); }
+  .star.on { color: #c98a00; }
+  .star:disabled { cursor: default; }
+  .stars:has(.star:not(:disabled):hover) .star { color: #c98a00; }
+  .star:not(:disabled):hover ~ .star { color: color-mix(in srgb, currentColor 25%, transparent); }
+  .star:focus-visible { outline: 2px solid #c98a00; outline-offset: 1px; border-radius: 3px; }
 
   /* The watch marks. Green is the color of a done state; it reads on the light and the dark theme. */
   .mark {

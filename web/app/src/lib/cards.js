@@ -1,6 +1,8 @@
 import { plain } from "./preview.js";
 
 const coverLine = /(?:^|\n)!\[Cover\]\(att:([a-f0-9]{64})\)(?=\r?\n|$)/i;
+// A personal rating, such as "Rating: 4/5", on a line after the title line.
+const ratingLine = /\nrating:[ \t]*([1-5])[ \t]*\/[ \t]*5[ \t]*(?=\r?\n|$)/i;
 const seasonTitle = /^season\s+\d+\b/i;
 const episodeTitle = /^(?:episode|ep\.?|e)\s*\d+\b/i;
 // "4 of 10 watched", "4/10 episodes watched", "watched 4 of 10", "Episode 4 of 10".
@@ -44,12 +46,25 @@ export function coverChange(text, hash) {
   return { at: text.length, delete: 0, insert: "\n" + marker };
 }
 
+/// The rating of an item from 1 to 5, or 0 if it has none.
+export function rating(text) {
+  return +(text.match(ratingLine)?.[1] ?? 0);
+}
+
+/// The change that sets the rating line to `value`, or removes it for 0. Null if nothing changes.
+export function ratingChange(text, value) {
+  const match = text.match(ratingLine);
+  const line = value ? `\nRating: ${value}/5` : "";
+  if (match) return match[0] === line ? null : { at: match.index, delete: match[0].length, insert: line };
+  return value ? { at: text.replace(/\n+$/, "").length, delete: 0, insert: line } : null;
+}
+
 function itemTitle(item) {
   return plain(item.text.split("\n", 1)[0]) || "Untitled";
 }
 
 export function detailText(item) {
-  return item.text.replace(coverLine, "").trim();
+  return item.text.replace(coverLine, "").replace(ratingLine, "").trim();
 }
 
 function releaseStatus(text) {

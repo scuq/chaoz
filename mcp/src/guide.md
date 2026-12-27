@@ -132,6 +132,9 @@ views read. The items and their task states stay the same in all views.
   second cover replaces the first. Use an image that the user may keep, such as the official
   poster from the page of the series or the movie, and give its direct image address, not the
   address of the web page.
+- **Rating**: the line `Rating: N/5` (N from 1 to 5) in the text of an item, after its first
+  line, is the personal rating of the user, which the card shows as stars. Write or change it only
+  when the user gives the rating; do not guess one.
 - **Cards**: each top item is a card. The first line is the title; the other lines and the items
   below are the details.
 - **Watch Tracker**: two top items, `TV series` and `Movies`.

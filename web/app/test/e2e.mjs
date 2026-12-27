@@ -1243,12 +1243,16 @@ for (const name of names) {
     const film = page.locator(".card").filter({ has: page.getByRole("heading", { name: "A film", exact: true }) });
     await film.getByRole("button", { name: "Unwatched", exact: true }).click();
     await film.getByRole("button", { name: "Watched", exact: true }).waitFor();
+    await film.getByRole("button", { name: "4 of 5", exact: true }).click();
+    await film.locator(".star.on").nth(3).waitFor();
+    assert.equal(await film.locator(".star.on").count(), 4);
     await picker.selectOption("outline");
-    await page.waitForFunction(() => chaoz.outline()?.lines.includes("  [done] A film"));
+    await page.waitForFunction(() => chaoz.outline()?.lines.some((line) => line.startsWith("  [done] A film")));
     await picker.selectOption("watch");
     await page.evaluate(() => chaoz.idle());
     const trackerRows = await page.evaluate(async (id) => JSON.parse(await chaoz.call("outline", id)), tracker);
     assert.match(trackerRows.find((row) => row[2].startsWith("Bad Monkey"))[2], /\n!\[Cover\]\(att:[a-f0-9]{64}\)$/);
+    assert.equal(trackerRows.find((row) => row[2].startsWith("A film"))[2], "A film\nRating: 4/5");
     await page.reload();
     await ready(page);
     await page.evaluate((id) => chaoz.select(id), tracker);
@@ -1260,7 +1264,7 @@ for (const name of names) {
       await chaoz.call("trash", id);
       await chaoz.refresh();
     }, tracker);
-    step("Watch Tracker reopens with its poster, season states, and movie toggle");
+    step("Watch Tracker reopens with its poster, season states, movie toggle, and rating");
 
     // The read mode: a note opens for reading, Edit makes it editable.
     await page.setViewportSize({ width: 1280, height: 800 });
