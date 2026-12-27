@@ -1,10 +1,9 @@
 # Now
 
 Focus:
-- F110
+- F111
 
 Next:
-- F111
 - F112
 - F113
 - F114
@@ -12,4 +11,3 @@ Next:
 - F116
 
 Blockers:
-- F110: the device measurement needs the iPhone connected (it was offline on 2026-12-27).

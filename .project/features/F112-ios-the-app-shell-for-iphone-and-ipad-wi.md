@@ -18,5 +18,6 @@ A user reads, finds, and edits notes and outlines on an iPhone and an iPad.
 - The store is in the App Group container in the iOS form.
 - On iPad, a hardware keyboard has the keys of the Mac app through UIKeyCommand (principle 5).
 - xcodebuild test passes on an iPhone and an iPad Simulator.
+- From F110, by hand on the iPhone in this app: touch selection and the handles, the iOS keyboard with autocorrect, dictation, and one input method with marked text (for example Japanese), in a text note and in an outline row with the outline bar.
 
 ## Acceptance
