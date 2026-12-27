@@ -29,6 +29,7 @@ def add(key, body):
 
 
 add("ref:ChaozApp.swift", 'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChaozApp.swift; sourceTree = "<group>"; ')
+add("ref:Info.plist", 'isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; ')
 add("ref:Chaoz.entitlements", 'isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Chaoz.entitlements; sourceTree = "<group>"; ')
 # The fonts of the Mac app, as a folder in the bundle (Fonts.register of ChaozMobileUI).
 add("ref:Fonts", 'isa = PBXFileReference; lastKnownFileType = folder; name = Fonts; path = ../../Chaoz/Resources/Fonts; sourceTree = "<group>"; ')
@@ -36,7 +37,7 @@ add("ref:app", "isa = PBXFileReference; explicitFileType = wrapper.application; 
 add("bf:ChaozApp.swift", f"isa = PBXBuildFile; fileRef = {oid('ref:ChaozApp.swift')}; ")
 add("bf:Fonts", f"isa = PBXBuildFile; fileRef = {oid('ref:Fonts')}; ")
 add("bf:pkg:ChaozMobileUI", f"isa = PBXBuildFile; productRef = {oid('pd:ChaozMobileUI')}; ")
-add("group:main", f'isa = PBXGroup; children = ({oid("ref:ChaozApp.swift")}, {oid("ref:Chaoz.entitlements")}, {oid("ref:Fonts")}, {oid("group:products")}, ); sourceTree = "<group>"; ')
+add("group:main", f'isa = PBXGroup; children = ({oid("ref:ChaozApp.swift")}, {oid("ref:Chaoz.entitlements")}, {oid("ref:Info.plist")}, {oid("ref:Fonts")}, {oid("group:products")}, ); sourceTree = "<group>"; ')
 add("group:products", f'isa = PBXGroup; children = ({oid("ref:app")}, ); name = Products; sourceTree = "<group>"; ')
 add("ph:src", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({oid('bf:ChaozApp.swift')}, ); runOnlyForDeploymentPostprocessing = 0; ")
 add("ph:fw", f"isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({oid('bf:pkg:ChaozMobileUI')}, ); runOnlyForDeploymentPostprocessing = 0; ")
@@ -58,7 +59,7 @@ common = (f"ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_STYLE = Automatic; DEVELOPM
           # The core has an arm64 slice only for the Simulator (scripts/build-swift-core.sh).
           '"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64; ')
 app = ("ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Chaoz.entitlements; CURRENT_PROJECT_VERSION = 1; "
-       'GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = chaoz; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; '
+       'GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Info.plist; INFOPLIST_KEY_CFBundleDisplayName = chaoz; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; '
        "INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; "
        "INFOPLIST_KEY_UILaunchScreen_Generation = YES; "
        '"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; '

@@ -6,7 +6,7 @@ use chaoz_server::config::{Config, Registration};
 use chaoz_server::keys::MasterKey;
 use chaoz_server::serve::{self, Running};
 use chaoz_server::totp;
-use chaoz_sync::{Client, Event, MemoryVault, Tls, Vault, begin_login};
+use chaoz_sync::{Client, Event, MemoryVault, Tls, Vault, begin_app_login, begin_login};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -39,8 +39,8 @@ fn field<'a>(page: &'a str, name: &str) -> &'a str {
     &page[from..from + page[from..].find('"').unwrap()]
 }
 
-/// The user in the browser: signs in, approves the device, and the browser goes to the loopback address.
-async fn browser_approves(server: &Running, name: &str, device: &str, step: u64, consent: &str) {
+/// The user in the browser: signs in and approves the device. Gives the address that the browser goes to.
+async fn browser_approves(server: &Running, name: &str, device: &str, step: u64, consent: &str) -> String {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let web = reqwest::Client::builder()
@@ -59,10 +59,7 @@ async fn browser_approves(server: &Running, name: &str, device: &str, step: u64,
     form.extend([("name", device), ("decision", "allow")]);
     let res = web.post(format!("{}/oauth/authorize", server.state.origin)).form(&form).send().await.unwrap();
     assert_eq!(res.status(), 303);
-    let back = res.headers()["location"].to_str().unwrap().to_string();
-    assert!(back.starts_with("http://127.0.0.1:"), "{back}");
-    let page = reqwest::get(back).await.unwrap().text().await.unwrap();
-    assert!(page.contains("signed in"), "{page}");
+    res.headers()["location"].to_str().unwrap().to_string()
 }
 
 /// A device that signs in as `name` through the browser.
@@ -73,7 +70,10 @@ async fn sign_in(server: &Running, name: &str, device: &str, step: u64) -> (Clie
     let login = tokio::task::spawn_blocking(move || begin_login(&origin, &dev, &t)).await.unwrap().unwrap();
     let consent = login.url.clone();
     let waiting = tokio::task::spawn_blocking(move || login.finish(Duration::from_secs(30)));
-    browser_approves(server, name, device, step, &consent).await;
+    let back = browser_approves(server, name, device, step, &consent).await;
+    assert!(back.starts_with("http://127.0.0.1:"), "{back}");
+    let page = reqwest::get(back).await.unwrap().text().await.unwrap();
+    assert!(page.contains("signed in"), "{page}");
     let account = waiting.await.unwrap().unwrap();
     assert_eq!(account.user, name);
     let vault = Arc::new(MemoryVault::default());
@@ -101,6 +101,44 @@ fn dump(s: &Mutex<Store>) -> String {
 async fn sync(client: &Arc<Client>, store: &Arc<Mutex<Store>>) -> chaoz_sync::Report {
     let (c, s) = (client.clone(), store.clone());
     tokio::task::spawn_blocking(move || c.sync(&s)).await.unwrap().unwrap()
+}
+
+/// F113: the iOS app gets the redirect itself (ADR-048). A callback of a different sign-in or to
+/// a different address is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_signs_in_with_the_redirect_that_it_receives() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    account(&server, "alice");
+    let tls = Tls { root_pem: Some(server.cert_pem.clone()) };
+    let begin = || {
+        let (origin, t) = (server.state.origin.clone(), tls.clone());
+        tokio::task::spawn_blocking(move || begin_app_login(&origin, "chaoz on iPhone", "chaoz://callback", &t))
+    };
+    let first = begin().await.unwrap().unwrap();
+    let second = begin().await.unwrap().unwrap();
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let back = browser_approves(&server, "alice", "chaoz on iPhone", step, &first.url).await;
+    assert!(back.starts_with("chaoz://callback?"), "{back}");
+
+    let b = back.clone();
+    let err = tokio::task::spawn_blocking(move || second.finish_callback(&b)).await.unwrap().unwrap_err();
+    assert!(err.to_string().contains("does not belong"), "{err}");
+    let other = begin().await.unwrap().unwrap();
+    let wrong = back.replace("chaoz://callback", "chaoz://other");
+    let err = tokio::task::spawn_blocking(move || other.finish_callback(&wrong)).await.unwrap().unwrap_err();
+    assert!(err.to_string().contains("different address"), "{err}");
+    let waits = begin().await.unwrap().unwrap();
+    let err = tokio::task::spawn_blocking(move || waits.finish(Duration::from_secs(1))).await.unwrap().unwrap_err();
+    assert!(err.to_string().contains("waits for the app"), "{err}");
+
+    let account = tokio::task::spawn_blocking(move || first.finish_callback(&back)).await.unwrap().unwrap();
+    assert_eq!(account.user, "alice");
+    let vault = Arc::new(MemoryVault::default());
+    vault.save(&account).unwrap();
+    let client = Client::restore(vault, tls).unwrap().unwrap();
+    assert_eq!(client.user(), "alice");
+    server.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

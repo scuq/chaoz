@@ -1147,19 +1147,45 @@ pub fn sync_begin_login(server: String, device: String) -> Result<Arc<SyncLogin>
     Ok(Arc::new(SyncLogin { url: login.url.clone(), login: Mutex::new(Some(login)) }))
 }
 
+/// As `sync_begin_login`, for an app that receives the redirect itself (iOS, ADR-048): the
+/// app opens `url()` in ASWebAuthenticationSession and gives the address that the browser came
+/// back to to `finish_callback`.
+#[uniffi::export]
+pub fn sync_begin_app_login(server: String, device: String, redirect: String) -> Result<Arc<SyncLogin>> {
+    let login = chaoz_sync::begin_app_login(&server, &device, &redirect, &chaoz_sync::Tls::default())?;
+    Ok(Arc::new(SyncLogin { url: login.url.clone(), login: Mutex::new(Some(login)) }))
+}
+
+impl SyncLogin {
+    /// Keeps the account in the keychain and gives its client.
+    fn connect(account: chaoz_sync::Account) -> Result<Arc<SyncClient>> {
+        let v = vault();
+        v.save(&account).map_err(ChaozError::from)?;
+        Ok(Arc::new(SyncClient::new(chaoz_sync::Client::new(account, v, chaoz_sync::Tls::default())?)))
+    }
+
+    fn take(&self) -> Result<chaoz_sync::Login> {
+        self.login.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or(ChaozError::SignIn { message: "the sign-in ended".into() })
+    }
+}
+
 #[uniffi::export]
 impl SyncLogin {
     pub fn url(&self) -> String {
         self.url.clone()
     }
 
+    /// Finishes a sign-in of `sync_begin_app_login` with the callback address, and keeps the
+    /// sign-in in the keychain. Call it off the main thread: it asks the server for the tokens.
+    pub fn finish_callback(&self, url: String) -> Result<Arc<SyncClient>> {
+        let account = self.take()?.finish_callback(&url)?;
+        Self::connect(account)
+    }
+
     /// Waits for the browser and keeps the sign-in in the keychain.
     pub fn finish(&self, timeout_seconds: u32) -> Result<Arc<SyncClient>> {
-        let login = self.login.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or(ChaozError::SignIn { message: "the sign-in ended".into() })?;
-        let account = login.finish(std::time::Duration::from_secs(timeout_seconds.into()))?;
-        let v = vault();
-        v.save(&account).map_err(ChaozError::from)?;
-        Ok(Arc::new(SyncClient::new(chaoz_sync::Client::new(account, v, chaoz_sync::Tls::default())?)))
+        let account = self.take()?.finish(std::time::Duration::from_secs(timeout_seconds.into()))?;
+        Self::connect(account)
     }
 }
 

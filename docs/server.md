@@ -171,7 +171,8 @@ The client changes the code into an access token and a refresh token.
 An access token is valid for 10 minutes.
 Each refresh gives a new refresh token. A second use of an old refresh token revokes the connection.
 The store keeps only SHA-256 hashes of codes and tokens.
-A redirect address is an HTTPS address, or an HTTP address on a loopback address with a free port.
+A redirect address is an HTTPS address, an HTTP address on a loopback address with a free port, or exactly `chaoz://callback`, the redirect of the iOS app, which cannot listen on a port (ADR-048).
+For this redirect, the consent page says that the browser goes to the chaoz app.
 A device token has the scope `account`: all notes of the user.
 An agent token has the scope `mcp:ID` of one MCP endpoint, and only the route of that endpoint takes it.
 Each other route refuses such a token with 403 and the error `insufficient_scope`.

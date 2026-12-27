@@ -11,13 +11,30 @@ public struct SyncPlatform {
     public var openURL: (URL) -> Void
     /// A notification after which the live channel can be gone, such as the wake of a Mac.
     public var wake: (center: NotificationCenter, name: Notification.Name)?
+    /// The sign-in of an app that receives the redirect itself (iOS, ADR-048); nil for the
+    /// browser with a loopback address, as on the Mac.
+    public var appRedirect: AppRedirect?
 
     public init(device: String, here: String, openURL: @escaping (URL) -> Void,
-                wake: (center: NotificationCenter, name: Notification.Name)? = nil) {
+                wake: (center: NotificationCenter, name: Notification.Name)? = nil, appRedirect: AppRedirect? = nil) {
         self.device = device
         self.here = here
         self.openURL = openURL
         self.wake = wake
+        self.appRedirect = appRedirect
+    }
+}
+
+/// A sign-in whose browser comes back to the app (ADR-048): iOS cannot listen on a loopback port.
+public struct AppRedirect {
+    /// The redirect that the server knows, such as chaoz://callback.
+    public var redirect: String
+    /// Shows the consent page and gives the address that the browser came back to, on the main thread.
+    public var authenticate: (URL, @escaping (Result<URL, Error>) -> Void) -> Void
+
+    public init(redirect: String, authenticate: @escaping (URL, @escaping (Result<URL, Error>) -> Void) -> Void) {
+        self.redirect = redirect
+        self.authenticate = authenticate
     }
 }
 
@@ -112,11 +129,61 @@ public final class SyncController {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .binary)
     }
 
+    /// 0 before `start`, 1 while it reads the keychain, 2 after.
+    private var startState = 0
+    /// The calls that wait for the end of `start`.
+    private var afterStart: [() -> Void] = []
+
     /// Opens the sign-in in the keychain, if there is one, and starts the sync.
     public func start() {
+        guard startState == 0 else { return }
+        startState = 1
         work.async {
             let c = (try? syncRestore()) ?? nil
-            DispatchQueue.main.async { if let c { self.connected(c) } }
+            DispatchQueue.main.async {
+                if let c { self.connected(c) }
+                self.startState = 2
+                let w = self.afterStart
+                self.afterStart = []
+                w.forEach { $0() }
+            }
+        }
+    }
+
+    /// One sync, after `start` read the keychain: for a refresh in the background of iOS
+    /// (BGAppRefreshTask, F113). It returns at once with no sign-in.
+    public func refresh() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let sync = { self.syncNow { c.resume() } }
+            if startState == 2 {
+                sync()
+            } else {
+                afterStart.append(sync)
+                start()
+            }
+        }
+    }
+
+    /// The app goes to the background: the live channel and the timer stop (iOS, F113).
+    public func suspend() {
+        generation += 1
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// The app comes back to the foreground: a sync at once, and the live channel and the timer again.
+    public func resume() {
+        guard client != nil else { return }
+        syncNow()
+        listen()
+        startTimer()
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        // A change that the live channel did not tell comes at the latest after five minutes.
+        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncNow() }
         }
     }
 
@@ -127,11 +194,7 @@ public final class SyncController {
         problemSince = nil
         syncNow()
         listen()
-        timer?.invalidate()
-        // A change that the live channel did not tell comes at the latest after five minutes.
-        timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncNow() }
-        }
+        startTimer()
         // After a sleep the connection of the live channel can be gone: sync at once.
         if wake == nil, let w = platform.wake {
             wake = w.center.addObserver(forName: w.name, object: nil, queue: .main) { [weak self] _ in
@@ -346,6 +409,9 @@ public final class SyncController {
     public func signIn(server: String, done: @escaping (String?) -> Void) {
         let device = platform.device
         let open = platform.openURL
+        if let app = platform.appRedirect {
+            return signIn(server: server, device: device, app: app, done: done)
+        }
         work.async {
             do {
                 let login = try syncBeginLogin(server: server, device: device)
@@ -358,6 +424,39 @@ public final class SyncController {
                 }
             } catch {
                 DispatchQueue.main.async { done(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// The sign-in of an app that receives the redirect itself (ADR-048).
+    private func signIn(server: String, device: String, app: AppRedirect, done: @escaping (String?) -> Void) {
+        let fail = { (e: Error) in DispatchQueue.main.async { done(e.localizedDescription) } }
+        work.async {
+            do {
+                let login = try syncBeginAppLogin(server: server, device: device, redirect: app.redirect)
+                guard let url = URL(string: login.url()) else { return fail(ChaozError.SignIn(message: "the server gave no valid address")) }
+                DispatchQueue.main.async {
+                    app.authenticate(url) { result in
+                        switch result {
+                        case .failure(let e):
+                            done(e.localizedDescription)
+                        case .success(let back):
+                            self.work.async {
+                                do {
+                                    let c = try login.finishCallback(url: back.absoluteString)
+                                    DispatchQueue.main.async {
+                                        self.connected(c)
+                                        done(nil)
+                                    }
+                                } catch {
+                                    fail(error)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch {
+                fail(error)
             }
         }
     }

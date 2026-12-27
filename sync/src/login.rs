@@ -1,5 +1,6 @@
-//! The sign-in of a device: the authorization code flow with PKCE, with the code on a loopback
-//! address (RFC 8252, ADR-028).
+//! The sign-in of a device: the authorization code flow with PKCE (ADR-028). The code comes back
+//! on a loopback address (RFC 8252), or, for an app that cannot listen on a port, to a redirect
+//! that the app receives itself, such as chaoz://callback on iOS (ADR-048).
 
 use crate::{Account, Error, Result, Tls, TokenAnswer, agent, origin, random_text};
 use serde::Deserialize;
@@ -19,7 +20,8 @@ pub struct Login {
     redirect: String,
     verifier: String,
     state: String,
-    listener: TcpListener,
+    /// The loopback listener; none for a sign-in that the app finishes with `finish_callback`.
+    listener: Option<TcpListener>,
     tls: Tls,
 }
 
@@ -34,6 +36,20 @@ struct Metadata {
 /// Registers this device as a client of the server and makes the address of the consent page.
 /// `device` is the name of the device that the user sees in the list of connections.
 pub fn begin_login(server: &str, device: &str, tls: &Tls) -> Result<Login> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
+    start(server, device, tls, "http://127.0.0.1/callback", redirect, Some(listener))
+}
+
+/// Begins a sign-in whose browser comes back to `redirect`, which the app receives itself, for
+/// example through ASWebAuthenticationSession on iOS (ADR-048). The app opens `url`, then gives
+/// the address that the browser came back to to `Login::finish_callback`.
+pub fn begin_app_login(server: &str, device: &str, redirect: &str, tls: &Tls) -> Result<Login> {
+    start(server, device, tls, redirect, redirect.to_string(), None)
+}
+
+/// Registers the device with `registered` and builds the address of the consent page with `redirect`.
+fn start(server: &str, device: &str, tls: &Tls, registered: &str, redirect: String, listener: Option<TcpListener>) -> Result<Login> {
     let origin = origin(server)?;
     let http = agent(tls, Some(Duration::from_secs(30)))?;
     let mut res = http.get(format!("{origin}/.well-known/oauth-authorization-server")).call()?;
@@ -43,7 +59,7 @@ pub fn begin_login(server: &str, device: &str, tls: &Tls) -> Result<Login> {
     let meta: Metadata = res.body_mut().read_json()?;
     let body = serde_json::json!({
         "client_name": device,
-        "redirect_uris": ["http://127.0.0.1/callback"],
+        "redirect_uris": [registered],
         "token_endpoint_auth_method": "none",
     });
     let mut res = http.post(&meta.registration_endpoint).send_json(&body)?;
@@ -53,8 +69,6 @@ pub fn begin_login(server: &str, device: &str, tls: &Tls) -> Result<Login> {
     let client: serde_json::Value = res.body_mut().read_json()?;
     let client_id = client["client_id"].as_str().ok_or_else(|| Error::Net("no client_id".into()))?.to_string();
 
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
     let verifier = random_text()?;
     let state = random_text()?;
     let challenge = data_encoding::BASE64URL_NOPAD.encode(&Sha256::digest(verifier.as_bytes()));
@@ -88,9 +102,12 @@ impl Login {
     /// Waits for the browser to come back with the code, and changes the code into tokens.
     pub fn finish(self, timeout: Duration) -> Result<Account> {
         let end = Instant::now() + timeout;
-        self.listener.set_nonblocking(true)?;
+        let Some(listener) = self.listener.as_ref() else {
+            return Err(Error::SignIn("this sign-in waits for the app, not for a loopback address".into()));
+        };
+        listener.set_nonblocking(true)?;
         let params = loop {
-            match self.listener.accept() {
+            match listener.accept() {
                 Ok((mut conn, _)) => {
                     conn.set_nonblocking(false)?;
                     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -120,6 +137,24 @@ impl Login {
                 Err(e) => return Err(e.into()),
             }
         };
+        self.exchange(params)
+    }
+
+    /// Finishes a sign-in of `begin_app_login` with the address that the browser came back to.
+    pub fn finish_callback(self, callback: &str) -> Result<Account> {
+        let (base, query) = callback.split_once('?').unwrap_or((callback, ""));
+        if base != self.redirect {
+            return Err(Error::SignIn("the browser came back to a different address".into()));
+        }
+        let params: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+        if !params.iter().any(|(k, v)| k == "state" && *v == self.state) {
+            return Err(Error::SignIn("the answer does not belong to this sign-in".into()));
+        }
+        self.exchange(params)
+    }
+
+    /// Checks the answer of the browser and changes its code into tokens.
+    fn exchange(self, params: Vec<(String, String)>) -> Result<Account> {
         let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         if let Some(e) = get("error") {
             return Err(Error::SignIn(format!("the server or the user refused the sign-in: {e}")));

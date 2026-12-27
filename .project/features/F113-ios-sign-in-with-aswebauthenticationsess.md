@@ -5,7 +5,7 @@ status: planned
 phase: P05
 tags: [app, ios]
 decisions: [ADR-048]
-files: [sync/src/login.rs, ffi/src/, server/src/, app/ChaozMobile/]
+files: [sync/src/login.rs, sync/src/lib.rs, sync/tests/client.rs, ffi/src/, server/src/oauth.rs, server/tests/accounts.rs, app/ChaozShared/Sources/ChaozShared/SyncController.swift, app/ChaozMobile/, scripts/ios-project.py, docs/server.md, README.md]
 ---
 
 ## Goal

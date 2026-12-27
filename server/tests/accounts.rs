@@ -442,6 +442,63 @@ async fn a_client_gets_tokens_with_the_code_flow_and_pkce() -> AnyResult<()> {
     Ok(())
 }
 
+/// F113: the iOS app registers chaoz://callback, and the browser of ASWebAuthenticationSession
+/// comes back to exactly this address with the code (ADR-048).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ios_app_signs_in_with_its_custom_scheme_redirect() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(dir.path(), Registration::Open).await;
+    let http = browser(&server);
+    signup(&server, &http, "alice", "").await;
+    for bad in ["chaoz://callback/x", "chaoz://callback?x=1", "chaoz://other", "evil://callback"] {
+        let body = json!({ "client_name": "chaoz on iPhone", "redirect_uris": [bad], "token_endpoint_auth_method": "none" });
+        assert_eq!(http.post(url(&server, "/oauth/register")).json(&body).send().await?.status(), 400, "{bad}");
+    }
+    let app = oauth::APP_CALLBACK;
+    let body = json!({ "client_name": "chaoz on iPhone", "redirect_uris": [app], "token_endpoint_auth_method": "none" });
+    let res = http.post(url(&server, "/oauth/register")).json(&body).send().await?;
+    assert_eq!(res.status(), 201);
+    let client_id = text(&res.json::<Value>().await?, "client_id");
+
+    // A different redirect stays on the server; the registered one goes back to the app.
+    let path = authorize_path(&client_id);
+    assert_eq!(http.get(url(&server, &path)).send().await?.status(), 400, "the loopback address is not registered");
+    let path = path.replace(&format!("redirect_uri={}", url::form_urlencoded::byte_serialize(CALLBACK.as_bytes()).collect::<String>()),
+                            &format!("redirect_uri={}", url::form_urlencoded::byte_serialize(app.as_bytes()).collect::<String>()));
+    assert_eq!(http.get(url(&server, &path.replace("callback", "callback%2Fx"))).send().await?.status(), 400);
+    let consent = || async {
+        let page = http.get(url(&server, &path)).send().await.unwrap().text().await.unwrap();
+        assert_eq!(field(&page, "redirect_uri"), app);
+        assert!(page.contains("the browser goes to <strong>the chaoz app</strong>"), "{page}");
+        let mut form: Vec<(&str, &str)> =
+            ["response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "scope", "state", "csrf"].iter().map(|n| (*n, field(&page, n))).collect();
+        form.extend([("name", "chaoz on iPhone"), ("decision", "allow")]);
+        let res = http.post(url(&server, "/oauth/authorize")).form(&form).send().await.unwrap();
+        assert_eq!(res.status(), 303);
+        let back = location(&res);
+        assert!(back.starts_with("chaoz://callback?"), "{back}");
+        let pairs: std::collections::HashMap<String, String> = url::Url::parse(&back).unwrap().query_pairs().into_owned().collect();
+        assert_eq!(pairs["state"], "state-4711");
+        pairs["code"].clone()
+    };
+    let form = |code: &str, redirect: &str| -> Vec<(String, String)> {
+        [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("client_id", &client_id), ("code_verifier", VERIFIER)]
+            .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    };
+
+    // The code is good only with the redirect of the app.
+    let wrong = form(&consent().await, CALLBACK);
+    let wrong: Vec<(&str, &str)> = wrong.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(token(&server, &http, &wrong).await.0, 400);
+    let good = form(&consent().await, app);
+    let good: Vec<(&str, &str)> = good.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (status, tokens) = token(&server, &http, &good).await;
+    assert_eq!(status, 200, "{tokens}");
+    assert_eq!(with_token(&server, &text(&tokens, "access_token")).await, 200);
+    server.stop().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reused_refresh_token_revokes_the_grant() -> AnyResult<()> {
     let dir = tempfile::tempdir()?;

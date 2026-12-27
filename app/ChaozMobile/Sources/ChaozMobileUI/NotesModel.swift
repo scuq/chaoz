@@ -6,10 +6,11 @@ import Observation
 
 /// The notes of the iOS app (F112): the sidebar filter, the search, the list, and the open note in
 /// the one editor of the app. It follows the loop of the Mac app (AppDelegate of ChaozApp): the
-/// editor sends its changes as splices, and a serial queue saves them in order.
+/// editor sends its changes as splices, and a serial queue saves them in order. The sync of
+/// ChaozShared runs on the same store (F113).
 @MainActor
 @Observable
-public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
+public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost {
     /// A row of the note list.
     public struct Row: Identifiable, Equatable {
         public let id: String
@@ -36,6 +37,8 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
 
     @ObservationIgnored public let store: ChaozStore
     @ObservationIgnored public let editor: WebEditor
+    /// The sync with the server. The app calls `sync.start()`; the tests do not.
+    @ObservationIgnored public let sync: SyncController
     @ObservationIgnored private let queue = DispatchQueue(label: "chaoz.save")
     @ObservationIgnored private var watcher: StoreWatcher?
     @ObservationIgnored private var seenVersion: UInt64 = 0
@@ -53,12 +56,17 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
     public private(set) var showsOutline = false
     /// True if the open note cannot change: shared to read, or refused by the server.
     public private(set) var readOnly = false
+    /// A problem of the sync for the user, or empty (SyncController.statusText).
+    public private(set) var syncStatus = ""
+    /// True while a sign-in is kept; the account sheet reads the rest from `sync`.
+    public private(set) var signedIn = false
 
     /// - Parameter path: the store file, to see the writes of other processes; nil for none.
-    public init(store: ChaozStore, path: String? = nil, editor: WebEditor? = nil) {
+    public init(store: ChaozStore, path: String? = nil, editor: WebEditor? = nil, sync: SyncPlatform? = nil) {
         let editor = editor ?? WebEditor()
         self.store = store
         self.editor = editor
+        self.sync = SyncController(platform: sync ?? .ios)
         editor.waits = false
         editor.delegate = self
         editor.outlineDelegate = self
@@ -66,13 +74,17 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
         if let path {
             watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
         }
+        self.sync.host = self
         reload()
     }
 
-    /// The model on the store of the app, in the App Group container (ADR-048).
+    /// The model on the store of the app, in the App Group container (ADR-048), with the sync
+    /// started.
     public static func openDefault() throws -> NotesModel {
         let path = StoreLocation.defaultStore().path
-        return NotesModel(store: try ChaozStore.open(path: path), path: path)
+        let model = NotesModel(store: try ChaozStore.open(path: path), path: path)
+        model.sync.start()
+        return model
     }
 
     // MARK: The list
@@ -100,8 +112,9 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
         }
     }
 
-    /// The list shows an edit soon, not at each key.
+    /// The list shows an edit soon, not at each key. The sync sends the edit after a pause.
     private func scheduleReload() {
+        sync.changed()
         listRefresh?.invalidate()
         listRefresh = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -183,6 +196,7 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
         reload()
         selection = id
         editor.focus()
+        sync.changed()
         return id
     }
 
@@ -193,6 +207,7 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
         queue.sync { _ = try? store.delete(id: id) }
         selection = nil
         reload()
+        sync.changed()
     }
 
     /// Convert to Outline and back (ADR-023), as Shift-Command-O on the Mac.
@@ -223,6 +238,11 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
         guard let v = try? store.dataVersion(), v != seenVersion else { return }
         seenVersion = v
         reload()
+        reopen()
+    }
+
+    /// Shows the open note again if the store has a different text or outline for it.
+    private func reopen() {
         guard let id = selection else { return }
         if showsOutline, let rows = try? store.outlineJson(id: id) {
             editor.reloadOutline(rows)
@@ -236,6 +256,39 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate {
             }
         }
     }
+
+    // MARK: SyncHost
+
+    public var syncStore: ChaozStore? { store }
+
+    public func flushEdits() {
+        flush()
+    }
+
+    /// The sync merged the changes of the server: the list, and the open note if it changed.
+    public func syncApplied(changed: [String]) {
+        reload()
+        if let id = selection, changed.contains(id) || !hasNote(id) {
+            if hasNote(id) { reopen() } else { selection = nil }
+        }
+        seenVersion = (try? store.dataVersion()) ?? seenVersion
+    }
+
+    private func hasNote(_ id: String) -> Bool {
+        (try? store.get(id: id)) != nil
+    }
+
+    public func syncStatusChanged() {
+        syncStatus = sync.statusText
+        signedIn = sync.signedIn
+    }
+
+    public func attachmentsArrived() {
+        editor.refreshImages()
+    }
+
+    /// iOS has no status line for "Claude is editing" yet (F103 on the Mac).
+    public func agentEditing(note: String) {}
 
     // MARK: NoteEditorDelegate
 

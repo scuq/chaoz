@@ -118,9 +118,15 @@ fn is_loopback(url: &Url) -> bool {
     url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
 }
 
-/// A redirect address is HTTPS, or HTTP on a loopback address. It has no fragment.
+/// The redirect of the iOS app, which ASWebAuthenticationSession gives to the app (ADR-048).
+/// Only this exact address of a custom scheme is valid, with no other path and no query.
+pub const APP_CALLBACK: &str = "chaoz://callback";
+
+/// A redirect address is HTTPS, HTTP on a loopback address, or the redirect of the iOS app. It
+/// has no fragment.
 pub fn valid_redirect(uri: &str) -> bool {
-    Url::parse(uri).is_ok_and(|u| (u.scheme() == "https" && u.host_str().is_some() || is_loopback(&u)) && u.fragment().is_none())
+    uri == APP_CALLBACK
+        || Url::parse(uri).is_ok_and(|u| (u.scheme() == "https" && u.host_str().is_some() || is_loopback(&u)) && u.fragment().is_none())
 }
 
 /// True if the client registered this redirect address. The port of a loopback address is free.
@@ -448,7 +454,7 @@ struct Registration {
 async fn register(State(state): State<AppState>, Extension(addr): Extension<ClientAddr>, Json(req): Json<Registration>) -> Web {
     let bad = |text: &str| Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_client_metadata", text));
     if req.redirect_uris.is_empty() || req.redirect_uris.len() > 10 || !req.redirect_uris.iter().all(|u| u.len() <= 2000 && valid_redirect(u)) {
-        return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", "give 1 to 10 redirect addresses with HTTPS, or with HTTP on a loopback address"));
+        return Ok(oauth_error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", "give 1 to 10 redirect addresses with HTTPS, with HTTP on a loopback address, or chaoz://callback"));
     }
     if req.token_endpoint_auth_method.as_deref().is_some_and(|m| m != "none") {
         return bad("only the method none: a client has no secret");
@@ -576,7 +582,11 @@ async fn authorize_page(State(state): State<AppState>, Extension(addr): Extensio
         let here = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/account");
         return Ok(web::see_other(&format!("/login?next={}", web::query_value(here))));
     };
-    let host = Url::parse(&c.redirect_uri).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+    let host = if c.redirect_uri == APP_CALLBACK {
+        "the chaoz app".to_string()
+    } else {
+        Url::parse(&c.redirect_uri).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default()
+    };
     let endpoint = match c.scope.strip_prefix("mcp:") {
         Some(id) => match state.store.endpoint(id)? {
             Some(e) if e.owner == session.user.id => Some(e),
@@ -748,10 +758,10 @@ mod tests {
 
     #[test]
     fn a_redirect_address_is_https_or_loopback() {
-        for good in ["https://claude.ai/api/mcp/auth_callback", "http://127.0.0.1:4711/callback", "http://localhost/cb", "http://[::1]:9/cb"] {
+        for good in ["https://claude.ai/api/mcp/auth_callback", "http://127.0.0.1:4711/callback", "http://localhost/cb", "http://[::1]:9/cb", "chaoz://callback"] {
             assert!(valid_redirect(good), "{good}");
         }
-        for bad in ["http://cyberdyne.example/cb", "javascript:alert(1)", "chaoz://callback", "https://cyberdyne.example/cb#part", "not an address", "http://127.0.0.1.cyberdyne.example/cb"] {
+        for bad in ["http://cyberdyne.example/cb", "javascript:alert(1)", "chaoz://other", "chaoz://callback/x", "chaoz://callback?x=1", "chaoz://callback#x", "evil://callback", "https://cyberdyne.example/cb#part", "not an address", "http://127.0.0.1.cyberdyne.example/cb"] {
             assert!(!valid_redirect(bad), "{bad}");
         }
         let registered = vec!["http://127.0.0.1/callback".to_string(), "https://cyberdyne.example/cb".to_string()];
@@ -760,6 +770,10 @@ mod tests {
         assert!(redirect_matches(&registered, "https://cyberdyne.example/cb"));
         assert!(!redirect_matches(&registered, "https://cyberdyne.example:444/cb"));
         assert!(!redirect_matches(&registered, "https://cyberdyne.example/cb?x=1"));
+        let app = vec![APP_CALLBACK.to_string()];
+        assert!(redirect_matches(&app, "chaoz://callback"));
+        assert!(!redirect_matches(&app, "chaoz://callback/x"));
+        assert!(!redirect_matches(&registered, "chaoz://callback"), "a client of a loopback address does not get the app redirect");
     }
 
     #[test]

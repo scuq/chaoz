@@ -94,6 +94,13 @@ connected iPhone or iPad, in the host app of `app/ChaozEditor/DeviceTests` (sign
 6X9SR4MVJ7). The skill `.claude/skills/codemirror-editor` describes the
 editor and its bridge to the app.
 
+`app/ChaozMobile` is the iOS app for iPhone and iPad (ADR-048). The package `ChaozMobileUI` has
+the model and the views, and `App/ChaozMobile.xcodeproj` only starts them. `scripts/ios-project.py`
+writes that project: change the script, not the project. The app signs in with
+ASWebAuthenticationSession and the redirect `chaoz://callback`, and syncs at launch, on the return
+to the foreground, on the live channel while it is active, and in BGAppRefreshTask. Its tests run
+with `scripts/test-ios.sh app/ChaozMobile ChaozMobile -parallel-testing-enabled NO`.
+
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.
 For the tests you also need Google Chrome and the browsers of Playwright.
 

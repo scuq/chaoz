@@ -2,7 +2,9 @@
 //!
 //! - `begin_login` registers the device as an OAuth client of the server and gives the address
 //!   of the consent page. The caller opens it in the browser. `Login::finish` gets the code on a
-//!   loopback address and changes it into tokens (ADR-028).
+//!   loopback address and changes it into tokens (ADR-028). An app that cannot listen on a port
+//!   uses `begin_app_login` with a redirect that it receives itself, and `Login::finish_callback`
+//!   (iOS, ADR-048).
 //! - A `Client` sends the changes of this device as batches of one note, gets the changes of
 //!   the server, and keeps the versions of both directions in the store (ADR-029, ADR-031).
 //! - A sync has three steps, so that an app does the network work off its main thread and the
@@ -29,7 +31,7 @@ pub mod proto;
 pub mod vault;
 
 #[cfg(not(target_family = "wasm"))]
-pub use login::{Login, begin_login};
+pub use login::{Login, begin_app_login, begin_login};
 pub use proto::FETCH_AT_ONCE;
 #[cfg(not(target_family = "wasm"))]
 pub use vault::FileVault;

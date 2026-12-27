@@ -26,8 +26,17 @@ public struct RootView: View {
         .onAppear { model.editor.theme = scheme == .dark ? .dark : .light }
         .onChange(of: scheme) { _, s in model.editor.theme = s == .dark ? .dark : .light }
         .onChange(of: phase) { _, p in
-            if p == .background { model.flush() }
-            if p == .active { model.externalChange() }
+            switch p {
+            case .background:
+                model.flush()
+                model.sync.suspend()
+                BackgroundSync.schedule()
+            case .active:
+                model.externalChange()
+                model.sync.resume()
+            default:
+                break
+            }
         }
         .background { KeyCommands(model: model, searching: $searching) }
     }
@@ -36,6 +45,7 @@ public struct RootView: View {
 /// The fixed filters and the tags (F024).
 struct SidebarView: View {
     @Bindable var model: NotesModel
+    @State private var account = false
 
     var body: some View {
         List(selection: Binding<SidebarEntry?>(get: { model.filter }, set: { if let e = $0 { model.filter = e } })) {
@@ -55,6 +65,26 @@ struct SidebarView: View {
         .scrollContentBackground(.hidden)
         .background(Noir.sidebar)
         .navigationTitle("chaoz")
+        .refreshable { await model.sync.refresh() }
+        .safeAreaInset(edge: .bottom) {
+            if !model.syncStatus.isEmpty {
+                Text(model.syncStatus)
+                    .font(Fonts.plex(12, relativeTo: .caption))
+                    .foregroundStyle(Noir.bloodRed)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 6)
+                    .background(Noir.sidebar)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { account = true } label: {
+                    Label("Sync", systemImage: model.signedIn ? "arrow.triangle.2.circlepath.icloud" : "icloud.slash")
+                }
+            }
+        }
+        .sheet(isPresented: $account) { AccountView(model: model) }
     }
 }
 

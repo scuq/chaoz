@@ -139,6 +139,34 @@ final class Fixture {
         }
     }
 
+    /// F113: the sign-in comes back to the redirect that the server accepts for the app.
+    @Test func theSignInOfTheAppComesBackToTheAppRedirect() {
+        let platform = SyncPlatform.ios
+        #expect(platform.appRedirect?.redirect == "chaoz://callback", "server/src/oauth.rs APP_CALLBACK")
+        #expect(platform.device.hasPrefix("chaoz on "))
+        #expect(BackgroundSync.identifier == "at.73c.chaoz.sync", "App/Info.plist BGTaskSchedulerPermittedIdentifiers")
+    }
+
+    /// F113: a merge of the sync shows in the list and in the open note, and a refresh with no
+    /// sign-in ends at once.
+    @Test func aChangeOfTheSyncShowsInTheOpenNote() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        try await onRunLoop {
+            let id = try f.note("Plan\nfirst")
+            f.model.reload()
+            f.model.selection = id
+            #expect(until { f.model.editor.text == "Plan\nfirst" })
+            // The merge writes through the same handle of the store as the app.
+            _ = try f.store.saveText(id: id, change: .replace(text: "Plan\nfrom the Mac"))
+            f.model.syncApplied(changed: [id])
+            #expect(until { f.model.editor.text == "Plan\nfrom the Mac" }, "the open note shows the merge: \(f.model.editor.text.debugDescription)")
+            #expect(f.model.rows.first?.detail == "from the Mac")
+        }
+        await f.model.sync.refresh()
+        #expect(!f.model.sync.signedIn)
+    }
+
     @Test func theWindowFitsAnIPhoneAndAnIPad() async throws {
         try await onRunLoop {
             for size in [CGSize(width: 390, height: 844), CGSize(width: 1366, height: 1024)] {

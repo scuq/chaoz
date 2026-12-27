@@ -18,6 +18,12 @@ struct ChaozApp: App {
         }
     }
 
+    /// The sync of BGAppRefreshTask (F113): init opened the store and read the sign-in.
+    @MainActor
+    private func refresh() async {
+        if let model { await BackgroundSync.run(model) }
+    }
+
     var body: some Scene {
         WindowGroup {
             if let model {
@@ -27,5 +33,6 @@ struct ChaozApp: App {
                                        description: Text(failure ?? ""))
             }
         }
+        .backgroundTask(.appRefresh(BackgroundSync.identifier)) { await refresh() }
     }
 }
