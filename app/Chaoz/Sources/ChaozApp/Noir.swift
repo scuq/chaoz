@@ -1,29 +1,24 @@
 import AppKit
+import ChaozShared
 
-/// The colors of the app interface: the noir themes of ADR-018. Each color follows the
-/// appearance of the view that draws it.
+/// The colors of the app interface: the noir themes of ADR-018, from NoirPalette of ChaozShared.
+/// Each color follows the appearance of the view that draws it.
 @MainActor
 enum Noir {
     static func srgb(_ hex: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        let c = NoirPalette.rgb(hex)
+        return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
     }
 
-    /// The background of the editor and the window: Paper / Pitch Black.
-    static let background = pair(light: srgb(0xFAF9F6), dark: srgb(0x080808))
-    /// The palette and other panels: Canvas / Graphite.
-    static let panel = pair(light: srgb(0xF4F3EF), dark: srgb(0x171717))
-    /// The sidebar: Sidebar / Graphite.
-    static let sidebar = pair(light: srgb(0xEAE9E5), dark: srgb(0x171717))
-    /// A selected row.
-    static let selectedRow = pair(light: srgb(0xDCDBD6), dark: srgb(0x292929))
-    /// Black Ink / Paper.
-    static let text = pair(light: srgb(0x141414), dark: srgb(0xD4D4D4))
-    /// Small secondary text in lists. Ash on dark; on light, Ash has too little contrast, so a mix
-    /// of Ash and Black Ink.
-    static let secondaryText = pair(light: srgb(0x55544F), dark: srgb(0x808080))
-    /// The one accent.
-    static let bloodRed = pair(light: srgb(0xC91C2B), dark: srgb(0xE52232))
+    static let background = pair(NoirPalette.background)
+    static let panel = pair(NoirPalette.panel)
+    static let sidebar = pair(NoirPalette.sidebar)
+    static let selectedRow = pair(NoirPalette.selectedRow)
+    static let text = pair(NoirPalette.text)
+    static let secondaryText = pair(NoirPalette.secondaryText)
+    static let bloodRed = pair(NoirPalette.bloodRed)
+
+    static func pair(_ p: NoirPalette.Pair) -> NSColor { pair(light: srgb(p.light), dark: srgb(p.dark)) }
 
     static func pair(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { a in a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }

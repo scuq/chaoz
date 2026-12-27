@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The store, shared with the share extension and the widget (ADR-048). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.at.73c.chaoz</string>
+	</array>
+	<!-- The sign-in of the sync, shared with the extensions (ffi/src/lib.rs, IOS_ACCESS_GROUP). -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)at.73c.chaoz.shared</string>
+	</array>
+</dict>
+</plist>

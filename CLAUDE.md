@@ -32,5 +32,10 @@ Rules
   and Consequences. Never edit an accepted decision; supersede it.
 - Keep NOW.md under 40 lines. No session journal. Git holds the history.
 - When the work is done, report in at most three lines.
+- Clean up build output when a task is done, so it does not fill the disk:
+  `cargo clean`, `rm -rf app/*/.build`, `rm -rf "$TMPDIR"/chaoz-ios-*`,
+  the chaoz folders in ~/Library/Developer/Xcode/DerivedData, and
+  `xcrun simctl delete unavailable`. Keep web/*/node_modules. Do not clean
+  while a build or test that you started still runs.
 - Single words from the user: "next" means run `pmm brief --files` and do
   that task. "done" means `pmm done ID`. "status" means `pmm board`.
