@@ -346,6 +346,29 @@ The trash is not in the backup. An attachment that is not on this device yet, fo
 is still syncing, is not in the zip; the app tells you how many are missing. The app cannot read a
 backup back in yet.
 
+
+### The iOS app
+
+The iOS app goes to iPhones and iPads through TestFlight (F116).
+The workflow `.github/workflows/ios.yml` runs `scripts/build-ios.sh` on each push to `main` that changes the app, the core, or the editor.
+The script builds the core and the editor page, archives the app with its share and widget extensions, checks the signature, the App Group, the privacy manifests, the icon, and the version of the exported app, and uploads it to App Store Connect.
+The version is the app version of `scripts/version.py`, and the build number is the count of commits, as for the Mac app.
+A manual run of the workflow is a dry run unless you turn on `upload`.
+The comment at the top of the workflow lists the secrets: the Apple Distribution certificate, the App Store profiles of `at.73c.chaoz`, `at.73c.chaoz.share`, and `at.73c.chaoz.widgets`, and the App Store Connect API key.
+
+To install a build, accept the TestFlight invitation on the iPhone or iPad, open TestFlight, and tap Install.
+A build shows in TestFlight some minutes after the upload, when Apple has processed it.
+
+On a Mac with Xcode signed in to the team, the same script makes a local build:
+
+```sh
+scripts/build-ios.sh            # build, sign automatically, and check; no upload
+UPLOAD=1 scripts/build-ios.sh   # the same, and the upload
+```
+
+For a development build on a connected iPhone, build the scheme `Chaoz` of `app/ChaozMobile/App/ChaozMobile.xcodeproj` for the device.
+`node scripts/ios-icon.mjs` renders the icon from `app/ChaozMobile/App/AppIcon.svg`.
+
 ## Command-line tool
 
 `chaoz` reads and changes the same store as the app.

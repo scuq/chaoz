@@ -5,7 +5,7 @@ status: planned
 phase: P05
 tags: [app, ios]
 decisions: [ADR-048]
-files: [scripts/build-ios.sh, scripts/version.py, app/ChaozMobile/, README.md]
+files: [scripts/build-ios.sh, scripts/ios-icon.mjs, scripts/ios-project.py, .github/workflows/ios.yml, app/ChaozMobile/, README.md]
 ---
 
 ## Goal

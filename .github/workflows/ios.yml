@@ -1,0 +1,124 @@
+# Builds the iOS app with scripts/build-ios.sh and sends it to TestFlight (F116, ADR-048).
+#
+# A push to main that changes the app, the core, or the editor uploads a build: the version is the
+# app version of scripts/version.py, and the build number is the count of commits. A manual run
+# is a dry run, unless "upload" is on.
+#
+# Secrets:
+#   IOS_DIST_P12_B64, IOS_DIST_P12_PASSWORD   the Apple Distribution certificate of team 6X9SR4MVJ7,
+#                                             .p12 in base64 (the one of chalk can be used)
+#   IOS_PROFILE_APP_B64                       the App Store profile of at.73c.chaoz
+#   IOS_PROFILE_SHARE_B64                     the App Store profile of at.73c.chaoz.share
+#   IOS_PROFILE_WIDGETS_B64                   the App Store profile of at.73c.chaoz.widgets
+#   ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID     the App Store Connect API key of app.yml; its role
+#                                             must be able to upload builds (Developer or higher)
+# The certificate and the profiles expire after one year. Before that, make new ones and update
+# the IOS_* secrets.
+name: ios
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/ChaozMobile/**
+      - app/ChaozShared/**
+      - app/ChaozCore/**
+      - app/ChaozEditor/**
+      - app/Chaoz/VERSION
+      - app/Chaoz/Resources/**
+      - core/**
+      - ffi/**
+      - sync/**
+      - web/app/**
+      - Cargo.lock
+      - scripts/build-ios.sh
+      - scripts/build-swift-core.sh
+      - .github/workflows/ios.yml
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to TestFlight (off is a dry run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number is the count of commits
+      - name: Select Xcode 27
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode/Contents/Developer"; fi
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -q "iphoneos27" || { echo "::error::this runner has no iOS 27 SDK"; exit 1; }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/app/package-lock.json
+      - name: Import the certificate, the profiles, and the API key
+        env:
+          P12_B64: ${{ secrets.IOS_DIST_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          APP_B64: ${{ secrets.IOS_PROFILE_APP_B64 }}
+          SHARE_B64: ${{ secrets.IOS_PROFILE_SHARE_B64 }}
+          WIDGETS_B64: ${{ secrets.IOS_PROFILE_WIDGETS_B64 }}
+          KEY_B64: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          for v in P12_B64 P12_PASSWORD APP_B64 SHARE_B64 WIDGETS_B64 KEY_B64; do
+            [ -n "${!v}" ] || { echo "::error::the secret for $v is not set"; exit 1; }
+          done
+          kc="$RUNNER_TEMP/ios.keychain-db"
+          kcpw=$(openssl rand -hex 24)
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 7200 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          printf '%s' "$P12_B64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc"
+          printf '%s' "$APP_B64" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          printf '%s' "$SHARE_B64" | base64 --decode > "$RUNNER_TEMP/share.mobileprovision"
+          printf '%s' "$WIDGETS_B64" | base64 --decode > "$RUNNER_TEMP/widgets.mobileprovision"
+          printf '%s' "$KEY_B64" | base64 --decode > "$RUNNER_TEMP/asc.p8"
+      - name: Build, check, and upload
+        env:
+          OUT: ${{ runner.temp }}/out
+          KEYCHAIN: ${{ runner.temp }}/ios.keychain-db
+          PROFILE_APP: ${{ runner.temp }}/app.mobileprovision
+          PROFILE_SHARE: ${{ runner.temp }}/share.mobileprovision
+          PROFILE_WIDGETS: ${{ runner.temp }}/widgets.mobileprovision
+          ASC_KEY: ${{ runner.temp }}/asc.p8
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          UPLOAD: ${{ (github.event_name == 'push' || inputs.upload) && '1' || '0' }}
+        run: scripts/build-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chaoz-ios
+          path: ${{ runner.temp }}/out/Chaoz.ipa
+          if-no-files-found: ignore
+      - name: Remove the keychain, the profiles, and the API key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/ios.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/asc.p8" "$RUNNER_TEMP"/*.mobileprovision
+          rm -rf "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"

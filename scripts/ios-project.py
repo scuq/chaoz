@@ -6,7 +6,10 @@ settings and entitlements: the app (ChaozMobileUI), the share extension, and the
 (both ChaozCapture, F114). The app embeds the two extensions. Change this script, not the
 project, and run it again:
     python3 scripts/ios-project.py
-The ids come from the names, so the project is the same each time.
+The ids come from the names, so the project is the same each time. The project signs
+automatically for a development build. scripts/build-ios.sh signs the archive by hand with the
+App Store profiles in CHAOZ_PROFILE_APP, CHAOZ_PROFILE_SHARE, and CHAOZ_PROFILE_WIDGETS, and sets
+the version and the build number (F116).
 """
 import hashlib
 import pathlib
@@ -15,6 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "app/ChaozMobile/App/ChaozMobile.xcodeproj"
 TEAM = "6X9SR4MVJ7"
 BUNDLE = "at.73c.chaoz"
+# scripts/build-ios.sh sets the version of scripts/version.py; this is the one of a local build.
 VERSION = "0.1.0"
 DEPLOY = "27.0"
 
@@ -46,6 +50,9 @@ def ref(path, kind, name=None):
 # App (sources, other files), the resources, and the build settings of the target.
 APP_SETTINGS = (
     "ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Chaoz.entitlements; "
+    # HTTPS and the keychain only: the encryption of the app is exempt, so TestFlight does not ask.
+    "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO; "
+    'PROVISIONING_PROFILE_SPECIFIER = "$(CHAOZ_PROFILE_APP)"; '
     "INFOPLIST_FILE = Info.plist; INFOPLIST_KEY_CFBundleDisplayName = chaoz; "
     'INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; '
     "INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; "
@@ -63,11 +70,13 @@ TARGETS = [
          wrapper='"wrapper.app-extension"', bundle=f"{BUNDLE}.share", package="ChaozCapture",
          sources=["Share/ShareController.swift"], files=["Share/Share.entitlements", "Share/Info.plist"],
          settings=("CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements; INFOPLIST_FILE = Share/Info.plist; "
+                   'PROVISIONING_PROFILE_SPECIFIER = "$(CHAOZ_PROFILE_SHARE)"; '
                    'INFOPLIST_KEY_CFBundleDisplayName = chaoz; ' + EXT_SETTINGS)),
     dict(key="widgets", name="ChaozWidgets", type="com.apple.product-type.app-extension", product="ChaozWidgets.appex",
          wrapper='"wrapper.app-extension"', bundle=f"{BUNDLE}.widgets", package="ChaozCapture",
          sources=["Widgets/ChaozWidgets.swift"], files=["Widgets/Widgets.entitlements", "Widgets/Info.plist"],
          settings=("CODE_SIGN_ENTITLEMENTS = Widgets/Widgets.entitlements; INFOPLIST_FILE = Widgets/Info.plist; "
+                   'PROVISIONING_PROFILE_SPECIFIER = "$(CHAOZ_PROFILE_WIDGETS)"; '
                    'INFOPLIST_KEY_CFBundleDisplayName = chaoz; ' + EXT_SETTINGS)),
 ]
 KINDS = {".swift": "sourcecode.swift", ".plist": "text.plist.xml", ".entitlements": "text.plist.entitlements"}
@@ -78,6 +87,11 @@ add("bf:Fonts", f"isa = PBXBuildFile; fileRef = {oid('ref:Fonts')}; ")
 # The chime of a reminder (F107, F115): a notification sound must be in the bundle of the app.
 add("ref:Reminder.wav", 'isa = PBXFileReference; lastKnownFileType = audio.wav; name = Reminder.wav; path = ../../Chaoz/Resources/Reminder.wav; sourceTree = "<group>"; ')
 add("bf:Reminder.wav", f"isa = PBXBuildFile; fileRef = {oid('ref:Reminder.wav')}; ")
+# The icon from AppIcon.svg (scripts/ios-icon.mjs), and the privacy manifest of each bundle (F116).
+add("ref:Assets.xcassets", 'isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; ')
+add("bf:Assets.xcassets", f"isa = PBXBuildFile; fileRef = {oid('ref:Assets.xcassets')}; ")
+add("ref:PrivacyInfo.xcprivacy", 'isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; ')
+add("ref:AppIcon.svg", 'isa = PBXFileReference; lastKnownFileType = text.xml; path = AppIcon.svg; sourceTree = "<group>"; ')
 add("pkg:mobile", "isa = XCLocalSwiftPackageReference; relativePath = ..; ")
 
 main_children = []
@@ -96,7 +110,8 @@ for t in TARGETS:
     products.append(f"ref:{k}")
     add(f"ph:{k}:src", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({ids('bf:' + p for p in t['sources'])}); runOnlyForDeploymentPostprocessing = 0; ")
     add(f"ph:{k}:fw", f"isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({oid(f'bf:{k}:pkg:{pkg}')}, ); runOnlyForDeploymentPostprocessing = 0; ")
-    res = ["bf:Fonts", "bf:Reminder.wav"] if k == "app" else []
+    add(f"bf:{k}:PrivacyInfo.xcprivacy", f"isa = PBXBuildFile; fileRef = {oid('ref:PrivacyInfo.xcprivacy')}; ")
+    res = (["bf:Fonts", "bf:Reminder.wav", "bf:Assets.xcassets"] if k == "app" else []) + [f"bf:{k}:PrivacyInfo.xcprivacy"]
     add(f"ph:{k}:res", f"isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({ids(res)}); runOnlyForDeploymentPostprocessing = 0; ")
 
 # The app embeds the extensions in PlugIns and builds them first.
@@ -119,7 +134,7 @@ for t in TARGETS:
         f"buildRules = (); dependencies = ({ids(deps)}); name = {t['name']}; packageProductDependencies = ({pkg}, ); "
         f'productName = {t["name"]}; productReference = {oid("ref:" + k)}; productType = "{t["type"]}"; ')
 
-main_children += ["ref:Fonts", "ref:Reminder.wav", "group:products"]
+main_children += ["ref:Fonts", "ref:Reminder.wav", "ref:Assets.xcassets", "ref:PrivacyInfo.xcprivacy", "ref:AppIcon.svg", "group:products"]
 add("group:main", f'isa = PBXGroup; children = ({ids(main_children)}); sourceTree = "<group>"; ')
 add("group:products", f'isa = PBXGroup; children = ({ids(products)}); name = Products; sourceTree = "<group>"; ')
 add("project",
