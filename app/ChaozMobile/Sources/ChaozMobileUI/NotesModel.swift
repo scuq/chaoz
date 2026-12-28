@@ -52,8 +52,12 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
     public var filter: SidebarEntry = .all { didSet { if filter != oldValue { reload() } } }
     /// The search of the list; empty shows the notes of the filter.
     public var query = "" { didSet { if query != oldValue { reload() } } }
+    /// The search of the sidebar over all notes, on the main page of the iPhone.
+    public var sidebarQuery = "" { didSet { if sidebarQuery != oldValue { matches = search(sidebarQuery) } } }
     public private(set) var tags: [TagRow] = []
     public private(set) var rows: [Row] = []
+    /// The notes that match `sidebarQuery`.
+    public private(set) var matches: [Row] = []
     /// The open note. Setting it opens the note in the editor.
     public var selection: String? { didSet { if selection != oldValue { open(selection) } } }
     /// True while the editor shows the outline of the open note.
@@ -101,26 +105,44 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
     /// Reads the tags and the list again from the store.
     public func reload() {
         tags = SidebarNode.tree(((try? store.tags()) ?? []).map(\.tag)).map(TagRow.init)
-        let q = query.trimmingCharacters(in: .whitespaces)
-        var ids: [String] = []
-        var snippets: [String: String] = [:]
-        if q.isEmpty {
-            ids = (try? store.notes(filter: filter.filter(), limit: 500)) ?? []
+        if query.trimmingCharacters(in: .whitespaces).isEmpty {
+            rows = rows(((try? store.notes(filter: filter.filter(), limit: 500)) ?? []), snippets: [:])
         } else {
-            // The list shows notes only: a match in an item of an outline shows its note.
-            for h in (try? store.search(query: q, limit: 100, includeTrash: false)) ?? [] {
-                guard let note = (try? store.noteOf(id: h.item)) ?? nil, snippets[note] == nil else { continue }
-                ids.append(note)
-                snippets[note] = h.snippet
-            }
+            rows = search(query)
         }
+        if !sidebarQuery.isEmpty { matches = search(sidebarQuery) }
         // After each edit, sync, and write of the share extension: the plan of the reminders.
         reminders.update(store)
-        rows = ids.compactMap { id in
+    }
+
+    /// The notes of all notes that match a search, with the match as the detail. A match in an
+    /// item of an outline shows its note.
+    func search(_ query: String) -> [Row] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        var ids: [String] = []
+        var snippets: [String: String] = [:]
+        for h in (try? store.search(query: q, limit: 100, includeTrash: false)) ?? [] {
+            guard let note = (try? store.noteOf(id: h.item)) ?? nil, snippets[note] == nil else { continue }
+            ids.append(note)
+            snippets[note] = h.snippet
+        }
+        return rows(ids, snippets: snippets)
+    }
+
+    private func rows(_ ids: [String], snippets: [String: String]) -> [Row] {
+        ids.compactMap { id in
             guard let item = try? store.get(id: id) else { return nil }
             return Row(id: id, title: NotePreview.title(item.text), detail: snippets[id] ?? NotePreview.preview(item.text, limit: 160),
                        changed: Date(timeIntervalSince1970: Double(item.changedMs) / 1000))
         }
+    }
+
+    /// Opens a match of the search of the sidebar: the list behind the note is All Notes.
+    public func openMatch(_ id: String) {
+        query = ""
+        filter = .all
+        selection = id
     }
 
     /// The list shows an edit soon, not at each key. The sync sends the edit after a pause.
@@ -230,12 +252,12 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
         return id
     }
 
-    /// Moves the open note to the trash.
-    public func trashNote() {
-        guard let id = selection else { return }
+    /// Moves a note to the trash: the open note if `id` is nil.
+    public func trashNote(_ id: String? = nil) {
+        guard let id = id ?? selection else { return }
         saveChanges()
         queue.sync { _ = try? store.delete(id: id) }
-        selection = nil
+        if selection == id { selection = nil }
         reload()
         sync.changed()
     }

@@ -9,7 +9,11 @@ public struct RootView: View {
     @Bindable var model: NotesModel
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
+    @Environment(\.horizontalSizeClass) private var size
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The row of the sidebar. On the iPhone it is empty while the sidebar shows, so that a tap
+    /// on the same entry opens it again.
+    @State private var pick: SidebarEntry?
     /// The column that the iPhone shows: a new note from a capture shows the editor (F114).
     @State private var compactColumn = NavigationSplitViewColumn.content
     @FocusState private var searching: Bool
@@ -18,7 +22,7 @@ public struct RootView: View {
 
     public var body: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-            SidebarView(model: model)
+            SidebarView(model: model, pick: $pick)
         } content: {
             NoteListView(model: model, searching: $searching)
         } detail: {
@@ -43,6 +47,20 @@ public struct RootView: View {
         .background { KeyCommands(model: model, searching: $searching) }
         .onAppear { model.takeCaptureRequest() }
         .onChange(of: model.selection) { _, id in if id != nil { compactColumn = .detail } }
+        .onAppear { pick = model.filter }
+        .onChange(of: pick) { _, p in
+            guard let p else { return }
+            model.filter = p
+            compactColumn = .content
+        }
+        .onChange(of: model.filter) { _, f in if size != .compact { pick = f } }
+        // Back on the iPhone: the row that was open is no more selected, so a second tap on it
+        // opens it again. A List does not report a tap on the row that is selected.
+        .onChange(of: compactColumn) { _, c in
+            guard size == .compact else { return }
+            if c == .sidebar { pick = nil }
+            if c != .detail { model.selection = nil }
+        }
         .onReceive(NotificationCenter.default.publisher(for: CaptureRequests.newNote)) { _ in model.takeCaptureRequest() }
     }
 }
@@ -50,21 +68,38 @@ public struct RootView: View {
 /// The fixed filters and the tags (F024).
 struct SidebarView: View {
     @Bindable var model: NotesModel
+    @Binding var pick: SidebarEntry?
     @State private var account = false
 
     var body: some View {
-        List(selection: Binding<SidebarEntry?>(get: { model.filter }, set: { if let e = $0 { model.filter = e } })) {
-            Section {
-                ForEach(NotesModel.fixedEntries, id: \.self) { e in
-                    Label(e.title, systemImage: e.symbol).tag(e)
-                }
-            }
-            if !model.tags.isEmpty {
-                Section("Tags") {
-                    OutlineGroup(model.tags, children: \.children) { t in
-                        Label(t.title, systemImage: "number").tag(SidebarEntry.tag(t.id))
+        List(selection: $pick) {
+            if model.sidebarQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section {
+                    ForEach(NotesModel.fixedEntries, id: \.self) { e in
+                        Label(e.title, systemImage: e.symbol).tag(e)
                     }
                 }
+                if !model.tags.isEmpty {
+                    Section("Tags") {
+                        OutlineGroup(model.tags, children: \.children) { t in
+                            Label(t.title, systemImage: "number").tag(SidebarEntry.tag(t.id))
+                        }
+                    }
+                }
+            } else {
+                // The search of all notes, with no step into All Notes first.
+                Section {
+                    ForEach(model.matches) { row in
+                        Button { model.openMatch(row.id) } label: { NoteRow(row: row) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .searchable(text: $model.sidebarQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search all notes")
+        .overlay {
+            if !model.sidebarQuery.trimmingCharacters(in: .whitespaces).isEmpty && model.matches.isEmpty {
+                ContentUnavailableView.search(text: model.sidebarQuery)
             }
         }
         .scrollContentBackground(.hidden)
@@ -100,29 +135,11 @@ struct NoteListView: View {
 
     var body: some View {
         List(model.rows, selection: $model.selection) { row in
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.title)
-                    .font(Fonts.plex(17, relativeTo: .headline).weight(.semibold))
-                    .foregroundStyle(Noir.text)
-                    .lineLimit(1)
-                if !row.detail.isEmpty {
-                    Text(row.detail)
-                        .font(Fonts.plex(15, relativeTo: .subheadline))
-                        .foregroundStyle(Noir.secondaryText)
-                        .lineLimit(2)
+            NoteRow(row: row)
+                .tag(row.id)
+                .swipeActions {
+                    Button(role: .destructive) { model.trashNote(row.id) } label: { Label("Move to Trash", systemImage: "trash") }
                 }
-                Text(row.changed, format: .relative(presentation: .named))
-                    .font(Fonts.plex(12, relativeTo: .caption))
-                    .foregroundStyle(Noir.secondaryText)
-            }
-            .padding(.vertical, 2)
-            .tag(row.id)
-            .swipeActions {
-                Button(role: .destructive) {
-                    model.selection = row.id
-                    model.trashNote()
-                } label: { Label("Move to Trash", systemImage: "trash") }
-            }
         }
         .scrollContentBackground(.hidden)
         .background(Noir.background)
@@ -139,6 +156,32 @@ struct NoteListView: View {
                 Button { model.newNote() } label: { Label("New Note", systemImage: "square.and.pencil") }
             }
         }
+    }
+}
+
+/// A note in a list: the title, the start of the text or the match, and the time of the change.
+struct NoteRow: View {
+    let row: NotesModel.Row
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(row.title)
+                .font(Fonts.plex(17, relativeTo: .headline).weight(.semibold))
+                .foregroundStyle(Noir.text)
+                .lineLimit(1)
+            if !row.detail.isEmpty {
+                Text(row.detail)
+                    .font(Fonts.plex(15, relativeTo: .subheadline))
+                    .foregroundStyle(Noir.secondaryText)
+                    .lineLimit(2)
+            }
+            Text(row.changed, format: .relative(presentation: .named))
+                .font(Fonts.plex(12, relativeTo: .caption))
+                .foregroundStyle(Noir.secondaryText)
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

@@ -167,6 +167,48 @@ final class Fixture {
         #expect(!f.model.sync.signedIn)
     }
 
+    /// The search of the sidebar finds in all notes, whatever the filter, and opens a match with
+    /// All Notes behind it.
+    @Test func theSidebarSearchesAllNotesAndOpensAMatch() async throws {
+        try await onRunLoop {
+            let f = try Fixture(size: CGSize(width: 390, height: 844))
+            defer { f.close() }
+            let poem = try f.note("Poem\nroses are red")
+            _ = try f.note("Plan #work\n- [ ] call the bank")
+            f.model.reload()
+            f.model.filter = .tag("work")
+            f.model.sidebarQuery = "roses"
+            #expect(f.model.matches.map(\.id) == [poem], "the tag does not hide the match")
+            #expect(f.model.matches.first?.detail.contains("roses") == true)
+            #expect(f.model.rows.map(\.title) == ["Plan #work"], "the list of the filter does not change")
+            f.model.openMatch(poem)
+            #expect(f.model.selection == poem)
+            #expect(f.model.filter == .all && f.model.query.isEmpty)
+            #expect(until { f.model.editor.text == "Poem\nroses are red" })
+            // A new write shows in the matches.
+            _ = try f.note("Ode\nroses again")
+            f.model.reload()
+            #expect(f.model.matches.count == 2)
+            f.model.sidebarQuery = ""
+            #expect(f.model.matches.isEmpty)
+        }
+    }
+
+    /// A swipe trashes its row, not the open note.
+    @Test func aSwipeTrashesItsRow() async throws {
+        try await onRunLoop {
+            let f = try Fixture()
+            defer { f.close() }
+            let a = try f.note("Open")
+            let b = try f.note("Swiped")
+            f.model.reload()
+            f.model.selection = a
+            f.model.trashNote(b)
+            #expect(f.model.selection == a)
+            #expect(f.model.rows.map(\.id) == [a])
+        }
+    }
+
     @Test func theWindowFitsAnIPhoneAndAnIPad() async throws {
         try await onRunLoop {
             for size in [CGSize(width: 390, height: 844), CGSize(width: 1366, height: 1024)] {
