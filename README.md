@@ -98,8 +98,11 @@ editor and its bridge to the app.
 the model and the views, and `App/ChaozMobile.xcodeproj` only starts them. `scripts/ios-project.py`
 writes that project: change the script, not the project. The app signs in with
 ASWebAuthenticationSession and the redirect `chaoz://callback`, and syncs at launch, on the return
-to the foreground, on the live channel while it is active, and in BGAppRefreshTask. Its tests run
-with `scripts/test-ios.sh app/ChaozMobile ChaozMobile -parallel-testing-enabled NO`.
+to the foreground, on the live channel while it is active, and in BGAppRefreshTask. The package
+`ChaozCapture` holds quick capture (F114) for the two extensions of the project, with no WebKit:
+the share extension saves text, web addresses, and images as a new note at the top, and the App
+Intent New Note backs the widget, the Control Center control, and the Action button. Its tests run
+with `scripts/test-ios.sh app/ChaozMobile ChaozMobile-Package -parallel-testing-enabled NO`.
 
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.
 For the tests you also need Google Chrome and the browsers of Playwright.

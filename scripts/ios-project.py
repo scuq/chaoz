@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Writes app/ChaozMobile/App/ChaozMobile.xcodeproj, the project of the iOS app (F112, ADR-048).
 
-The code is in the Swift package app/ChaozMobile (ChaozMobileUI); the project only has the app
-target, its settings, and its entitlements. Change this script, not the project, and run it again:
+The code is in the Swift package app/ChaozMobile. The project has three targets with their
+settings and entitlements: the app (ChaozMobileUI), the share extension, and the widget extension
+(both ChaozCapture, F114). The app embeds the two extensions. Change this script, not the
+project, and run it again:
     python3 scripts/ios-project.py
 The ids come from the names, so the project is the same each time.
 """
@@ -28,68 +30,132 @@ def add(key, body):
     objects.append(f"\t\t{oid(key)} /* {key} */ = {{{body}}};")
 
 
-add("ref:ChaozApp.swift", 'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChaozApp.swift; sourceTree = "<group>"; ')
-add("ref:Info.plist", 'isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; ')
-add("ref:Chaoz.entitlements", 'isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Chaoz.entitlements; sourceTree = "<group>"; ')
-# The fonts of the Mac app, as a folder in the bundle (Fonts.register of ChaozMobileUI).
+def ids(keys):
+    return "".join(f"{oid(k)}, " for k in keys)
+
+
+def ref(path, kind, name=None):
+    """A file reference in the folder App; gives its key."""
+    key = f"ref:{path}"
+    label = f"name = {name}; " if name else ""
+    add(key, f'isa = PBXFileReference; lastKnownFileType = {kind}; {label}path = {path}; sourceTree = "<group>"; ')
+    return key
+
+
+# The targets: name, product type, product file, bundle id, package product, the files of the folder
+# App (sources, other files), the resources, and the build settings of the target.
+APP_SETTINGS = (
+    "ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Chaoz.entitlements; "
+    "INFOPLIST_FILE = Info.plist; INFOPLIST_KEY_CFBundleDisplayName = chaoz; "
+    'INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; '
+    "INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; "
+    "INFOPLIST_KEY_UILaunchScreen_Generation = YES; "
+    '"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; '
+    '"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; '
+    'LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", ); '
+)
+EXT_SETTINGS = 'LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", ); SKIP_INSTALL = YES; '
+TARGETS = [
+    dict(key="app", name="Chaoz", type="com.apple.product-type.application", product="Chaoz.app", wrapper="wrapper.application",
+         bundle=BUNDLE, package="ChaozMobileUI", sources=["ChaozApp.swift"], files=["Chaoz.entitlements", "Info.plist"],
+         settings=APP_SETTINGS),
+    dict(key="share", name="ChaozShare", type="com.apple.product-type.app-extension", product="ChaozShare.appex",
+         wrapper='"wrapper.app-extension"', bundle=f"{BUNDLE}.share", package="ChaozCapture",
+         sources=["Share/ShareController.swift"], files=["Share/Share.entitlements", "Share/Info.plist"],
+         settings=("CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements; INFOPLIST_FILE = Share/Info.plist; "
+                   'INFOPLIST_KEY_CFBundleDisplayName = chaoz; ' + EXT_SETTINGS)),
+    dict(key="widgets", name="ChaozWidgets", type="com.apple.product-type.app-extension", product="ChaozWidgets.appex",
+         wrapper='"wrapper.app-extension"', bundle=f"{BUNDLE}.widgets", package="ChaozCapture",
+         sources=["Widgets/ChaozWidgets.swift"], files=["Widgets/Widgets.entitlements", "Widgets/Info.plist"],
+         settings=("CODE_SIGN_ENTITLEMENTS = Widgets/Widgets.entitlements; INFOPLIST_FILE = Widgets/Info.plist; "
+                   'INFOPLIST_KEY_CFBundleDisplayName = chaoz; ' + EXT_SETTINGS)),
+]
+KINDS = {".swift": "sourcecode.swift", ".plist": "text.plist.xml", ".entitlements": "text.plist.entitlements"}
+
+# The fonts of the Mac app, as a folder in the bundle of the app (Fonts.register of ChaozMobileUI).
 add("ref:Fonts", 'isa = PBXFileReference; lastKnownFileType = folder; name = Fonts; path = ../../Chaoz/Resources/Fonts; sourceTree = "<group>"; ')
-add("ref:app", "isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Chaoz.app; sourceTree = BUILT_PRODUCTS_DIR; ")
-add("bf:ChaozApp.swift", f"isa = PBXBuildFile; fileRef = {oid('ref:ChaozApp.swift')}; ")
 add("bf:Fonts", f"isa = PBXBuildFile; fileRef = {oid('ref:Fonts')}; ")
-add("bf:pkg:ChaozMobileUI", f"isa = PBXBuildFile; productRef = {oid('pd:ChaozMobileUI')}; ")
-add("group:main", f'isa = PBXGroup; children = ({oid("ref:ChaozApp.swift")}, {oid("ref:Chaoz.entitlements")}, {oid("ref:Info.plist")}, {oid("ref:Fonts")}, {oid("group:products")}, ); sourceTree = "<group>"; ')
-add("group:products", f'isa = PBXGroup; children = ({oid("ref:app")}, ); name = Products; sourceTree = "<group>"; ')
-add("ph:src", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({oid('bf:ChaozApp.swift')}, ); runOnlyForDeploymentPostprocessing = 0; ")
-add("ph:fw", f"isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({oid('bf:pkg:ChaozMobileUI')}, ); runOnlyForDeploymentPostprocessing = 0; ")
-add("ph:res", f"isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({oid('bf:Fonts')}, ); runOnlyForDeploymentPostprocessing = 0; ")
 add("pkg:mobile", "isa = XCLocalSwiftPackageReference; relativePath = ..; ")
-add("pd:ChaozMobileUI", f"isa = XCSwiftPackageProductDependency; package = {oid('pkg:mobile')}; productName = ChaozMobileUI; ")
-add("target:app",
-    f"isa = PBXNativeTarget; buildConfigurationList = {oid('cl:app')}; buildPhases = ({oid('ph:src')}, {oid('ph:fw')}, {oid('ph:res')}, ); "
-    f"buildRules = (); dependencies = (); name = Chaoz; packageProductDependencies = ({oid('pd:ChaozMobileUI')}, ); "
-    f'productName = Chaoz; productReference = {oid("ref:app")}; productType = "com.apple.product-type.application"; ')
+
+main_children = []
+products = []
+for t in TARGETS:
+    k = t["key"]
+    for path in t["sources"] + t["files"]:
+        name = path.split("/")[-1] if "/" in path else None
+        main_children.append(ref(path, KINDS[pathlib.Path(path).suffix], name))
+    for path in t["sources"]:
+        add(f"bf:{path}", f"isa = PBXBuildFile; fileRef = {oid('ref:' + path)}; ")
+    pkg = t["package"]
+    add(f"pd:{k}:{pkg}", f"isa = XCSwiftPackageProductDependency; package = {oid('pkg:mobile')}; productName = {pkg}; ")
+    add(f"bf:{k}:pkg:{pkg}", f"isa = PBXBuildFile; productRef = {oid(f'pd:{k}:{pkg}')}; ")
+    add(f"ref:{k}", f"isa = PBXFileReference; explicitFileType = {t['wrapper']}; includeInIndex = 0; path = {t['product']}; sourceTree = BUILT_PRODUCTS_DIR; ")
+    products.append(f"ref:{k}")
+    add(f"ph:{k}:src", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({ids('bf:' + p for p in t['sources'])}); runOnlyForDeploymentPostprocessing = 0; ")
+    add(f"ph:{k}:fw", f"isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({oid(f'bf:{k}:pkg:{pkg}')}, ); runOnlyForDeploymentPostprocessing = 0; ")
+    res = ["bf:Fonts"] if k == "app" else []
+    add(f"ph:{k}:res", f"isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({ids(res)}); runOnlyForDeploymentPostprocessing = 0; ")
+
+# The app embeds the extensions in PlugIns and builds them first.
+exts = [t for t in TARGETS if t["key"] != "app"]
+for t in exts:
+    k = t["key"]
+    add(f"bf:embed:{k}", f"isa = PBXBuildFile; fileRef = {oid('ref:' + k)}; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; ")
+    add(f"proxy:{k}", f"isa = PBXContainerItemProxy; containerPortal = {oid('project')}; proxyType = 1; remoteGlobalIDString = {oid('target:' + k)}; remoteInfo = {t['name']}; ")
+    add(f"dep:{k}", f"isa = PBXTargetDependency; target = {oid('target:' + k)}; targetProxy = {oid('proxy:' + k)}; ")
+add("ph:app:embed", f'isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; '
+    f'files = ({ids("bf:embed:" + t["key"] for t in exts)}); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0; ')
+
+for t in TARGETS:
+    k = t["key"]
+    phases = [f"ph:{k}:src", f"ph:{k}:fw", f"ph:{k}:res"] + (["ph:app:embed"] if k == "app" else [])
+    deps = [f"dep:{e['key']}" for e in exts] if k == "app" else []
+    pkg = oid(f"pd:{k}:{t['package']}")
+    add(f"target:{k}",
+        f"isa = PBXNativeTarget; buildConfigurationList = {oid('cl:' + k)}; buildPhases = ({ids(phases)}); "
+        f"buildRules = (); dependencies = ({ids(deps)}); name = {t['name']}; packageProductDependencies = ({pkg}, ); "
+        f'productName = {t["name"]}; productReference = {oid("ref:" + k)}; productType = "{t["type"]}"; ')
+
+main_children += ["ref:Fonts", "group:products"]
+add("group:main", f'isa = PBXGroup; children = ({ids(main_children)}); sourceTree = "<group>"; ')
+add("group:products", f'isa = PBXGroup; children = ({ids(products)}); name = Products; sourceTree = "<group>"; ')
 add("project",
     f"isa = PBXProject; attributes = {{BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2730; LastUpgradeCheck = 2730; }}; "
     f'buildConfigurationList = {oid("cl:project")}; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; '
     f"knownRegions = (en, Base, ); mainGroup = {oid('group:main')}; packageReferences = ({oid('pkg:mobile')}, ); "
-    f'productRefGroup = {oid("group:products")}; projectDirPath = ""; projectRoot = ""; targets = ({oid("target:app")}, ); ')
+    f'productRefGroup = {oid("group:products")}; projectDirPath = ""; projectRoot = ""; targets = ({ids("target:" + t["key"] for t in TARGETS)}); ')
 
 common = (f"ALWAYS_SEARCH_USER_PATHS = NO; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = {TEAM}; IPHONEOS_DEPLOYMENT_TARGET = {DEPLOY}; "
           'SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; '
           # The core has an arm64 slice only for the Simulator (scripts/build-swift-core.sh).
           '"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64; ')
-app = ("ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Chaoz.entitlements; CURRENT_PROJECT_VERSION = 1; "
-       'GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Info.plist; INFOPLIST_KEY_CFBundleDisplayName = chaoz; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; '
-       "INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; "
-       "INFOPLIST_KEY_UILaunchScreen_Generation = YES; "
-       '"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; '
-       '"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; '
-       f'LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", ); MARKETING_VERSION = {VERSION}; '
-       f'PRODUCT_BUNDLE_IDENTIFIER = {BUNDLE}; PRODUCT_NAME = Chaoz; ')
 for c in ["Debug", "Release"]:
     extra = ('ONLY_ACTIVE_ARCH = YES; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; '
              if c == "Debug" else 'SWIFT_OPTIMIZATION_LEVEL = "-O"; SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; VALIDATE_PRODUCT = YES; ')
     add(f"bc:project:{c}", f"isa = XCBuildConfiguration; buildSettings = {{{common}{extra}}}; name = {c}; ")
-    add(f"bc:app:{c}", f"isa = XCBuildConfiguration; buildSettings = {{{app}}}; name = {c}; ")
-for k in ["project", "app"]:
+    for t in TARGETS:
+        target = (f"CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; MARKETING_VERSION = {VERSION}; "
+                  f"PRODUCT_BUNDLE_IDENTIFIER = {t['bundle']}; PRODUCT_NAME = {t['name']}; {t['settings']}")
+        add(f"bc:{t['key']}:{c}", f"isa = XCBuildConfiguration; buildSettings = {{{target}}}; name = {c}; ")
+for k in ["project"] + [t["key"] for t in TARGETS]:
     add(f"cl:{k}", f"isa = XCConfigurationList; buildConfigurations = ({oid(f'bc:{k}:Debug')}, {oid(f'bc:{k}:Release')}, ); "
         "defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; ")
 
 pbx = ("// !$*UTF8*$!\n{\n\tarchiveVersion = 1;\n\tclasses = {\n\t};\n\tobjectVersion = 77;\n\tobjects = {\n"
        + "\n".join(objects) + f"\n\t}};\n\trootObject = {oid('project')} /* project */;\n}}\n")
-ref = f'BuildableIdentifier = "primary" BlueprintIdentifier = "{oid("target:app")}" BuildableName = "Chaoz.app" BlueprintName = "Chaoz" ReferencedContainer = "container:ChaozMobile.xcodeproj"'
+app_ref = f'BuildableIdentifier = "primary" BlueprintIdentifier = "{oid("target:app")}" BuildableName = "Chaoz.app" BlueprintName = "Chaoz" ReferencedContainer = "container:ChaozMobile.xcodeproj"'
 scheme = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion = "2730" version = "1.7">
    <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
       <BuildActionEntries>
          <BuildActionEntry buildForTesting = "YES" buildForRunning = "YES" buildForProfiling = "YES" buildForArchiving = "YES" buildForAnalyzing = "YES">
-            <BuildableReference {ref}></BuildableReference>
+            <BuildableReference {app_ref}></BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv = "YES"></TestAction>
    <LaunchAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">
-      <BuildableProductRunnable runnableDebuggingMode = "0"><BuildableReference {ref}></BuildableReference></BuildableProductRunnable>
+      <BuildableProductRunnable runnableDebuggingMode = "0"><BuildableReference {app_ref}></BuildableReference></BuildableProductRunnable>
    </LaunchAction>
    <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES"></ArchiveAction>
 </Scheme>

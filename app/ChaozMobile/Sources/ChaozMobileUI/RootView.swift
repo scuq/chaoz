@@ -10,12 +10,14 @@ public struct RootView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The column that the iPhone shows: a new note from a capture shows the editor (F114).
+    @State private var compactColumn = NavigationSplitViewColumn.content
     @FocusState private var searching: Bool
 
     public init(model: NotesModel) { self.model = model }
 
     public var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             SidebarView(model: model)
         } content: {
             NoteListView(model: model, searching: $searching)
@@ -39,6 +41,9 @@ public struct RootView: View {
             }
         }
         .background { KeyCommands(model: model, searching: $searching) }
+        .onAppear { model.takeCaptureRequest() }
+        .onChange(of: model.selection) { _, id in if id != nil { compactColumn = .detail } }
+        .onReceive(NotificationCenter.default.publisher(for: CaptureRequests.newNote)) { _ in model.takeCaptureRequest() }
     }
 }
 

@@ -26,7 +26,8 @@ public struct SyncPlatform {
 }
 
 /// A sign-in whose browser comes back to the app (ADR-048): iOS cannot listen on a loopback port.
-public struct AppRedirect {
+/// SyncController calls `authenticate` only on the main thread.
+public struct AppRedirect: @unchecked Sendable {
     /// The redirect that the server knows, such as chaoz://callback.
     public var redirect: String
     /// Shows the consent page and gives the address that the browser came back to, on the main thread.

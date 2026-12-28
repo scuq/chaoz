@@ -239,6 +239,21 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
         seenVersion = v
         reload()
         reopen()
+        // A note of the share extension goes to the server (F114).
+        sync.changed()
+    }
+
+    /// A request of New Note from the widget, the control, or the Action button (F114), if one
+    /// waits: a new note with the keyboard up.
+    public func takeCaptureRequest() {
+        guard CaptureRequests.take() else { return }
+        // A note that the user left empty is the place for the capture, as on the Mac.
+        if selection != nil, !showsOutline, editor.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            editor.setEditing(true)
+            editor.focus()
+        } else {
+            newNote()
+        }
     }
 
     /// Shows the open note again if the store has a different text or outline for it.

@@ -2,8 +2,8 @@ import ChaozShared
 import SwiftUI
 import UIKit
 
-/// The colors of the interface on iOS: the noir themes of ADR-018 from NoirPalette of
-/// ChaozShared, for the light and the dark appearance.
+/// The colors of the interface on iOS, in the app and the widget (F114): the noir themes of
+/// ADR-018 from NoirPalette of ChaozShared, for the light and the dark appearance.
 public enum Noir {
     static func color(_ p: NoirPalette.Pair) -> Color {
         Color(UIColor { t in

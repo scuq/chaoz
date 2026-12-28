@@ -1,3 +1,4 @@
+import AppIntents
 import ChaozMobileUI
 import SwiftUI
 
@@ -34,5 +35,13 @@ struct ChaozApp: App {
             }
         }
         .backgroundTask(.appRefresh(BackgroundSync.identifier)) { await refresh() }
+    }
+}
+
+/// New Note for the Action button, Spotlight, and Shortcuts (F114).
+struct ChaozShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: NewNoteIntent(), phrases: ["New note in \(.applicationName)", "Capture in \(.applicationName)"],
+                    shortTitle: "New Note", systemImageName: "square.and.pencil")
     }
 }
