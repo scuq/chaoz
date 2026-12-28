@@ -39,6 +39,10 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
     @ObservationIgnored public let editor: WebEditor
     /// The sync with the server. The app calls `sync.start()`; the tests do not.
     @ObservationIgnored public let sync: SyncController
+    /// The local notifications of the tasks with a date (F115). The app starts them; the tests do not.
+    @ObservationIgnored public let reminders = Reminders()
+    /// The task that the next open shows: from a tap on a reminder.
+    @ObservationIgnored private var place: ReminderTarget?
     @ObservationIgnored private let queue = DispatchQueue(label: "chaoz.save")
     @ObservationIgnored private var watcher: StoreWatcher?
     @ObservationIgnored private var seenVersion: UInt64 = 0
@@ -84,6 +88,11 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
         let path = StoreLocation.defaultStore().path
         let model = NotesModel(store: try ChaozStore.open(path: path), path: path)
         model.sync.start()
+        // The delegate of the notifications must be there before the launch ends, so that a tap
+        // on a reminder that started the app reaches it.
+        model.reminders.onOpen = { [weak model] t in model?.openTask(t) }
+        model.reminders.start()
+        model.reminders.update(model.store)
         return model
     }
 
@@ -105,6 +114,8 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
                 snippets[note] = h.snippet
             }
         }
+        // After each edit, sync, and write of the share extension: the plan of the reminders.
+        reminders.update(store)
         rows = ids.compactMap { id in
             guard let item = try? store.get(id: id) else { return nil }
             return Row(id: id, title: NotePreview.title(item.text), detail: snippets[id] ?? NotePreview.preview(item.text, limit: 160),
@@ -130,7 +141,17 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
 
     // MARK: The open note
 
+    /// Opens the note of a reminder at its task (F115): the row of an outline, or the line of the
+    /// task in a text note.
+    public func openTask(_ t: ReminderTarget) {
+        guard hasNote(t.note) else { return }
+        place = t
+        if selection == t.note { open(t.note) } else { selection = t.note }
+    }
+
     private func open(_ id: String?) {
+        let place = self.place
+        self.place = nil
         saveChanges()
         queue.sync {}
         guard let id, var item = try? store.get(id: id) else {
@@ -151,13 +172,22 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
         // A note with items is an outline (ADR-023).
         if hasOutline(id), let rows = try? store.outlineJson(id: id) {
             showsOutline = true
-            editor.openOutline(rows)
+            let row = place.flatMap { $0.item != id ? $0.item : nil }
+            editor.openOutline(rows, item: row)
             return
         }
         showsOutline = false
         editor.closeOutline()
         editor.isEditable = !readOnly
-        editor.open(item.text, at: 0)
+        editor.open(item.text, at: place.map { Self.location(of: $0.text, in: item.text) } ?? 0)
+    }
+
+    /// The start of the line with the task in a text, or 0 if the text does not have it.
+    static func location(of task: String, in text: String) -> Int {
+        guard !task.isEmpty else { return 0 }
+        let t = text as NSString
+        let r = t.range(of: task)
+        return r.location == NSNotFound ? 0 : t.lineRange(for: NSRange(location: r.location, length: 0)).location
     }
 
     private func hasOutline(_ id: String) -> Bool {

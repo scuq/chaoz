@@ -75,6 +75,9 @@ KINDS = {".swift": "sourcecode.swift", ".plist": "text.plist.xml", ".entitlement
 # The fonts of the Mac app, as a folder in the bundle of the app (Fonts.register of ChaozMobileUI).
 add("ref:Fonts", 'isa = PBXFileReference; lastKnownFileType = folder; name = Fonts; path = ../../Chaoz/Resources/Fonts; sourceTree = "<group>"; ')
 add("bf:Fonts", f"isa = PBXBuildFile; fileRef = {oid('ref:Fonts')}; ")
+# The chime of a reminder (F107, F115): a notification sound must be in the bundle of the app.
+add("ref:Reminder.wav", 'isa = PBXFileReference; lastKnownFileType = audio.wav; name = Reminder.wav; path = ../../Chaoz/Resources/Reminder.wav; sourceTree = "<group>"; ')
+add("bf:Reminder.wav", f"isa = PBXBuildFile; fileRef = {oid('ref:Reminder.wav')}; ")
 add("pkg:mobile", "isa = XCLocalSwiftPackageReference; relativePath = ..; ")
 
 main_children = []
@@ -93,7 +96,7 @@ for t in TARGETS:
     products.append(f"ref:{k}")
     add(f"ph:{k}:src", f"isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({ids('bf:' + p for p in t['sources'])}); runOnlyForDeploymentPostprocessing = 0; ")
     add(f"ph:{k}:fw", f"isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ({oid(f'bf:{k}:pkg:{pkg}')}, ); runOnlyForDeploymentPostprocessing = 0; ")
-    res = ["bf:Fonts"] if k == "app" else []
+    res = ["bf:Fonts", "bf:Reminder.wav"] if k == "app" else []
     add(f"ph:{k}:res", f"isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ({ids(res)}); runOnlyForDeploymentPostprocessing = 0; ")
 
 # The app embeds the extensions in PlugIns and builds them first.
@@ -116,7 +119,7 @@ for t in TARGETS:
         f"buildRules = (); dependencies = ({ids(deps)}); name = {t['name']}; packageProductDependencies = ({pkg}, ); "
         f'productName = {t["name"]}; productReference = {oid("ref:" + k)}; productType = "{t["type"]}"; ')
 
-main_children += ["ref:Fonts", "group:products"]
+main_children += ["ref:Fonts", "ref:Reminder.wav", "group:products"]
 add("group:main", f'isa = PBXGroup; children = ({ids(main_children)}); sourceTree = "<group>"; ')
 add("group:products", f'isa = PBXGroup; children = ({ids(products)}); name = Products; sourceTree = "<group>"; ')
 add("project",

@@ -8,6 +8,8 @@ public struct ReminderPlan: Equatable {
     public struct Entry: Equatable {
         public let id: String
         public let note: String
+        /// The item with the task: a row of an outline, or the note for a task line of a text.
+        public let item: String
         public let date: Date
         public let text: String
         public let at: String
@@ -36,7 +38,7 @@ public struct ReminderPlan: Equatable {
 
     public static func entries(_ rows: [Reminder], calendar: Calendar = .current) -> [Entry] {
         rows.compactMap { r in
-            date(r.at, calendar: calendar).map { Entry(id: "chaoz.reminder|\(r.note)|\(r.at)|\(r.text)", note: r.note, date: $0, text: r.text, at: r.at) }
+            date(r.at, calendar: calendar).map { Entry(id: "chaoz.reminder|\(r.note)|\(r.at)|\(r.text)", note: r.note, item: r.item, date: $0, text: r.text, at: r.at) }
         }
     }
 
@@ -54,16 +56,31 @@ public struct ReminderPlan: Equatable {
     }
 }
 
-/// Shows the reminders of the tasks as notifications of macOS. A scheduled notification shows
-/// also when the app does not run; a reminder that came by sync while the app did not run shows
-/// at the next start. A click opens the note.
+/// The task of a reminder that the user clicked or tapped.
+public struct ReminderTarget: Equatable {
+    public let note: String
+    /// The item with the task: a row of an outline, or the note for a task line of a text.
+    public let item: String
+    /// The text of the task, to find its line in a text note.
+    public let text: String
+
+    public init(note: String, item: String, text: String) {
+        self.note = note
+        self.item = item
+        self.text = text
+    }
+}
+
+/// Shows the reminders of the tasks as notifications of macOS and iOS (F106, F115). A scheduled
+/// notification shows also when the app does not run; a reminder that came by sync while the app
+/// did not run shows at the next start. A click or a tap opens the note at the task.
 @MainActor
 public final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     private static let knownKey = "chaoz.reminders.known"
     private var last: [ReminderPlan.Entry]?
     /// No notification before start: the snapshot mode and the benchmarks never start it.
     private var started = false
-    public var onOpen: ((String) -> Void)?
+    public var onOpen: ((ReminderTarget) -> Void)?
 
     /// Notifications need an app bundle: `swift run` and the tests have none.
     private var center: UNUserNotificationCenter? {
@@ -103,18 +120,25 @@ public final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The 8-bit chime of a reminder (F107), in Contents/Resources of the app bundle.
-    /// scripts/chime-wav.mjs makes it; System Settings › Notifications › Chaoz turns it off.
+    /// The 8-bit chime of a reminder (F107), in the resources of the app bundle (on iOS from
+    /// scripts/ios-project.py). scripts/chime-wav.mjs makes it; the notification settings of the
+    /// system turn it off.
     public nonisolated static let soundFile = "Reminder.wav"
 
-    private nonisolated static func request(_ e: ReminderPlan.Entry, trigger: UNNotificationTrigger?) -> UNNotificationRequest {
+    nonisolated static func request(_ e: ReminderPlan.Entry, trigger: UNNotificationTrigger?, bundle: Bundle = .main) -> UNNotificationRequest {
         let c = UNMutableNotificationContent()
         c.title = e.text.isEmpty ? "Reminder" : e.text
         c.body = e.at
-        c.sound = Bundle.main.url(forResource: soundFile, withExtension: nil) == nil
+        c.sound = bundle.url(forResource: soundFile, withExtension: nil) == nil
             ? .default : UNNotificationSound(named: UNNotificationSoundName(soundFile))
-        c.userInfo = ["note": e.note]
+        c.userInfo = ["note": e.note, "item": e.item, "text": e.text]
         return UNNotificationRequest(identifier: e.id, content: c, trigger: trigger)
+    }
+
+    /// The task of the user info of a notification. A notification of an older version has only the note.
+    nonisolated static func target(_ info: [AnyHashable: Any]) -> ReminderTarget? {
+        guard let note = info["note"] as? String else { return nil }
+        return ReminderTarget(note: note, item: info["item"] as? String ?? note, text: info["text"] as? String ?? "")
     }
 
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -124,10 +148,10 @@ public final class Reminders: NSObject, UNUserNotificationCenterDelegate {
 
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let note = response.notification.request.content.userInfo["note"] as? String
+        let target = Self.target(response.notification.request.content.userInfo)
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if let note { self.onOpen?(note) }
+                if let target { self.onOpen?(target) }
             }
         }
         completionHandler()

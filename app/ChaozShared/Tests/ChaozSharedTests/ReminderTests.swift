@@ -37,4 +37,17 @@ import Testing
         let later = ReminderPlan.date("2026-12-21 14:00", calendar: cal)!
         #expect(ReminderPlan.make(synced, known: next.known, now: later).now.isEmpty)
     }
+
+    /// F115: the notification has the chime, and its user info finds the task again.
+    @Test func theNotificationHasTheChimeAndFindsTheTask() throws {
+        let e = ReminderPlan.entries([Reminder(note: "n", item: "row", at: "2027-01-02 09:30", text: "call the bank")], calendar: cal)[0]
+        let r = Reminders.request(e, trigger: nil)
+        #expect(r.identifier == e.id)
+        #expect(r.content.title == "call the bank")
+        #expect(r.content.body == "2027-01-02 09:30")
+        #expect(r.content.sound != nil)
+        #expect(Reminders.target(r.content.userInfo) == ReminderTarget(note: "n", item: "row", text: "call the bank"))
+        #expect(Reminders.target(["note": "old"]) == ReminderTarget(note: "old", item: "old", text: ""), "a notification of an older version")
+        #expect(Reminders.target([:]) == nil)
+    }
 }

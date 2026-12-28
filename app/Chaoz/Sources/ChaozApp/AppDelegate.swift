@@ -221,11 +221,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
                 self.reloadList(query: "")
                 self.watcher = StoreWatcher(store: path) { [weak self] in self?.externalChange() }
                 if !snapshot {
-                    self.reminders.onOpen = { [weak self] note in
+                    self.reminders.onOpen = { [weak self] target in
                         guard let self else { return }
                         NSApp.activate()
                         self.window.makeKeyAndOrderFront(nil)
-                        self.show(note)
+                        self.show(target.note)
                     }
                     self.reminders.start()
                     self.reminders.update(self.store)

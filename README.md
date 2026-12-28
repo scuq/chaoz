@@ -101,7 +101,10 @@ ASWebAuthenticationSession and the redirect `chaoz://callback`, and syncs at lau
 to the foreground, on the live channel while it is active, and in BGAppRefreshTask. The package
 `ChaozCapture` holds quick capture (F114) for the two extensions of the project, with no WebKit:
 the share extension saves text, web addresses, and images as a new note at the top, and the App
-Intent New Note backs the widget, the Control Center control, and the Action button. Its tests run
+Intent New Note backs the widget, the Control Center control, and the Action button. A task with
+a date, such as `- [ ] call Anna @2027-01-02 14:30`, is a local notification with the chime
+`Reminder.wav` (F115), planned again after each edit and each sync; a tap opens the note at the
+task. Its tests run
 with `scripts/test-ios.sh app/ChaozMobile ChaozMobile-Package -parallel-testing-enabled NO`.
 
 The web client in [web/app/](web/app/) needs Node.js with npm, clang, and Rust through rustup with the target `wasm32-unknown-unknown` and the component `llvm-tools`.
