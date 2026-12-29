@@ -50,8 +50,8 @@ def ref(path, kind, name=None):
 # App (sources, other files), the resources, and the build settings of the target.
 APP_SETTINGS = (
     "ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Chaoz.entitlements; "
-    # HTTPS and the keychain only: the encryption of the app is exempt, so TestFlight does not ask.
-    "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO; "
+    # No ITSAppUsesNonExemptEncryption: the TLS of the core (rustls) is not the encryption of iOS, so the
+    # key cannot be NO. App Store Connect asks the questions for each build (AppStore/README.md).
     'PROVISIONING_PROFILE_SPECIFIER = "$(CHAOZ_PROFILE_APP)"; '
     "INFOPLIST_FILE = Info.plist; INFOPLIST_KEY_CFBundleDisplayName = chaoz; "
     'INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; '

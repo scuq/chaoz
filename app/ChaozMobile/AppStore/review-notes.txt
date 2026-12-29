@@ -7,17 +7,7 @@ Test without an account:
 4. Quick capture: add the widget chaoz New Note to the Home Screen, or the control New Note to Control Center. A tap opens a new note.
 5. Share extension: in Safari, select Share, then chaoz. The page address becomes a new note in the app.
 
-Test the sync (optional):
-Server address: <server>
-User name: <reviewer user>
-Password: <password>
-TOTP secret: <totp secret>
-
-The server asks for a password and a code from an authenticator app. Add the TOTP secret above to an authenticator app, for example the Passwords app of iOS, to get the code.
-1. Open the sidebar and select Sync.
-2. Type the server address and select Sign In. The sign-in page of the server opens in a secure browser sheet. Sign in, and select Allow on the next page.
-3. The sheet closes and the app syncs. The notes of the demo account show in the list.
-4. Sign Out is on the same page. You can keep or remove the notes on the device.
+Sync (optional): the app syncs with a chaoz server that the user runs, or that a person who invited the user runs. There is no public server and no demo server. Sync is off until the user signs in, and each function above works without it. The page Sync in the sidebar takes the address of a server and opens its sign-in page in a secure browser sheet (ASWebAuthenticationSession).
 
 Account deletion: the app does not make accounts, so it has no deletion in the app. The operator of a server makes and deletes the accounts on that server.
 

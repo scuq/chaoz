@@ -5,7 +5,7 @@
 This directory holds the text of the App Store listing of the chaoz iOS app (F116), one file for each field, so a copy takes exactly one field.
 The answers for the forms are below.
 The state of this file is 2026-12-29, for version 0.1.22 of the app.
-Never write real credentials in this directory: the reviewer account stays in App Store Connect only.
+Never write credentials in this directory.
 Nothing here is legal advice.
 
 ## Text fields
@@ -18,12 +18,12 @@ Nothing here is legal advice.
 | Description | `description.txt` | 4000 | 1272 |
 | Keywords | `keywords.txt` | 100 bytes | 92 |
 | What's New in This Version | `whats-new.txt` | 4000 | 326 |
-| App Review Information, Notes | `review-notes.txt` | 4000 | 2063 |
+| App Review Information, Notes | `review-notes.txt` | 4000 | 1783 |
 
 - The name must be unique on the App Store. If chaoz is taken, use `chaoz notes`.
 - `keywords.txt` has commas and no spaces after the commas. It does not repeat the name, because Apple indexes the name already.
 - `whats-new.txt` is for the first version. Write a new text for each version.
-- `review-notes.txt` has four placeholders: `<server>`, `<reviewer user>`, `<password>`, and `<totp secret>`. Replace them in App Store Connect.
+- `review-notes.txt` has no placeholders. The review gets no server account: the owner decided on 2026-12-29 that the review tests the app without sync.
 
 ## App information
 
@@ -35,6 +35,7 @@ Nothing here is legal advice.
 | Primary category | Productivity |
 | Secondary category | Utilities (the owner decides) |
 | Price | Free |
+| Availability | All countries except France (see Export compliance) |
 | Privacy policy URL | <https://github.com/scuq/chaoz/blob/main/docs/privacy.md> |
 | Support URL | <https://github.com/scuq/chaoz/blob/main/docs/support.md> |
 | Marketing URL | none |
@@ -51,9 +52,7 @@ This agrees with `App/PrivacyInfo.xcprivacy`, which has no collected data types 
 The reason: Apple counts data as collected when it leaves the device and the developer or a partner keeps it.
 The app sends notes only to the server whose address the user types, and it has no server of its own, no analytics, and no crash reports.
 
-Open point for the owner: if the server of the owner gives accounts to other people, the owner holds their notes as the operator.
-Then declare, linked to the user, for App Functionality, not for tracking: User Content (Other User Content), Identifiers (User ID), and Identifiers (Device ID) for the device list and the connection log.
-Change `PrivacyInfo.xcprivacy` in the same way, because the label and the manifest must say the same.
+The owner decided on 2026-12-29: Data Not Collected. A person who runs a server, or who uses the server of another person, decides about the data on that server.
 
 Required-reason APIs in the manifests of the app, the share extension, and the widget:
 
@@ -74,20 +73,39 @@ Read the rating that App Store Connect computes. The expected rating is 4+.
 
 ## Export compliance
 
-The project sets `ITSAppUsesNonExemptEncryption` to `NO` (`scripts/ios-project.py`), so App Store Connect asks no encryption questions for a build.
+The project has no key `ITSAppUsesNonExemptEncryption` (`scripts/ios-project.py`), so App Store Connect asks the encryption questions for each build, also for TestFlight.
+A build shows "Missing Compliance" until you answer.
 
 What the app binary contains:
 
-- TLS for HTTPS to the server, from rustls with ring in the Rust core (`sync/`). This is a standard protocol, but the library is in the app and not in the system.
-- SHA-256 for the PKCE challenge of the sign-in and for the hashes of attachments.
+- TLS for HTTPS to the server, from rustls with ring in the Rust core (`sync/`). These are standard algorithms, but the library is in the app and not in iOS.
+- SHA-256 for the PKCE challenge of the sign-in and for the names of attachments.
 - Security.framework for the keychain.
 - No encryption of notes. The encryption crates of the server (`chacha20poly1305`, `argon2`) are not in the app.
 
-UNVERIFIED: Apple exempts encryption that is limited to HTTPS and authentication, but the TLS library is not the one of iOS.
-The chalk app answered "standard encryption algorithms instead of, or in addition to, the encryption within Apple's operating system" for a bundled TLS library.
-The owner checks the current text of Apple before the first App Store submission.
-If the exemption does not apply, remove the key from the project, and answer the questions for each build: encryption yes, standard algorithms, no proprietary algorithms.
-Then France needs an encryption declaration, or France is excluded from the availability.
+Why the key is not `NO`: Apple's table in "Export compliance documentation for encryption" (read on 2026-12-29) has these rows:
+
+- "Your app uses encryption limited to that within the Apple operating system": no documentation.
+- An industry-standard algorithm "not provided within the Apple operating system": the French encryption declaration, which "is only required if you're distributing your app on the App Store in France".
+- A proprietary algorithm: a US CCATS and the French declaration.
+
+The TLS of chaoz is in the second row. The chalk app, which bundles BoringSSL, answers in the same way.
+
+Answers for each build:
+
+1. Does your app use encryption: yes.
+2. Exemptions of Category 5, Part 2: no.
+3. Proprietary algorithms, or algorithms that are not accepted as standards: no.
+4. Standard encryption algorithms instead of, or in addition to, the encryption within Apple's operating system: yes.
+
+Availability: exclude France, as for chalk. Then no document is necessary. Before you add France, file the French declaration and upload it in App Store Connect.
+
+To remove the question for each build, the core must use the TLS of iOS (Security.framework through `native-tls`) in place of rustls. Then the first row applies, and the key can be `NO`.
+
+Sources:
+
+- <https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/>
+- <https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance>
 
 ## Screenshots
 
@@ -106,11 +124,8 @@ Five screens: the list with the search, a text note, an outline, the widget and 
 
 Before you submit:
 
-- Make the reviewer account on the server with an invite link (`invite new`, see [../../../docs/server.md](../../../docs/server.md)), finish the TOTP setup, and keep the TOTP secret for the notes.
-- Put two or three demo notes in the account, so that the reviewer sees a sync.
 - Fill in Contact name, phone number, and email address in App Review Information. The notes do not repeat them.
 - Choose the processed build, and the release type: manual, automatic, or phased.
 
-Open point for the owner, guideline 5.1.1(v): an app that makes accounts must let the user delete the account in the app.
-The app makes no account, but the sign-in page of a server with open registration can link to the sign-up page.
-If the review counts that as account creation in the app, the app needs a way to delete the account, or the review server needs registration `invite` or `closed`.
+Guideline 5.1.1(v): an app that makes accounts must let the user delete the account in the app.
+The app makes no account and signs in to no server of the developer, so the rule does not apply. The review notes say so.
