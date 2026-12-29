@@ -62,6 +62,16 @@ public struct RootView: View {
             if c != .detail { model.selection = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: CaptureRequests.newNote)) { _ in model.takeCaptureRequest() }
+        #if DEBUG
+        // After the first layout: on the iPhone the split view sets its column at the start.
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            if let c = model.screenshotScene() {
+                compactColumn = c
+                if c == .sidebar { columns = .all }
+            }
+        }
+        #endif
     }
 }
 

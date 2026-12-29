@@ -110,15 +110,19 @@ Sources:
 ## Screenshots
 
 The app targets iPhone and iPad (`TARGETED_DEVICE_FAMILY` is 1,2), so App Store Connect needs one set for each.
+Upload the files in the order of their numbers.
 
-| Slot | Size in pixels | Directory |
-|---|---|---|
-| iPhone, 6.9-inch display | 1320 by 2868 | `screenshots/iphone-6.9/` |
-| iPad, 13-inch display | 2064 by 2752 | `screenshots/ipad-13/` |
+| Slot in App Store Connect | Size in pixels | Directory | Files |
+|---|---|---|---|
+| iPhone with Dynamic Island (medium display) | 1206 by 2622 | `screenshots/iphone-6.3/` | `01-list`, `02-note`, `03-outline`, `04-search` |
+| 13-inch iPad displays | 2064 by 2752 | `screenshots/ipad-13/` | `01-note`, `02-outline` |
 
-The screenshots are not made yet.
-Make them in the iOS 27 Simulator with dark appearance, the status bar at 9:41, and demo notes only.
-Five screens: the list with the search, a text note, an outline, the widget and the control, and a reminder.
+How the screenshots were made, on 2026-12-29:
+
+- A Debug build of the app ran in the iOS 27.3 Simulator: an iPhone 17 Pro and an iPad Pro 13-inch (M5), in dark appearance, with the status bar set to 9:41 by `xcrun simctl status_bar`.
+- The store has the example notes of `docs/screenshots/examples.json`, from `scripts/example-store.py`, copied to `chaoz.db` in the App Group container of the Simulator.
+- Launch variables, in Debug builds only (`NotesModel.screenshotScene`): `CHAOZ_SHOT=1` asks for no notification permission, `CHAOZ_SHOT_OPEN=title` opens a note, and `CHAOZ_SHOT_SEARCH=word` shows the search of the sidebar. Give them to `xcrun simctl launch` with the prefix `SIMCTL_CHILD_`.
+- The iPad set has no list and no search: in portrait the sidebar covers an empty pane.
 
 ## Review
 

@@ -3,6 +3,9 @@ import ChaozEditor
 import ChaozShared
 import Foundation
 import Observation
+#if DEBUG
+import SwiftUI
+#endif
 
 /// The notes of the iOS app (F112): the sidebar filter, the search, the list, and the open note in
 /// the one editor of the app. It follows the loop of the Mac app (AppDelegate of ChaozApp): the
@@ -95,10 +98,34 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
         // The delegate of the notifications must be there before the launch ends, so that a tap
         // on a reminder that started the app reaches it.
         model.reminders.onOpen = { [weak model] t in model?.openTask(t) }
+        #if DEBUG
+        // CHAOZ_SHOT: the screenshots of the listing (screenshotScene) ask for no permission.
+        if ProcessInfo.processInfo.environment["CHAOZ_SHOT"] == nil { model.reminders.start() }
+        #else
         model.reminders.start()
+        #endif
         model.reminders.update(model.store)
         return model
     }
+
+    #if DEBUG
+    /// The screenshots of the App Store listing (app/ChaozMobile/AppStore/README.md), in Debug
+    /// builds only, with CHAOZ_SHOT=1: CHAOZ_SHOT_SEARCH=word shows the search of the sidebar with that word, and
+    /// CHAOZ_SHOT_OPEN=title opens the first note whose title starts with that text. The result is
+    /// the column that the iPhone shows, or nil if neither variable is set.
+    public func screenshotScene() -> NavigationSplitViewColumn? {
+        let env = ProcessInfo.processInfo.environment
+        if let word = env["CHAOZ_SHOT_SEARCH"] {
+            sidebarQuery = word
+            return .sidebar
+        }
+        if let title = env["CHAOZ_SHOT_OPEN"], let row = rows.first(where: { $0.title.hasPrefix(title) }) {
+            selection = row.id
+            return .detail
+        }
+        return nil
+    }
+    #endif
 
     // MARK: The list
 
