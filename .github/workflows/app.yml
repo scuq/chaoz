@@ -26,7 +26,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # The packages need Xcode 27 and the Simulators of iOS 27 (scripts/test-ios.sh). GitHub has them
+    # only on the image of this label (macOS 27, Apple Silicon); macos-latest has Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
       CHAOZ_BENCH_SCALE: ${{ vars.CHAOZ_BENCH_SCALE || '5' }}
