@@ -358,6 +358,7 @@ The comment at the top of the workflow lists the secrets: the Apple Distribution
 
 To install a build, accept the TestFlight invitation on the iPhone or iPad, open TestFlight, and tap Install.
 A build shows in TestFlight some minutes after the upload, when Apple has processed it.
+The text of the App Store listing and the answers for the review forms are in [app/ChaozMobile/AppStore/](app/ChaozMobile/AppStore/README.md); the privacy policy and the support page are [docs/privacy.md](docs/privacy.md) and [docs/support.md](docs/support.md).
 
 On a Mac with Xcode signed in to the team, the same script makes a local build:
 

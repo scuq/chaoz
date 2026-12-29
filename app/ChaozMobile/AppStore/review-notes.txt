@@ -1,0 +1,24 @@
+chaoz is a notepad and an outliner. The app works with no account: all notes are on the device. An account is necessary only for the optional sync with a chaoz server, which the user runs or is invited to. The app does not make accounts.
+
+Test without an account:
+1. Open the app. Select New Note (the pencil button), and type a text. The first line is the title.
+2. Open the sidebar. Select All Notes, and type a word in Search all notes. The note that you wrote shows.
+3. Write a task with a date in a note, for example "- [ ] call Ada @2027-01-15 10:00". At that time the app shows a notification with a sound. The app asks for permission to send notifications. The app works if you select Don't Allow.
+4. Quick capture: add the widget chaoz New Note to the Home Screen, or the control New Note to Control Center. A tap opens a new note.
+5. Share extension: in Safari, select Share, then chaoz. The page address becomes a new note in the app.
+
+Test the sync (optional):
+Server address: <server>
+User name: <reviewer user>
+Password: <password>
+TOTP secret: <totp secret>
+
+The server asks for a password and a code from an authenticator app. Add the TOTP secret above to an authenticator app, for example the Passwords app of iOS, to get the code.
+1. Open the sidebar and select Sync.
+2. Type the server address and select Sign In. The sign-in page of the server opens in a secure browser sheet. Sign in, and select Allow on the next page.
+3. The sheet closes and the app syncs. The notes of the demo account show in the list.
+4. Sign Out is on the same page. You can keep or remove the notes on the device.
+
+Account deletion: the app does not make accounts, so it has no deletion in the app. The operator of a server makes and deletes the accounts on that server.
+
+Guideline 4.2: the app is native SwiftUI on a Rust core. The editor page is bundled in the app and does not load from a web site. The app has a share extension, a widget, a Control Center control, App Intents for Siri and Shortcuts, local notifications, and background sync with BGTaskScheduler.

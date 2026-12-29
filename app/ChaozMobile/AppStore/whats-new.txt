@@ -1,0 +1,6 @@
+The first version of chaoz for iPhone and iPad.
+
+- Text notes and outlines, with search over all notes on the first screen.
+- Quick capture from a widget, Control Center, Siri, Shortcuts, and the share sheet.
+- Reminders with a sound for tasks with a date.
+- Sync with a chaoz server, in the foreground and in the background.

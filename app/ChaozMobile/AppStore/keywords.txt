@@ -1,0 +1,1 @@
+notes,outliner,markdown,todo,tasks,reminders,notepad,quick capture,self-hosted,sync,org mode

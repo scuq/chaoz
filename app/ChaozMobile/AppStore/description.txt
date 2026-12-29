@@ -1,0 +1,20 @@
+chaoz is a notepad and an outliner for people who do not keep order. Put everything in one place, and find it again with search, not with folders.
+
+Capture in a second:
+- Tap the widget on the Home Screen or the Lock Screen, or the control in Control Center. chaoz opens a new note with the keyboard up.
+- Say "New note in chaoz" to Siri, or use the action in Shortcuts or on the Action button.
+- Share a text, a link, or a picture from another app. chaoz saves it as a new note, and you do not have to open the app.
+
+Write and find:
+- Text notes in Markdown, with headings, lists, code, tables, and pictures.
+- Outlines with items that you indent, move, fold, and check off.
+- Search finds words in all notes from the first screen.
+- Tasks with a date give a reminder with a sound at that time.
+- On iPad, the sidebar, the list, and the note are side by side.
+
+Your notes, your server:
+- All notes are on your device, and chaoz works with no account and no network.
+- To sync with your Mac and the web, sign in to a chaoz server: your own, or the server of a person who invited you. The app has no server of its own.
+- chaoz has no advertising, no analytics, and no tracking.
+
+The same notes are in the chaoz app for Mac, in the web client, and in the command-line tool.
