@@ -35,7 +35,7 @@ Nothing here is legal advice.
 | Primary category | Productivity |
 | Secondary category | Utilities (the owner decides) |
 | Price | Free |
-| Availability | All countries except France (see Export compliance) |
+| Availability | All countries except France (decision of the owner, 2026-12-29; see Export compliance) |
 | Privacy policy URL | <https://github.com/scuq/chaoz/blob/main/docs/privacy.md> |
 | Support URL | <https://github.com/scuq/chaoz/blob/main/docs/support.md> |
 | Marketing URL | none |
@@ -98,7 +98,7 @@ Answers for each build:
 3. Proprietary algorithms, or algorithms that are not accepted as standards: no.
 4. Standard encryption algorithms instead of, or in addition to, the encryption within Apple's operating system: yes.
 
-Availability: exclude France, as for chalk. Then no document is necessary. Before you add France, file the French declaration and upload it in App Store Connect.
+Availability: decision of the owner, 2026-12-29: chaoz is not distributed in France. In the availability settings of App Store Connect, exclude France. Then no document is necessary. Before you add France, file the French declaration and upload it in App Store Connect.
 
 To remove the question for each build, the core must use the TLS of iOS (Security.framework through `native-tls`) in place of rustls. Then the first row applies, and the key can be `NO`.
 
