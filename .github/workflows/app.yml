@@ -24,12 +24,22 @@ on:
 permissions:
   contents: write # the git tags of a release
 
+# GitHub gives this repository one runner of the label xcode-27 at a time: a second job waits
+# 15 minutes, and then GitHub cancels it. The workflows app and ios share this group, so that a
+# run waits for the other. A third run cancels the run that waits; the next run on main releases
+# a version that has no tag yet.
+concurrency:
+  group: xcode-27
+  cancel-in-progress: false
+
 jobs:
   build:
     # The packages need Xcode 27 and the Simulators of iOS 27 (scripts/test-ios.sh). GitHub has them
     # only on the image of this label (macOS 27, Apple Silicon); macos-latest has Xcode 26.
     runs-on: xcode-27
-    timeout-minutes: 90
+    # The tests take 85 minutes on xcode-27 (iOS Simulators included), the benchmarks, the
+    # signature, and the notarization come after them.
+    timeout-minutes: 180
     env:
       CHAOZ_BENCH_SCALE: ${{ vars.CHAOZ_BENCH_SCALE || '5' }}
     steps:
