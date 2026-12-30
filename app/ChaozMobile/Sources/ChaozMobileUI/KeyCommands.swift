@@ -15,6 +15,7 @@ struct KeyCommands: View {
             ("New Note", "n", .command, { model.newNote() }),
             ("Search in Sidebar", "f", [.command, .shift], search),
             ("Move Note to Trash", .delete, .command, { model.trashNote() }),
+            ("Archive Note", "a", [.command, .control], { model.toggleArchived() }),
             ("Convert to Outline", "o", [.command, .shift], { model.toggleOutline() }),
             ("Code", "e", .command, { model.perform(.code) }),
             ("Link", "l", .command, { model.perform(.link) }),

@@ -149,6 +149,7 @@ struct NoteListView: View {
                 .tag(row.id)
                 .swipeActions {
                     Button(role: .destructive) { model.trashNote(row.id) } label: { Label("Move to Trash", systemImage: "trash") }
+                    ArchiveButton(model: model, id: row.id)
                 }
         }
         .scrollContentBackground(.hidden)
@@ -217,10 +218,27 @@ struct NoteView: View {
                     .disabled(model.readOnly)
                 }
                 ToolbarItem(placement: .secondaryAction) {
+                    ArchiveButton(model: model, id: nil)
+                }
+                ToolbarItem(placement: .secondaryAction) {
                     Button(role: .destructive) { model.trashNote() } label: { Label("Move to Trash", systemImage: "trash") }
                 }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Archive, or Move Out of the Archive for a note in the archive (F119): a row if `id` is set,
+/// else the open note.
+struct ArchiveButton: View {
+    @Bindable var model: NotesModel
+    let id: String?
+
+    var body: some View {
+        let archived = model.isArchived(id)
+        Button { model.toggleArchived(id) } label: {
+            Label(archived ? "Move Out of the Archive" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+        }
     }
 }

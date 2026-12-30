@@ -209,6 +209,31 @@ final class Fixture {
         }
     }
 
+    /// F119: a swipe archives its row; the open note goes to the archive and closes; the
+    /// archive lists both, and the action takes a note out again.
+    @Test func archiveMovesANoteIntoTheArchiveAndOut() async throws {
+        try await onRunLoop {
+            let f = try Fixture()
+            defer { f.close() }
+            let a = try f.note("Open")
+            let b = try f.note("Swiped")
+            f.model.reload()
+            f.model.selection = a
+            f.model.toggleArchived(b)
+            #expect(f.model.selection == a)
+            #expect(f.model.rows.map(\.id) == [a])
+            #expect(f.model.isArchived(b))
+            f.model.toggleArchived()
+            #expect(f.model.selection == nil)
+            #expect(f.model.rows.isEmpty)
+            f.model.filter = .archive
+            #expect(Set(f.model.rows.map(\.id)) == [a, b])
+            f.model.toggleArchived(b)
+            #expect(f.model.rows.map(\.id) == [a])
+            #expect(!f.model.isArchived(b))
+        }
+    }
+
     @Test func theWindowFitsAnIPhoneAndAnIPad() async throws {
         try await onRunLoop {
             for size in [CGSize(width: 390, height: 844), CGSize(width: 1366, height: 1024)] {

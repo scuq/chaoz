@@ -289,6 +289,24 @@ public final class NotesModel: NoteEditorDelegate, WebOutlineDelegate, SyncHost 
         sync.changed()
     }
 
+    /// True if a note is in the archive: the open note if `id` is nil.
+    public func isArchived(_ id: String? = nil) -> Bool {
+        guard let id = id ?? selection else { return false }
+        return (try? store.flags(id: id))?.archived ?? false
+    }
+
+    /// Moves a note into the archive, or out of it (F119): the open note if `id` is nil. A note
+    /// that leaves the list closes, as after Move to Trash.
+    public func toggleArchived(_ id: String? = nil) {
+        guard let id = id ?? selection else { return }
+        saveChanges()
+        let on = !isArchived(id)
+        queue.sync { _ = try? store.setArchived(id: id, on: on) }
+        reload()
+        if selection == id, !rows.contains(where: { $0.id == id }) { selection = nil }
+        sync.changed()
+    }
+
     /// Convert to Outline and back (ADR-023), as Shift-Command-O on the Mac.
     public func toggleOutline() {
         guard let id = selection, !readOnly else { return }
