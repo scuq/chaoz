@@ -1,5 +1,5 @@
 mod common;
-use chaoz_core::{Flag, ItemId, NoteFilter::*, Position::*, Stamp, State, Store, TextChange};
+use chaoz_core::{Flag, ItemId, NoteFilter::*, Position::*, Source, Stamp, State, Store, TextChange};
 use common::Dev;
 
 /// F024: the filters of the sidebar, the tag list, and the pin and archive fields.
@@ -223,4 +223,30 @@ fn an_ai_memory_note_is_only_in_its_view() {
     s.delete(outline).unwrap();
     assert!(s.notes(&Memory, 10).unwrap().is_empty());
     assert_eq!(s.notes(&Trash, 10).unwrap(), [outline]);
+}
+
+/// F120: a note that comes by sync keeps the time of its last change; Today on the new device
+/// does not list it because it came today.
+#[test]
+fn a_merged_note_keeps_the_time_of_its_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = 86_400_000;
+    let mut a = Dev::new(dir.path(), "a.db", 1, 1_700_000_000_000);
+    let note = a.s.create(LastIn(ItemId::ROOT), "Old note").unwrap();
+    a.tick(120_000);
+    a.s.save_text(note, TextChange::Replace("Old note, changed")).unwrap();
+
+    // The second device syncs a week later.
+    let mut b = Dev::new(dir.path(), "b.db", 2, 1_700_000_000_000 + 7 * day);
+    b.s.import_batch(&a.s.snapshot_note(note).unwrap()).unwrap();
+    assert!(b.s.notes(&ChangedSince(1_700_000_000_000 + 6 * day), 10).unwrap().is_empty(), "the note is in Today");
+    assert_eq!(b.s.notes(&ChangedSince(1_700_000_120_000), 10).unwrap(), [note]);
+    assert!(b.s.notes(&ChangedSince(1_700_000_121_000), 10).unwrap().is_empty(), "the time is not that of the last change");
+
+    // A new change on the first device moves the time on the second device.
+    a.set_ms(1_700_000_000_000 + 7 * day - 5_000);
+    let since = a.s.version().unwrap();
+    a.s.save_text(note, TextChange::Replace("Old note, changed again")).unwrap();
+    b.s.import_batch(&a.s.export_note(note, since, Source::Own).unwrap()).unwrap();
+    assert_eq!(b.s.notes(&ChangedSince(1_700_000_000_000 + 6 * day), 10).unwrap(), [note]);
 }

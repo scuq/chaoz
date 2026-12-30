@@ -2,7 +2,7 @@
 
 use crate::hlc::{Clock, Hlc, Stamp, wall_ms};
 use crate::{Error, ItemId, Result, chunks, keys, notes};
-use loro::{ExportMode, LoroDoc, UpdateOptions, VersionVector};
+use loro::{ExportMode, LoroDoc, UpdateOptions, VersionVector, ID};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -700,9 +700,11 @@ impl Store {
             let rowid = s.db.last_insert_rowid();
             let doc = LoroDoc::new();
             doc.set_peer_id(s.hlc.dev)?;
+            doc.set_change_merge_interval(MERGE_S);
             if !text.is_empty() {
                 doc.get_text(TEXT).insert(0, text)?;
             }
+            doc.set_next_commit_timestamp(w / 1000);
             doc.commit();
             s.db.prepare_cached("INSERT INTO docs(item, snapshot) VALUES(?1, ?2)")?
                 .execute(params![rowid, doc.export(ExportMode::Snapshot)?])?;
@@ -887,6 +889,7 @@ impl Store {
         self.batch(|s| {
             s.writable(id)?;
             let rowid = s.rowid(id)?;
+            let wall = (s.hlc.wall_now() / 1000) as i64;
             let c = s.doc(rowid)?;
             let t = c.doc.get_text(TEXT);
             match change {
@@ -901,6 +904,8 @@ impl Store {
                     t.splice_utf16(at, delete, insert)?;
                 }
             }
+            // The change carries its time: a device that merges it later knows when it was (F120).
+            c.doc.set_next_commit_timestamp(wall);
             c.doc.commit();
             s.persist(rowid, true)?;
             // The note gets the changed time of the item, which persist set if the text changed.
@@ -1202,6 +1207,7 @@ impl Store {
                 doc.import_batch(&updates)?;
             }
             doc.set_peer_id(self.hlc.dev)?;
+            doc.set_change_merge_interval(MERGE_S);
             self.cache(rowid, doc, updates.len() as u32);
         }
         self.tick += 1;
@@ -1215,6 +1221,15 @@ impl Store {
     pub(crate) fn persist(&mut self, rowid: i64, own: bool) -> Result<bool> {
         let now = self.hlc.wall_now() as i64;
         let new = self.docs.get(&rowid).expect("persist follows doc").doc.oplog_vv() != self.docs[&rowid].saved;
+        // The changed time: now for a change of this device; for a merge, the time of the newest
+        // merged change, so that a synced note is not "changed today" (F120). A change without a
+        // time, from before F120, keeps the time that the moves and states gave.
+        let when = if own {
+            Some(now)
+        } else {
+            let c = &self.docs[&rowid];
+            newest_change_ms(&c.doc, &c.saved).map(|t| t.min(now))
+        };
         if new {
             let seq = self.next_seq()?;
             let sql = if own { "UPDATE items SET text_seq=?1, text_own=?1 WHERE rowid=?2" } else { "UPDATE items SET text_seq=?1 WHERE rowid=?2" };
@@ -1251,11 +1266,30 @@ impl Store {
         if changed {
             db.prepare_cached("INSERT INTO search(search, rank) VALUES('merge', ?1)")?.execute([MERGE_PAGES])?;
         }
-        if changed {
-            db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE rowid=?2")?.execute(params![now, rowid])?;
+        if let (true, Some(when)) = (changed, when) {
+            db.prepare_cached("UPDATE items SET changed=max(changed, ?1) WHERE rowid=?2")?.execute(params![when, rowid])?;
         }
         Ok(new)
     }
+}
+
+/// The local text changes within this many seconds are one change of Loro, with the time of the
+/// first (F120). The default of Loro, 1000 s, made the time up to 16 minutes too early.
+const MERGE_S: i64 = 60;
+
+/// The time in milliseconds of the newest change of `doc` that is not in `since`, or None if
+/// these changes have no time.
+fn newest_change_ms(doc: &LoroDoc, since: &VersionVector) -> Option<i64> {
+    let mut newest = 0;
+    for span in doc.oplog_vv().sub_iter(since) {
+        let mut at = span.counter.start;
+        while at < span.counter.end {
+            let Some(m) = doc.get_change(ID::new(span.peer, at)) else { break };
+            newest = newest.max(m.timestamp);
+            at = m.id.counter + m.len as i32;
+        }
+    }
+    (newest > 0).then_some(newest * 1000)
 }
 
 /// The newest stamp of a move, a task state, a flag, or a place in the store.
