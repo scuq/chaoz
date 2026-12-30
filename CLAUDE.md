@@ -37,5 +37,26 @@ Rules
   the chaoz folders in ~/Library/Developer/Xcode/DerivedData, and
   `xcrun simctl delete unavailable`. Keep web/*/node_modules. Do not clean
   while a build or test that you started still runs.
+- CHANGELOG.md: each change that a user notices gets a bullet under
+  `## Unreleased` (`### Added`, `### Changed`, `### Fixed`), made in the same
+  call as the code, so that `pmm done` commits it with the feature. Write it
+  for a user, in the scraibe standard: what the user can do now, or what went
+  wrong before and no longer does. No record ids, file names, or symbol
+  names. Skip refactors, tests, docs, and build plumbing; add a bullet when
+  in doubt. Never write a version heading outside a release.
+- A release, only when the user asks for one:
+  1. Read `## Unreleased`. If it is empty, stop and say so.
+  2. For each part with changes since its last tag (`git log PART-vX.Y.Z..HEAD`
+     on its paths: app = app/, server = server/ and web/, core = the crates of
+     scripts/version.py), run `scripts/version.py bump PART patch`, or minor
+     for a break of its interface (ADR-032). The iOS app has the app version.
+  3. Rename `## Unreleased` to `## app X.Y.Z, server X.Y.Z, core X.Y.Z — D Month
+     YYYY — theme`, only with the released parts. The theme is a short phrase
+     from the bullets. Same-day releases on one theme: ask to fold them into one.
+  4. `pmm check`, then commit CHANGELOG.md, the version files, and Cargo.lock as
+     "Release: app X.Y.Z, server X.Y.Z, core X.Y.Z".
+  5. Push only after the user says so. The workflows on main make the tags, the
+     image, and the GitHub release of the app with the section of the
+     changelog. `scripts/build-ios.sh` uploads the iOS build to TestFlight.
 - Single words from the user: "next" means run `pmm brief --files` and do
   that task. "done" means `pmm done ID`. "status" means `pmm board`.

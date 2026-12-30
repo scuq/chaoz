@@ -4,9 +4,10 @@
 
 ## BLUF
 
-chaoz is a notepad and an outliner for macOS on one fast store, with a command-line tool, a server, and a web client.
+chaoz is a notepad and an outliner for macOS, iPhone, and iPad on one fast store, with a command-line tool, a server, and a web client.
 The notepad, the outliner, the command-line tool, and the server (sync, sharing, versions, and MCP endpoints for AI agents) work.
 The web client under `/app` has the note list, the editor, and the outline on its own store, and syncs with the server.
+The iOS app installs through TestFlight and syncs with the server.
 Build the core and the app as Build and test says, then run the app.
 
 ## Description
@@ -14,6 +15,7 @@ Build the core and the app as Build and test says, then run the app.
 chaoz is one fast store for the notes, outlines, tickets, and drawings of one person who is not organized.
 The first scope is a notepad and an outliner for macOS, on a core in Rust.
 Read [docs/principles.md](docs/principles.md) for the plan and the principles, and [docs/research.md](docs/research.md) for the model tools.
+[CHANGELOG.md](CHANGELOG.md) tells what changed in each release.
 [docs/dependencies.md](docs/dependencies.md) lists each image, library, and tool with its version, and `scripts/deps.py check` finds newer and vulnerable versions.
 
 | | A text note | An outline |

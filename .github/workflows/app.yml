@@ -137,6 +137,10 @@ jobs:
           cp target/app/chaoz.zip "target/app/chaoz-$v-macos.zip"
           pre=""
           case "$v" in *-*) pre="--prerelease" ;; esac
+          # The notes: the install text, then the section of the version in CHANGELOG.md.
+          notes="The chaoz app $v for macOS 27 and later on Apple silicon, signed with the Developer ID and notarized by Apple. Unzip it and move chaoz.app to Applications. The server and the web client are the image ghcr.io/${{ github.repository_owner }}/chaoz-server under Packages."
+          changes="$(scripts/changelog.py app "$v")"
+          [ -n "$changes" ] && notes="$notes"$'\n\n'"$changes"
           gh release create "$tag" "target/app/chaoz-$v-macos.zip" --verify-tag $pre \
             --title "chaoz $v for macOS" \
-            --notes "The chaoz app $v for macOS 27 and later on Apple silicon, signed with the Developer ID and notarized by Apple. Unzip it and move chaoz.app to Applications. The server and the web client are the image ghcr.io/${{ github.repository_owner }}/chaoz-server under Packages."
+            --notes "$notes"
