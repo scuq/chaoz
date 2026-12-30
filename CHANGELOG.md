@@ -13,7 +13,7 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
-## Unreleased
+## app 0.1.23, server 0.3.24, core 0.3.16 — 30 December 2026 — The iOS app, card ratings on the Mac, and true change times after a sync
 
 ### Added
 - chaoz has an app for iPhone and iPad, installed through TestFlight. It has the sidebar, the note list, search, and the editor for text notes and outlines. On an iPad with a keyboard, the keys of the Mac app work.
