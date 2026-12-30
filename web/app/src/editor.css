@@ -56,8 +56,10 @@
 }
 
 /* The full width with a margin that grows with the window by default (F090), or a column of the
-   line width of Settings (F064). */
+   line width of Settings (F064). min-width 0: a flex item is at least as wide as its widest
+   block, so a wide table made the note wider than the screen; now the table scrolls (F118). */
 #app .cm-editor .cm-content {
+  min-width: 0;
   max-width: var(--reading-width, none);
   margin: 0 auto;
   padding: 24px var(--page-margin, clamp(24px, 6vw, 96px)) 48px;

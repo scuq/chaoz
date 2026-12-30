@@ -666,6 +666,28 @@ for (const name of names) {
     }
     step("a column of a table breaks only between words");
 
+    // At the width of a phone a wide table scrolls in itself, not the note (F118).
+    {
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: 393, height: 852 });
+      const id = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Wide\n\n| a | b | c | d |\n|---|---|---|---|\n| inventoryentry1 | inventoryentry2 | inventoryentry3 | inventoryentry4 |\n");
+        await chaoz.refresh();
+        await chaoz.select(id, false);
+        return id;
+      });
+      await page.locator(".note table.cz-table").waitFor();
+      const over = await page.evaluate(() => {
+        const s = document.querySelector(".note .cm-scroller");
+        const t = document.querySelector(".note table.cz-table");
+        return [s.scrollWidth - s.clientWidth, t.scrollWidth > t.clientWidth];
+      });
+      await page.evaluate(async (id) => (await chaoz.call("trash", id), await chaoz.refresh()), id);
+      await page.setViewportSize(size);
+      assert.deepEqual(over, [0, true], "a wide table makes the note wider than the screen");
+    }
+    step("at the width of a phone a wide table scrolls in itself, and the note is as wide as the screen");
+
     // The table of contents (F073): [[_TOC_]] outside the cursor draws the headings as links.
     const guide = await page.evaluate(async () => {
       const id = await chaoz.call("create", "Guide\n[[_TOC_]]\n\n## Alpha\n\ntext\n\n### Beta **b**\n\n```\n# not a heading\n```");
