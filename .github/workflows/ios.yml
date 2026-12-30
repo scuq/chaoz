@@ -43,8 +43,9 @@ on:
 permissions:
   contents: read
 
+# One runner of the label xcode-27 at a time: the group of app.yml.
 concurrency:
-  group: ios
+  group: xcode-27
   cancel-in-progress: false
 
 jobs:
