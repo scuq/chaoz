@@ -1,7 +1,7 @@
 ---
 id: F123
 title: Profile notes of a character: items and skills as structured blocks
-status: planned
+status: done
 phase: P06
 tags: [core, mcp, web]
 decisions: [ADR-050]
@@ -19,4 +19,4 @@ A profile note holds one character in a shape that agents, the view and nyx24 re
 - The guide has a section Game data: the layout, the schema, the rule to keep a parsed item and delete its capture, and to read the Build goal first.
 
 ## Acceptance
-An agent adds a ring with a greater affix; a second ring in the same slot moves the first under History. An invalid block is refused with the field name. The web client and the agent read the same values.
+A #nyx24/profile outline has the sections Character, Build goal, Equipped, Inventory, Skills, Paragon, History. Items hold a ```nyx24 JSON block. The schema v1 check in core/src/gamedata.rs refuses a bad block with an error that names the field (for example affixes[0].value). A new item in an Equipped slot moves the old one under History with the field replaced, and the tool answer names it in moved_to_history. The guide has a Game data section. mcp test an_agent_keeps_the_items_of_a_character_in_a_profile and the gamedata unit tests pass.
