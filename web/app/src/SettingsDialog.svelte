@@ -123,7 +123,8 @@
   }
 
   /// The preset nyx24 (F125): one endpoint for the nyx24 service and the agents, with the scope
-  /// #nyx24, change and create, and the mark nyx24. Its long token is for the service only.
+  /// #nyx24, change and create, and the mark nyx24. Its long token is for the service only: it
+  /// adds captures and deletes the parsed ones (F126).
   async function nyx24() {
     const made = await act(() => call("createEndpoint", { preset: "nyx24" }));
     if (!made) return;

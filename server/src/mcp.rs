@@ -107,7 +107,7 @@ pub struct Endpoint {
 pub const NYX24_PRESET: &str = "nyx24";
 /// The tools of the long token of a nyx24 endpoint: the service uploads captures and reads the
 /// inbox. The agents that connect with OAuth get all tools of the scope.
-pub const NYX24_SERVICE_TOOLS: [&str; 3] = ["add_captures", "index", "read_note"];
+pub const NYX24_SERVICE_TOOLS: [&str; 4] = ["add_captures", "delete_captures", "index", "read_note"];
 
 impl Endpoint {
     /// True if the endpoint takes calls now: it is on, and its end date did not come.
@@ -959,6 +959,11 @@ impl Backend for ServerBackend {
     /// The long token of a nyx24 endpoint calls only the tools of the service (F125).
     fn allows(&self, tool: &str) -> bool {
         !self.service() || NYX24_SERVICE_TOOLS.contains(&tool)
+    }
+
+    /// The service deletes only with parsed: true, so it removes only what an agent read (F126).
+    fn deletes_by_id(&self) -> bool {
+        !self.service()
     }
 
     /// The agent says its name in initialize: one connect of the connection log, with the name.

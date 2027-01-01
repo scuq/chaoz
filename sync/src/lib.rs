@@ -599,11 +599,15 @@ mod native {
         }
 
         /// Gets the attachments of the notes that the device does not have, up to `FETCH_AT_ONCE`
-        /// each. Gives the number that it got, and the larger ones that wait.
+        /// each. Gives the number that it got, and the larger ones that wait. The images of an
+        /// inbox note of nyx24 wait for the user (F127): `fetch_attachment` gets them.
         pub fn get_attachments(&self, store: &Mutex<Store>, notes: &[ItemId]) -> Result<(usize, Vec<(ItemId, String)>)> {
             let mut got = 0;
             let mut missing = Vec::new();
             for &note in notes {
+                if lock(store).is_inbox(note)? {
+                    continue;
+                }
                 let hashes = lock(store).attachments_of(note)?;
                 for hash in hashes {
                     if lock(store).attachment_path(&hash).is_some() {

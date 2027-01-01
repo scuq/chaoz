@@ -84,6 +84,12 @@
       return null;
     },
     sizeOf: async (hash) => (await call("attachment", hash))?.size ?? null,
+    /// Sync Images: the images of the captures of an inbox note come to this device (F127).
+    async fetchImages(note) {
+      const hashes = await call("getAttachments", note, true);
+      hashes.forEach((h) => dispatchEvent(new CustomEvent("chaoz-attachment", { detail: h })));
+      return hashes.length;
+    },
   };
   // The state of the sync, from the worker.
   let sync = $state({ signedIn: false, user: "", phase: "off", step: "", done: 0, of: 0, pending: false, full: false, waiting: [], usage: null, last: 0, problem: "" });

@@ -581,3 +581,45 @@ async fn a_note_waits_on_the_device_while_the_storage_is_full() {
     assert!(server.state.store.note_owner(note).unwrap().is_some());
     server.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_images_of_the_nyx24_inbox_come_only_on_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("server")).await;
+    account(&server, "alice");
+    let step = totp::step(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs());
+    let (laptop, _) = sign_in(&server, "alice", "Laptop", step).await;
+    let (phone, _) = sign_in(&server, "alice", "Phone", step + 1).await;
+    let (laptop, phone) = (Arc::new(laptop), Arc::new(phone));
+    let open = |name: &str| Arc::new(Mutex::new(Store::open(dir.path().join(name)).unwrap()));
+    let (l, p) = (open("laptop.db"), open("phone.db"));
+
+    let png = [&[0x89, b'P', b'N', b'G'][..], &[3u8; 5000][..]].concat();
+    let cover = [&[0x89, b'P', b'N', b'G'][..], &[4u8; 5000][..]].concat();
+    let (inbox, capture, hash, cover_hash) = {
+        let mut s = l.lock().unwrap();
+        let a = s.put_attachment(&png).unwrap();
+        let c = s.put_attachment(&cover).unwrap();
+        let inbox = s.create(Position::LastIn(ItemId::ROOT), "nyx24 inbox\n#nyx24/inbox").unwrap();
+        let capture = s.create(Position::LastIn(inbox), &format!("Ring\n![capture](att:{})", a.hash)).unwrap();
+        s.create(Position::LastIn(ItemId::ROOT), &format!("Poster\n![Cover](att:{})", c.hash)).unwrap();
+        (inbox, capture, a.hash, c.hash)
+    };
+    assert_eq!(sync(&laptop, &l).await.attachments_sent, 2);
+
+    // The phone gets the text of the capture and the image of the other note, not the capture image.
+    let r = sync(&phone, &p).await;
+    assert_eq!((r.attachments_got, r.attachments_missing.len()), (1, 0), "{r:?}");
+    {
+        let phone = p.lock().unwrap();
+        assert!(phone.get(capture).unwrap().text.contains(&hash));
+        assert!(phone.attachment_path(&hash).is_none(), "the capture image stays on the server");
+        assert!(phone.attachment_path(&cover_hash).is_some());
+    }
+    assert_eq!(chaoz_sync::proto::attachments_wanted(&p, &[inbox], false).unwrap(), vec![]);
+    assert_eq!(chaoz_sync::proto::attachments_wanted(&p, &[inbox], true).unwrap(), vec![(inbox, hash.clone())]);
+    // Sync Images: the user asks, and the image comes.
+    let (pc, ps, h) = (phone.clone(), p.clone(), hash.clone());
+    assert!(tokio::task::spawn_blocking(move || pc.fetch_attachment(&ps, inbox, &h)).await.unwrap().unwrap());
+    assert_eq!(std::fs::read(p.lock().unwrap().attachment_path(&hash).unwrap()).unwrap(), png);
+}

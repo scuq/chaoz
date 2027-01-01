@@ -743,6 +743,11 @@ mod tests {
 
 #[uniffi::export]
 impl ChaozStore {
+    /// True if the note is an inbox note of nyx24: its images come only on request (F127).
+    pub fn is_inbox(&self, note: String) -> Result<bool> {
+        Ok(self.lock().is_inbox(id(&note)?)?)
+    }
+
     /// True if the server refused a change of the note: the app does not let the user edit it.
     pub fn is_read_only(&self, id: String) -> Result<bool> {
         Ok(self.lock().is_read_only(self::id(&id)?)?)

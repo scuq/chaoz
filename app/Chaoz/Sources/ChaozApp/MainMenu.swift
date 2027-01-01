@@ -155,6 +155,8 @@ enum MainMenu {
         note.addItem(.separator())
         note.addItem(withTitle: "Save Version", action: #selector(AppDelegate.saveVersion(_:)), keyEquivalent: "")
         note.addItem(withTitle: "History…", action: #selector(AppDelegate.showHistory(_:)), keyEquivalent: "")
+        // F127: the images of the inbox of nyx24 come only on request.
+        note.addItem(withTitle: "Sync Images", action: #selector(AppDelegate.syncCaptureImages(_:)), keyEquivalent: "")
         add(note, to: main)
 
         let window = NSMenu(title: "Window")

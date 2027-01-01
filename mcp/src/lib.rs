@@ -49,7 +49,7 @@ pub const CAPTURE_DAYS: u64 = 14;
 /// The image kinds of a capture.
 pub const CAPTURE_KINDS: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 /// The tag of the inbox note of nyx24, which holds the captures (ADR-050).
-pub const INBOX_TAG: &str = "nyx24/inbox";
+pub const INBOX_TAG: &str = gamedata::INBOX_TAG;
 /// The fence of the meta of a capture in the text of its item.
 pub const CAPTURE_FENCE: &str = "```nyx24-capture";
 /// The most headings or top items that `index` gives for one note, and their most characters (F102).
@@ -202,6 +202,11 @@ pub trait Backend {
     /// True if the connection may call the tool. The service token of nyx24 may call only a few
     /// (F125); all tools by default.
     fn allows(&self, _tool: &str) -> bool {
+        true
+    }
+    /// True if the connection may delete captures by id. The service token of nyx24 deletes only
+    /// the captures that an agent marked parsed (F126).
+    fn deletes_by_id(&self) -> bool {
         true
     }
 }
@@ -990,6 +995,9 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 Some(_) => return Err(Error::Invalid("ids is a list of item ids".into())),
             };
             let parsed = args.get("parsed").and_then(Value::as_bool).unwrap_or(false);
+            if !ids.is_empty() && !backend.deletes_by_id() {
+                return Err(Error::Denied("this token deletes only the parsed captures: give parsed: true and no ids".into()));
+            }
             if ids.is_empty() && !parsed {
                 return Err(Error::Invalid("give ids, or parsed: true".into()));
             }

@@ -57,10 +57,11 @@ const api = {
   syncNow: () => (sync.kick(0), sync.current()),
   syncState: () => sync.current(),
   /// The attachments of a note that the device does not have, also those over 16 MB that the
-  /// sync left for the moment the user opens the note. Gives the hashes that came.
-  async getAttachments(note) {
+  /// sync left for the moment the user opens the note. Gives the hashes that came. The images of
+  /// an inbox note of nyx24 come only with `captures`: Sync Images in Game Builds (F127).
+  async getAttachments(note, captures = false) {
     const got = [];
-    for (const hash of core.missing_attachments(note)) if (await sync.attachment(note, hash).catch(() => false)) got.push(hash);
+    for (const hash of core.missing_attachments(note, captures)) if (await sync.attachment(note, hash).catch(() => false)) got.push(hash);
     return got;
   },
   readOnly: (id) => core.read_only(id),

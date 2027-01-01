@@ -13,6 +13,14 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
+## Unreleased
+
+### Added
+- nyx24 can now delete the screenshots that an agent has read, right after each poll, so they leave the server within seconds. Its token can delete only screenshots that are marked as read. It cannot delete one by name, and it still cannot read your profile.
+
+### Changed
+- The sync no longer downloads the screenshots in the inbox of nyx24 to your devices, because they are large and temporary. To see them, click Sync Images in the inbox in Game Builds, or choose Note › Sync Images on the Mac.
+
 ## app 0.1.24, server 0.3.25, core 0.3.17 — 1 January 2027 — Game Builds for nyx24
 
 ### Added

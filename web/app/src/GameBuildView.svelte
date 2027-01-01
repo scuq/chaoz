@@ -16,7 +16,8 @@
   /// `run(steps)` sends steps to the store of the note and reads the outline again; it throws the
   /// reason of a refusal. `inbox()` gives { model, run } of the inbox note for a profile, or null.
   /// `sizeOf(hash)` gives the bytes of an attachment on this device, or null.
-  let { model, version = 0, title, readOnly = false, run, inbox = null, sizeOf = null } = $props();
+  /// `fetchImages(note)` gets the images of an inbox note, which the sync leaves on the server (F127).
+  let { model, version = 0, title, readOnly = false, run, inbox = null, sizeOf = null, fetchImages = null } = $props();
 
   const kind = $derived((version, gameKind(model.tags())));
   const p = $derived((version, kind === "profile" ? profile(model.note) : null));
@@ -31,6 +32,9 @@
   let box = $state(null);
   let boxVersion = $state(0);
   let bytes = $state(null);
+  // The images of the captures that are not on this device, and a Sync Images that runs.
+  let absent = $state(0);
+  let fetching = $state(false);
   const list = $derived((boxVersion, version, box ? captures(box.model.note) : []));
 
   async function loadInbox() {
@@ -47,9 +51,25 @@
   // The bytes of the captures on this device.
   $effect(() => {
     const hashes = list.map((c) => c.hash).filter(Boolean);
-    if (!sizeOf) return void (bytes = null);
-    Promise.all(hashes.map((h) => sizeOf(h))).then((sizes) => (bytes = sizes.reduce((a, b) => a + (b ?? 0), 0)));
+    if (!sizeOf) return void ((bytes = null), (absent = 0));
+    Promise.all(hashes.map((h) => sizeOf(h))).then((sizes) => {
+      bytes = sizes.reduce((a, b) => a + (b ?? 0), 0);
+      absent = sizes.filter((s) => s === null).length;
+    });
   });
+
+  async function syncImages() {
+    if (!fetchImages || !box || fetching) return;
+    fetching = true;
+    try {
+      await fetchImages(box.model.note.id);
+    } catch (e) {
+      problem = `Sync Images failed: ${e?.message ?? e}`;
+    } finally {
+      fetching = false;
+      boxVersion++;
+    }
+  }
 
   const shown = $derived(p ? SLOTS.filter(([slot], i) => i < 10 || p.equipped[slot]) : []);
 
@@ -241,7 +261,11 @@
       <p class="meta">
         {list.length} {list.length === 1 ? "capture" : "captures"}{#if bytes !== null} · {megabytes(bytes)} on this device{/if}
         · {list.filter((c) => c.state === "parsed").length} parsed
+        {#if absent}· {absent} {absent === 1 ? "image" : "images"} on the server only{/if}
       </p>
+      {#if fetchImages && absent}
+        <button onclick={syncImages} disabled={fetching} title="The sync leaves the images of the captures on the server. Get them to this device.">{fetching ? "Syncing Images…" : "Sync Images"}</button>
+      {/if}
       {#if !readOnly && list.some((c) => c.state === "parsed")}
         <button class="danger" onclick={() => purge(list.filter((c) => c.state === "parsed").map((c) => c.node.id))}>Delete all parsed</button>
       {/if}

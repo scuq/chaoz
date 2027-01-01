@@ -213,6 +213,8 @@ as `#nyx24/d4`). The user sees these notes only in the view Game Builds. You see
 - `delete_captures` with `ids`, or with `parsed: true` for all captures that are done, deletes
   them for good: there is no trash, and the image leaves the server. Old versions keep the text,
   but not the image. Keep each parsed value in the profile note before you delete its capture.
+- The nyx24 service deletes the captures that are done after each poll, with `parsed: true`. So mark
+  a capture done only after its values are in the profile note.
 
 ### Profile notes
 

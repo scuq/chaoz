@@ -14,6 +14,8 @@ use serde_json::{Map, Value};
 
 /// The tag of a profile note of nyx24.
 pub const PROFILE_TAG: &str = "nyx24/profile";
+/// The tag of the inbox note of the captures (ADR-050).
+pub const INBOX_TAG: &str = "nyx24/inbox";
 /// The version of the schema of a block.
 pub const SCHEMA_VERSION: u64 = 1;
 /// The start of a block of game data in a text.
@@ -239,6 +241,12 @@ fn object(v: &Value, fields: &[(&str, &Kind)], required: &[&str]) -> std::result
 }
 
 impl Store {
+    /// True if the note is an inbox note of nyx24: it has the tag `#nyx24/inbox`. Its images are
+    /// temporary, so a device gets them only when the user asks for them (F127).
+    pub fn is_inbox(&self, note: ItemId) -> Result<bool> {
+        self.note_has_tag(note, INBOX_TAG)
+    }
+
     /// True if the note is a profile note of nyx24: it has the tag `#nyx24/profile`.
     pub fn is_profile(&self, note: ItemId) -> Result<bool> {
         self.note_has_tag(note, PROFILE_TAG)

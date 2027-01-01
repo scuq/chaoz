@@ -352,7 +352,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
             return
         }
         hideOutline()
-        sync.fetchMissingAttachments(of: id)
+        // The images of the inbox of nyx24 come only with Sync Images (F127).
+        if (try? store.isInbox(note: id)) != true { sync.fetchMissingAttachments(of: id) }
         editor.isEditable = !((try? store.isReadOnly(id: id)) ?? false)
         editor.open(item.text, at: position)
         if length > 0 { editor.selection = EditorSelection(location: position, length: length) }
@@ -929,6 +930,9 @@ extension AppDelegate: NSMenuItemValidation {
             return true
         }
         if item.action == #selector(syncNow(_:)) { return sync.signedIn }
+        if item.action == #selector(syncCaptureImages(_:)) {
+            return sync.signedIn && current.map { (try? store.isInbox(note: $0)) == true } == true
+        }
         if item.action == #selector(exportMarkdown(_:)) || item.action == #selector(exportOPML(_:)) || item.action == #selector(exportPDF(_:)) { return current != nil }
         if item.action == #selector(saveVersion(_:)) {
             return sync.signedIn && historyNote.map { (try? store.isReadOnly(id: $0)) != true } == true
@@ -1274,6 +1278,14 @@ extension AppDelegate {
     }
 
     @objc func showHistory(_ sender: Any?) { showHistory(select: nil) }
+
+    /// Sync Images: the images of the captures of the inbox note of nyx24 come to this Mac. The
+    /// sync does not get them by itself, because they are large and temporary (F127).
+    @objc func syncCaptureImages(_ sender: Any?) {
+        guard let id = current else { return }
+        sync.fetchMissingAttachments(of: id)
+        showFlash("The images of the inbox come")
+    }
 
     /// Opens the history, with the version `select` selected if the server has it.
     func showHistory(select: UInt64?) {

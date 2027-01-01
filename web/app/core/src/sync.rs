@@ -230,7 +230,7 @@ pub async fn sync(origin: String, request: Function, read: Function, progress: F
     let fetched = fetch(&server, &store, &origin).await?;
     report.usage = fetched.usage.or(report.usage);
     report.changed = proto::apply(&store, &origin, fetched).map_err(err)?;
-    for (note, hash) in proto::attachments_wanted(&store, &report.changed).map_err(err)? {
+    for (note, hash) in proto::attachments_wanted(&store, &report.changed, false).map_err(err)? {
         match get_attachment(&server, &store, &origin, note, &hash, FETCH_AT_ONCE).await? {
             Some(true) => report.attachments_got += 1,
             Some(false) => report.attachments_missing.push((note, hash)),
@@ -337,10 +337,11 @@ pub fn sync_left(origin: &str, note: &str) -> Result<(), JsValue> {
     s.remove_peer(&proto::shared_peer(origin, note)).map_err(err)
 }
 
-/// The attachments of a note that the store does not have: their hashes.
+/// The attachments of a note that the store does not have: their hashes. The images of an inbox
+/// note of nyx24 are in the list only with `captures`: the user asked for them (F127).
 #[wasm_bindgen]
-pub fn missing_attachments(note: &str) -> Result<Array, JsValue> {
+pub fn missing_attachments(note: &str, captures: bool) -> Result<Array, JsValue> {
     let note: ItemId = note.parse().map_err(|_| err("not an item id"))?;
     let store = store()?;
-    Ok(proto::attachments_wanted(&store, &[note]).map_err(err)?.into_iter().map(|(_, h)| JsValue::from(h)).collect())
+    Ok(proto::attachments_wanted(&store, &[note], captures).map_err(err)?.into_iter().map(|(_, h)| JsValue::from(h)).collect())
 }

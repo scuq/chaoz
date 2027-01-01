@@ -598,11 +598,11 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     let service = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
     assert!(service.starts_with("chaoz_mcp_"));
 
-    // The service: three tools, the inbox only.
+    // The service: four tools, the inbox only.
     let (_, _, list, _) = post(&h2, &server, &path, &service, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
     let mut names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(names, ["add_captures", "index", "read_note"], "{list}");
+    assert_eq!(names, ["add_captures", "delete_captures", "index", "read_note"], "{list}");
     let png = [&b"\x89PNG\r\n\x1a\n"[..], &[7u8; 64][..]].concat();
     let caps = json!([{ "text": { "phash": "aa", "kind": "item" }, "data": chaoz_mcp::base64(&png) }]);
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": inbox.to_string(), "captures": caps }))).await;
@@ -634,6 +634,16 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     assert_eq!(out["result"]["isError"], false, "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("read_note", json!({ "note": profile.to_string() }))).await;
     assert_eq!(out["result"]["structuredContent"]["game"], true, "{out}");
+
+    // The service deletes what the agent parsed, with parsed: true, and never by id (F126).
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("delete_captures", json!({ "note": inbox.to_string(), "ids": [capture] }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service deletes no capture by id: {out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("delete_captures", json!({ "note": inbox.to_string(), "parsed": true, "ids": [capture] }))).await;
+    assert_eq!(out["result"]["isError"], true, "ids with parsed: {out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("delete_captures", json!({ "note": inbox.to_string(), "parsed": true }))).await;
+    assert_eq!(out["result"]["structuredContent"]["deleted"], 1, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("delete_captures", json!({ "note": profile.to_string(), "parsed": true }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service deletes nothing in a profile: {out}");
     server.stop().await;
     Ok(())
 }

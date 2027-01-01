@@ -307,11 +307,16 @@ pub fn attachment_sent(store: &Mutex<Store>, origin: &str, hash: &str) -> Result
     Ok(lock(store).mark_attachment_sent(origin, hash)?)
 }
 
-/// The attachments of the notes that this device does not have: the note and the hash.
-pub fn attachments_wanted(store: &Mutex<Store>, notes: &[ItemId]) -> Result<Vec<(ItemId, String)>> {
+/// The attachments of the notes that this device does not have: the note and the hash. Without
+/// `captures`, the images of an inbox note of nyx24 are not in the list: they are large and
+/// temporary, and come only when the user asks for them (F127).
+pub fn attachments_wanted(store: &Mutex<Store>, notes: &[ItemId], captures: bool) -> Result<Vec<(ItemId, String)>> {
     let s = lock(store);
     let mut out = Vec::new();
     for &note in notes {
+        if !captures && s.is_inbox(note)? {
+            continue;
+        }
         for hash in s.attachments_of(note)? {
             if s.attachment(&hash)?.is_none() {
                 out.push((note, hash));

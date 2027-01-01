@@ -1366,7 +1366,7 @@
     </label>
   </div>
   {#if presentation === "game"}
-    <GameBuildView bind:this={gameView} {model} {version} title={titleOf(model.note.text) || "Untitled"} {readOnly} run={gameRun} inbox={game?.inbox ?? null} sizeOf={game?.sizeOf ?? null} />
+    <GameBuildView bind:this={gameView} {model} {version} title={titleOf(model.note.text) || "Untitled"} {readOnly} run={gameRun} inbox={game?.inbox ?? null} sizeOf={game?.sizeOf ?? null} fetchImages={game?.fetchImages ?? null} />
   {:else if presentation !== "outline"}
     <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} canToggle={!shared} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} onrate={saveRating} />
   {/if}
