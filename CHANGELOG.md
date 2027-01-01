@@ -13,7 +13,7 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
-## Unreleased
+## app 0.1.24, server 0.3.25, core 0.3.17 — 1 January 2027 — Game Builds for nyx24
 
 ### Added
 - A new view, Game Builds, shows the game data notes of nyx24. These are notes with the tag #nyx24 or a tag below it, such as #nyx24/d4. They stay out of All Notes, Todo, Today, the tag list, and search. A search in Game Builds finds them, and agents get them over MCP.
