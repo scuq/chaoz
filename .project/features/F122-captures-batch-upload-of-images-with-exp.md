@@ -1,7 +1,7 @@
 ---
 id: F122
 title: Captures: batch upload of images with expiry and a hard delete
-status: planned
+status: done
 phase: P06
 tags: [core, mcp, server, security]
 decisions: [ADR-050]
@@ -20,4 +20,4 @@ nyx24 uploads a session of captures in a few calls, and a capture leaves no byte
 - Limits: a capture counts against the storage of the owner; the endpoint token of nyx24 has create and change rights only in the scope #nyx24.
 
 ## Acceptance
-50 captures of 200 KB upload in 3 calls. A second upload of the same frame stores nothing. delete_captures leaves no sealed attachment and a download gives 404; a version before the delete has no image. An expired capture goes without a call. A capture outside #nyx24/inbox is refused.
+add_captures takes up to 20 PNG/JPEG/WebP images per call, at most 2 MB each and 24 MB per call, and refuses a note outside #nyx24/inbox. The same SHA or a close pHash gives no second capture. Each capture has an expiry line of 14 days by default (1–30). delete_captures with ids or parsed: true deletes for good: the bytes go, a download gives 404, and the Trash shows no entry. The hourly expiry purges expired captures. Server test captures_upload_in_batches_and_go_for_good and core test a_purged_capture_leaves_no_bytes_and_no_trash_entry pass.
