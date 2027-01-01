@@ -212,14 +212,16 @@ pub fn rows(ids: Vec<String>, head: usize) -> Result<Array, JsValue> {
 /// The notes that match a query, the best first, each once. A row has the fields of `row`, the
 /// text around the match, and the place of the match in the text of the note: `position` and
 /// `length` in UTF-16 units, or -1 if the match is in an item of the outline of the note.
+/// With `game`, the search of the view Game Builds: only game data notes (ADR-050).
 #[wasm_bindgen]
-pub fn search(query: &str, limit: usize, head: usize) -> Result<Array, JsValue> {
+pub fn search(query: &str, limit: usize, head: usize, game: bool) -> Result<Array, JsValue> {
     with_store(|s| {
         let out = Array::new();
         let mut seen = std::collections::HashSet::new();
-        for hit in s.search(query, SearchOptions { limit, ..Default::default() })? {
+        let games = if game { Some(s.game_notes()?) } else { None };
+        for hit in s.search(query, SearchOptions { limit, include_game: game, ..Default::default() })? {
             let Some(note) = s.note_of(hit.item)? else { continue };
-            if !seen.insert(note) {
+            if games.as_ref().is_some_and(|g| !g.contains(&note)) || !seen.insert(note) {
                 continue;
             }
             let r = row(s, note, head)?;
@@ -244,6 +246,7 @@ fn view(filter: &str, tag: &str, since: f64) -> Result<NoteFilter, JsValue> {
         "shared" => NoteFilter::Shared,
         "archived" => NoteFilter::Archived,
         "memory" => NoteFilter::Memory,
+        "game" => NoteFilter::GameData,
         "trash" => NoteFilter::Trash,
         "tag" => NoteFilter::Tag(tag.to_string()),
         _ => return Err(err("not a filter")),
@@ -522,6 +525,10 @@ fn arg(step: &Array, i: u32) -> String {
 /// - ["trash", item], ["restore", item]
 /// - ["state", item, state]
 /// - ["splice", item, at, delete, insert] in UTF-16 units, ["text", item, text]
+/// - ["check", item]: the blocks ```nyx24 of the text fit the schema (F124)
+/// - ["settle", note, time]: an item of Equipped that a newer one of its slot replaced moves
+///   under History
+/// - ["purge", item]: a capture goes for good (ADR-050)
 ///
 /// If a step fails, no step stays.
 #[wasm_bindgen]
@@ -559,6 +566,18 @@ pub fn outline_edit(steps: Array) -> Result<Array, JsValue> {
                         s.save_text(item, TextChange::Splice { at, delete, insert: &arg(&step, 4) }).map_err(err)?;
                     }
                     "text" => s.save_text(made_or_id(&arg(&step, 1), &made)?, TextChange::Replace(&arg(&step, 2))).map_err(err)?,
+                    // The game data of nyx24 (F124): the check of a block, the slots of a profile,
+                    // and a capture that goes for good.
+                    "check" => {
+                        let item = made_or_id(&arg(&step, 1), &made)?;
+                        chaoz_core::gamedata::check_text(&s.get(item).map_err(err)?.text).map_err(|m| err(&m))?;
+                    }
+                    "settle" => {
+                        s.settle_slots(made_or_id(&arg(&step, 1), &made)?, &arg(&step, 2)).map_err(err)?;
+                    }
+                    "purge" => {
+                        s.purge_items(&[made_or_id(&arg(&step, 1), &made)?]).map_err(err)?;
+                    }
                     _ => return Err(err("not a step")),
                 }
                 Ok(())

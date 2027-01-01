@@ -189,6 +189,69 @@ note. The files are for an exchange, not to keep: each file is deleted after 5 d
 - `get_file` with `note` and `hash` gives the bytes as a resource in Base64.
 - Do not put secrets, keys or passwords in a file.
 
+## Game data
+
+nyx24 records the replays of Diablo IV, crops the item tooltips and the skill screens, and
+sends them to chaoz. A game data note is a note with the tag `#nyx24` (or a tag below it, such
+as `#nyx24/d4`). The user sees these notes only in the view Game Builds. You see them:
+`list_notes`, `index`, `search` and `read_note` give `game: true` for them. There are two kinds.
+
+- The inbox note (`#nyx24/inbox`) holds the captures of nyx24, one item for each.
+- A profile note (`#nyx24/profile`) holds one character.
+
+### Captures
+
+- `add_captures` with `note` (the inbox) and `captures`: up to 20, each with `text` (the JSON
+  meta of nyx24: source replay, time, kind, `phash`) and `data` (one PNG, JPEG or WebP image in
+  Base64, at most 2 MB). At most 24 MB per call. A capture with a `phash` that the inbox has
+  already stores nothing and gives the id of that item with `duplicate: true`.
+- The item of a capture has a title line, the line `![capture](att:HASH) (expires YYYY-MM-DD
+  HH:MM UTC)`, and the meta in a block ```` ```nyx24-capture ````. After 14 days (`days`: 1 to
+  30) chaoz deletes the capture for good.
+- To parse a capture, read the image with `get_image`, then write the values into the profile
+  note. Then mark the capture done with `check_item`: nyx24 sees the state.
+- `delete_captures` with `ids`, or with `parsed: true` for all captures that are done, deletes
+  them for good: there is no trash, and the image leaves the server. Old versions keep the text,
+  but not the image. Keep each parsed value in the profile note before you delete its capture.
+
+### Profile notes
+
+A profile note is an outline. Its top items are the sections Character, Build goal, Equipped,
+Inventory, Skills, Paragon and History. Each game item, skill, goal or paragon board is one item
+below a section: a short title line, then one block ```` ```nyx24 ```` with JSON.
+
+````
+Band of Ember
+```nyx24
+{"v":1,"type":"item","slot":"ring1","name":"Band of Ember","rarity":"legendary","item_power":925,
+ "affixes":[{"text":"+12.5% Critical Strike Chance","value":12.5,"min":8,"max":14,"greater":true}],
+ "aspect":{"name":"Aspect of Control"},"source":"CAPTURE_ID","time":"2027-01-01 20:15 UTC"}
+```
+````
+
+In `add_items`, write such an item on one line: `- Band of Ember ```nyx24 {...}````. The schema
+has version 1 (`"v": 1`). The field `type` is one of these:
+
+- `character` (in Character): `class` (necessary), `name`, `level`, `paragon_level`,
+  `world_tier`, `season`, `time`.
+- `goal` (in Build goal): `name` (necessary), `guide` (a web address), `affixes` (the wanted
+  affixes in order: `{ "text", "slot", "greater" }`), `stats` (`{ "name", "value" }`), `time`.
+- `item` (in Equipped, Inventory, History): `slot`, `name` and `rarity` (necessary),
+  `item_power`, `implicits`, `affixes`, `tempers`, `aspect` (`{ "name", "text", "value" }`),
+  `sockets` (texts), `source` (the capture), `time`, `replaced`. An affix is `{ "text",
+  "value", "min", "max", "greater" }`; `greater` marks a greater affix.
+  Slots: helm, chest, gloves, pants, boots, amulet, ring1, ring2, weapon, offhand, weapon2,
+  weapon3. Rarities: common, magic, rare, legendary, unique, mythic.
+- `skill` (in Skills): `name` (necessary), `kind` (active, passive, key_passive), `rank`, `bar`
+  (the place on the skill bar, 1 to 6), `upgrades`, `source`, `time`.
+- `paragon` (in Paragon): `board` (necessary), `order`, `glyph`, `glyph_level`, `nodes`, `time`.
+
+- `change_text`, `add_item` and `add_items` refuse a block that does not fit the schema, with
+  the name of the field. Fix the field and call again.
+- A new item in Equipped with the slot of an item there moves the old item under History, with
+  the time in `replaced`. Compare the two to answer what changed.
+- Read the Build goal first, then answer a build question from the values of the profile.
+
 ## Help requests
 
 The user can ask for help on a note ("Ask AI"). Then:
@@ -239,6 +302,7 @@ When to use it, and what to look out for.
 ## Limits
 
 - One `outline` has at most 5000 items.
+- `add_captures` takes up to 20 captures of at most 2 MB each, 24 MB per call.
 - A note that is not in your connection answers as a note that does not exist.
 - A note that another user shares with read rights only takes no change.
 - The storage of the account can be full: then a change fails with a reason.

@@ -62,14 +62,14 @@ impl Backend for LocalBackend {
             .into_iter()
             .map(|id| {
                 let i = s.get(id)?;
-                Ok(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)? })
+                Ok(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)?, game: s.is_game(id)? })
             })
             .collect()
     }
 
     fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
         let s = self.lock();
-        let hits = s.search(query, SearchOptions { limit, include_memory: true, ..SearchOptions::default() })?;
+        let hits = s.search(query, SearchOptions { limit, include_memory: true, include_game: true, ..SearchOptions::default() })?;
         let mut out = Vec::new();
         for h in hits {
             if let Some(note) = s.note_of(h.item)? {
@@ -163,7 +163,7 @@ impl Backend for LocalBackend {
             .into_iter()
             .map(|id| {
                 let i = s.get(id)?;
-                Ok(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)? })
+                Ok(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)?, game: s.is_game(id)? })
             })
             .collect()
     }

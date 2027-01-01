@@ -65,6 +65,26 @@
   /// The outline of a note: [id, parent, text, state], the note first. The worker gives it as one
   /// JSON text, which crosses to the page faster than many arrays.
   const outlineRows = async (id) => JSON.parse(await call("outline", id));
+  /// The host of the view Game Builds (F124): the inbox note of nyx24 for a profile, and the size
+  /// of an attachment on this device.
+  const game = {
+    async inbox() {
+      for (const id of await call("noteIds", { filter: "game" })) {
+        const rows = await outlineRows(id);
+        if (/(^|\s)#nyx24\/inbox(\s|$)/im.test(rows[0][2])) {
+          const box = { model: new Outline(rows, outlineEdit) };
+          box.run = async (steps) => {
+            await outlineEdit(steps);
+            box.model = new Outline(await outlineRows(id), outlineEdit);
+            if (note?.id === id) await reloadOutline(await outlineRows(id));
+          };
+          return box;
+        }
+      }
+      return null;
+    },
+    sizeOf: async (hash) => (await call("attachment", hash))?.size ?? null,
+  };
   // The state of the sync, from the worker.
   let sync = $state({ signedIn: false, user: "", phase: "off", step: "", done: 0, of: 0, pending: false, full: false, waiting: [], usage: null, last: 0, problem: "" });
   let accountProblem = $state("");
@@ -115,7 +135,7 @@
       found = null;
       return;
     }
-    const rows = await call("search", text);
+    const rows = await call("search", text, 100, entry.filter === "game");
     if (mine === searches) found = rows;
   }
 
@@ -376,7 +396,7 @@
   const cmd = (letter) => (mac ? `⌘${letter}` : `Ctrl+${letter}`);
   /// A command of the editor: it works when a note is open.
   const format = (title, name, keyText, code, mod = "alt") => ({ title, key: keyText, code, mod, run: () => noteView?.command(name) });
-  const views = [["all", "All Notes"], ["untagged", "Untagged"], ["todo", "Todo"], ["aitodo", "AI Todo"], ["today", "Today"], ["pinned", "Pinned"], ["shared", "Shared"], ["archived", "Archive"], ["memory", "AI Memory"], ["trash", "Trash"]];
+  const views = [["all", "All Notes"], ["untagged", "Untagged"], ["todo", "Todo"], ["aitodo", "AI Todo"], ["today", "Today"], ["pinned", "Pinned"], ["shared", "Shared"], ["archived", "Archive"], ["memory", "AI Memory"], ["game", "Game Builds"], ["trash", "Trash"]];
   let commands = $derived([
     { title: "New note", key: key("N"), code: "KeyN", run: create },
     { title: "Search notes", key: key("F"), code: "KeyF", run: focusSearch },
@@ -563,6 +583,7 @@
     <NoteList {ids} {rowMap} {found} {query} {selected} onselect={openRow} onneed={need} onsearch={search} onmenu={() => (part = "sidebar")} oncreate={create} oncontext={openContext} />
     <NoteView
       bind:this={noteView}
+      {game}
       {note}
       {remote}
       {meta}

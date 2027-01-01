@@ -10,7 +10,7 @@
   /// text for this note from a different tab. `onedit(changes, text)` gets each change of the
   /// user and a function for the full text.
   /// `meta` is { readOnly, share } of the note: who shares it and the role of the user (F057).
-  let { note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, reading = undefined, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {}, onreread = async () => {}, onopen = () => {}, oncontext = () => {} } = $props();
+  let { game = null, note, remote = null, meta = { readOnly: false, share: null }, signedIn = false, hide, reading = undefined, saved, onedit, attach, onhide, onshare, onhistory, onback, onconvert, onoutline = () => {}, onfail = () => {}, onreread = async () => {}, onopen = () => {}, oncontext = () => {} } = $props();
   let outlineView = $state(null);
 
   /// The line of the header for a note that users share.
@@ -139,7 +139,7 @@
   </header>
   {#if note?.outline}
     {#key note.id}
-      <OutlineView bind:this={outlineView} {attach} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} readMode={!editing} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
+      <OutlineView bind:this={outlineView} {game} {attach} {oncontext} model={note.outline} {hide} {reading} readOnly={meta.readOnly} readMode={!editing} focus={note.focus === false ? false : note.focus} onchange={onoutline} {onfail} reread={onreread} {onopen} />
     {/key}
   {:else if note}
     <!-- A right click on a task line puts the cursor there and opens the menu of done notes

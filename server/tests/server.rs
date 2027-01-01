@@ -287,9 +287,10 @@ async fn the_certificate_stays_until_the_operator_makes_a_new_one() -> AnyResult
     assert_eq!(second.fingerprint, fingerprint, "a restart keeps the certificate");
     second.stop().await;
 
-    // The lifetime is 10 years: the end date is in the certificate as a time of the form YYMMDDHHMMSSZ.
+    // The lifetime is SELF_SIGNED_DAYS (10 years): the end date is in the certificate as a time of the form YYMMDDHHMMSSZ.
+    // Leap days can put the end in the year before now + 10, so the year comes from the same number of days.
     let der = rustls_pemfile_certs(&pem).remove(0);
-    let year = time::OffsetDateTime::now_utc().year() + 10;
+    let year = (time::OffsetDateTime::now_utc() + time::Duration::days(chaoz_server::tls::SELF_SIGNED_DAYS)).year();
     let short = format!("{:02}", year % 100);
     assert!(
         der.windows(13).any(|w| w.starts_with(short.as_bytes()) && w[12] == b'Z' && w[..12].iter().all(u8::is_ascii_digit)),

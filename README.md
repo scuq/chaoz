@@ -160,7 +160,7 @@ while you type in an item. The mode is dim while the keys are in the sidebar, th
 search. On the right it shows whether Markdown characters and done items are hidden.
 
 The sidebar shows All Notes, Untagged, Todo (notes with an open task), Today, Pinned, Archive,
-AI Memory, and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
+AI Memory, Game Builds, and Trash, then the #tags of the notes as a tree (`#work/network` is below `work`). A click filters
 the note list. View › Show or Hide the Sidebar (⌃⌘S) hides it. File › Pin Note (⌃⌘P)
 puts a note first in each list; File › Archive Note (⌃⌘A) moves it to the Archive; File › Put Back
 takes a note out of the Trash. Search does not find an archived note: open the Archive in the
@@ -173,6 +173,17 @@ lists, the tags and the search of the apps do not show these notes; the view AI 
 make a note AI memory, add the tag; to bring it back, remove the tag. The agents see these notes
 in `list_notes`, `index`, `search` and `read_note`, marked `memory: true`, within the scope of
 their connection.
+
+Game Builds is for the game data of nyx24 (F121, ADR-050). A note with the tag `#nyx24`, or a tag
+below it, is a game data note. The lists, the tags and the search of the apps do not show these
+notes; the view Game Builds does, and a search in Game Builds finds them. The agents see them with
+`game: true`. nyx24 records the replays of Diablo IV and uploads the crops of the item tooltips and
+the skill screens to the inbox note (`#nyx24/inbox`). An agent in Claude or ChatGPT parses each
+capture into the profile note of the character (`#nyx24/profile`) and then deletes the capture for
+good: the image leaves the server, and the trash does not keep it. A capture that nobody parses
+goes after 14 days. To connect nyx24, open Settings › AI Endpoints and make the nyx24 endpoint.
+Give its token to the nyx24 service, and connect Claude and ChatGPT to its address with OAuth
+(F125, docs/server.md).
 
 Agents find notes fast (F102). `index` gives the title, tags, kind, size and headings of each
 note in one call, so an agent reads only what applies. `read_note` with `heading` gives one
@@ -215,7 +226,10 @@ View › **Convert to Outline** (⇧⌘O) makes an item of each line after the t
 gives the hierarchy), or adds an empty first item. In an outline, View › **Convert to Text** (⇧⌘O)
 writes the items as a Markdown list after the text and moves them to the trash.
 Click a checkbox to change the task state.
-Use View in an outline to select Cards or Watch Tracker. The app remembers the view for each note on this device.
+Use View in an outline to select Cards, Watch Tracker, or Game Builds. The app remembers the view for each note on this device.
+A profile note of nyx24 opens in Game Builds (F124). It shows the character, the build goal, a grid of the equipped slots, the skills, the paragon boards, and the inbox of the captures.
+Press 1 to 9 to select a slot, c to compare its item with the older item under History and the items of the slot in Inventory, e to edit the item, and n to enter a new item by hand. A new item moves the old one under History.
+The form writes the same block as an agent, and the core checks it. In the inbox, Keep gives a capture 14 more days, Delete deletes it for good, and Delete all parsed deletes the captures that an agent marked done; d d deletes the capture in focus.
 Cards shows the top-level items with optional covers and expandable details.
 Watch Tracker groups the children of TV series and Movies. Put season items under each series and mark them as watched in Outline.
 On a card, select Add cover to choose an image. You can also paste or drop an image on that button. The cover syncs with the note.

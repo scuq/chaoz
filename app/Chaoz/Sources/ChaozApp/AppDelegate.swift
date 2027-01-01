@@ -447,7 +447,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NoteEditorDelegate {
         if q.isEmpty {
             ids = (try? store.notes(filter: sidebar.selected.filter(), limit: 500)) ?? []
         } else {
-            let hits = (try? store.search(query: query, limit: 100, includeTrash: false)) ?? []
+            // Game Builds searches only the game data notes, which the other views hide (ADR-050).
+            let hits = (sidebar.selected == .gameBuilds
+                ? try? store.searchGame(query: query, limit: 100)
+                : try? store.search(query: query, limit: 100, includeTrash: false)) ?? []
             var notes: [String] = []
             for h in hits {
                 guard let note = (try? store.noteOf(id: h.item)) ?? nil, snippets[note] == nil else { continue }

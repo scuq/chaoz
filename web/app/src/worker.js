@@ -22,8 +22,8 @@ const api = {
   noteIds: ({ filter = "all", tag = "", since = 0, limit = 1_000_000 }) => core.note_ids(filter, tag, since, limit),
   rows: (ids) => core.rows(ids, HEAD).map(toRow),
   /// The notes that match a query, each with the text around the match and the place of the
-  /// match in the text of the note.
-  search: (query, limit = 100) => core.search(query, limit, HEAD).map((r) => ({ ...toRow(r), detail: r.snippet, at: r.position, length: r.length })),
+  /// match in the text of the note. With `game`, only the game data notes of Game Builds.
+  search: (query, limit = 100, game = false) => core.search(query, limit, HEAD, game).map((r) => ({ ...toRow(r), detail: r.snippet, at: r.position, length: r.length })),
   /// Keeps the bytes of a file as an attachment: the hash, the size, and the media type.
   async attach(bytes) {
     const a = core.attach(bytes);

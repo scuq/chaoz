@@ -33,11 +33,14 @@ pub struct SearchOptions {
     /// Also give items of AI memory notes (ADR-044). The user's clients leave them out; the
     /// agents see them.
     pub include_memory: bool,
+    /// Also give items of game data notes of nyx24 (ADR-050): the agents, and a search in the
+    /// view Game Builds.
+    pub include_game: bool,
 }
 
 impl Default for SearchOptions {
     fn default() -> Self {
-        SearchOptions { limit: 20, order: Order::Auto, include_trash: false, include_archived: false, include_memory: false }
+        SearchOptions { limit: 20, order: Order::Auto, include_trash: false, include_archived: false, include_memory: false, include_game: false }
     }
 }
 
@@ -143,6 +146,7 @@ impl Store {
         let mut st = self.db.prepare_cached(sql)?;
         let mut rows = st.query([&q])?;
         let memory = if opts.include_memory { None } else { Some(self.memory_notes()?) };
+        let game = if opts.include_game { None } else { Some(self.game_notes()?) };
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         while out.len() < opts.limit {
@@ -163,9 +167,8 @@ impl Store {
             {
                 continue;
             }
-            if let Some(m) = &memory
-                && let Some(n) = note
-                && m.contains(&n)
+            if let Some(n) = note
+                && (memory.as_ref().is_some_and(|m| m.contains(&n)) || game.as_ref().is_some_and(|g| g.contains(&n)))
             {
                 continue;
             }

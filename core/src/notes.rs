@@ -74,6 +74,9 @@ pub enum NoteFilter {
     /// AI memory notes: notes with the tag `ai-memory` or a tag below it (ADR-044). The other
     /// filters, except Archived and Trash, leave them out unless the caller asks for them.
     Memory,
+    /// Game data notes of nyx24: notes with the tag `nyx24` or a tag below it (ADR-050). The
+    /// other filters, except Archived and Trash, leave them out unless the caller asks for them.
+    GameData,
 }
 
 /// A reminder of an open task (ADR-047).
@@ -90,6 +93,9 @@ pub struct Reminder {
 
 /// The tag of an AI memory note (ADR-044).
 pub const MEMORY_TAG: &str = "ai-memory";
+
+/// The tag of a game data note of nyx24 (ADR-050).
+pub const GAME_TAG: &str = "nyx24";
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS flags(item INTEGER NOT NULL, flag INTEGER NOT NULL, value INTEGER NOT NULL,
@@ -127,6 +133,16 @@ mup(id, parent) AS (
     SELECT p.id, p.parent FROM mup JOIN items p ON p.id = mup.parent
     WHERE mup.parent <> x'00000000000000000000000000000000'),
 memory(id) AS (SELECT DISTINCT id FROM mup WHERE parent = x'00000000000000000000000000000000')";
+
+/// The game data notes of nyx24, as the CTEs `gup` and `game(id)` (ADR-050).
+const GAME_OF: &str = "
+gup(id, parent) AS (
+    SELECT i.id, i.parent FROM items i WHERE i.rowid IN (
+        SELECT item FROM tags WHERE tag = 'nyx24' OR (tag > 'nyx24/' AND tag < 'nyx240'))
+    UNION ALL
+    SELECT p.id, p.parent FROM gup JOIN items p ON p.id = gup.parent
+    WHERE gup.parent <> x'00000000000000000000000000000000'),
+game(id) AS (SELECT DISTINCT id FROM gup WHERE parent = x'00000000000000000000000000000000')";
 
 /// The items with the tag `?2` or a tag below it.
 const TAGGED: &str = "SELECT item FROM tags WHERE tag = ?2 OR lower(substr(tag, 1, length(?2) + 1)) = lower(?2) || '/'";
@@ -334,13 +350,15 @@ impl Store {
     }
 
     /// The notes of a filter, pinned notes first, then the newest change first. AI memory
-    /// notes are only in Memory, Archived and Trash (ADR-044).
+    /// notes are only in Memory, Archived and Trash (ADR-044), game data notes only in
+    /// GameData, Archived and Trash (ADR-050).
     pub fn notes(&self, filter: &NoteFilter, limit: usize) -> Result<Vec<ItemId>> {
         self.notes_with(filter, limit, false)
     }
 
-    /// The notes of a filter; with `memory`, the filter also gives the AI memory notes.
-    pub fn notes_with(&self, filter: &NoteFilter, limit: usize, memory: bool) -> Result<Vec<ItemId>> {
+    /// The notes of a filter; with `hidden`, the filter also gives the AI memory notes and the
+    /// game data notes. The agents, the backup and the export ask for them.
+    pub fn notes_with(&self, filter: &NoteFilter, limit: usize, hidden: bool) -> Result<Vec<ItemId>> {
         let root = "x'00000000000000000000000000000000'";
         let trash = format!("x'{}'", hex(ItemId::TRASH));
         let (with, cond, parent) = match filter {
@@ -348,7 +366,17 @@ impl Store {
             NoteFilter::Pinned => ("", "p.value = 1 AND coalesce(a.value, 0) = 0".to_string(), root.to_string()),
             NoteFilter::Archived => ("", "a.value = 1".to_string(), root.to_string()),
             NoteFilter::ChangedSince(_) => ("", "coalesce(a.value, 0) = 0 AND i.changed >= ?2".to_string(), root.to_string()),
-            NoteFilter::Trash => ("", "1".to_string(), trash),
+            // A purged capture (ADR-050) is an empty item with no items that came from inside a
+            // note: the trash does not show it. An empty note that the user left stays there.
+            NoteFilter::Trash => (
+                "",
+                format!(
+                    "(EXISTS(SELECT 1 FROM chunks c WHERE c.item = i.rowid AND c.text <> '') OR EXISTS(SELECT 1 FROM items k WHERE k.parent = i.id)
+                      OR coalesce((SELECT m.old_parent FROM moves m WHERE m.item = i.id AND m.new_parent = {trash} AND m.applied = 1
+                                   ORDER BY m.ts DESC LIMIT 1), {root}) = {root})"
+                ),
+                trash,
+            ),
             NoteFilter::Shared => ("", "coalesce(a.value, 0) = 0 AND i.id IN (SELECT note FROM share_marks)".to_string(), root.to_string()),
             NoteFilter::Tag(_) => (TAGGED, "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM note)".to_string(), root.to_string()),
             NoteFilter::Untagged => (
@@ -369,16 +397,21 @@ impl Store {
                 root.to_string(),
             ),
             NoteFilter::Memory => ("", "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM memory)".to_string(), root.to_string()),
+            NoteFilter::GameData => ("", "coalesce(a.value, 0) = 0 AND i.id IN (SELECT id FROM game)".to_string(), root.to_string()),
         };
-        let hide = !memory && !matches!(filter, NoteFilter::Memory | NoteFilter::Archived | NoteFilter::Trash);
-        let cond = if hide { format!("{cond} AND i.id NOT IN (SELECT id FROM memory)") } else { cond };
-        let mem = hide || matches!(filter, NoteFilter::Memory);
-        let cte = match (with.is_empty(), mem) {
-            (true, false) => String::new(),
-            (true, true) => format!("WITH RECURSIVE {MEMORY_OF}"),
-            (false, false) => NOTES_OF.replace("ITEMS", with),
-            (false, true) => format!("{},{MEMORY_OF}", NOTES_OF.replace("ITEMS", with)),
-        };
+        let hide = !hidden && !matches!(filter, NoteFilter::Memory | NoteFilter::GameData | NoteFilter::Archived | NoteFilter::Trash);
+        let cond = if hide { format!("{cond} AND i.id NOT IN (SELECT id FROM memory) AND i.id NOT IN (SELECT id FROM game)") } else { cond };
+        let mut ctes: Vec<String> = Vec::new();
+        if !with.is_empty() {
+            ctes.push(NOTES_OF.replace("ITEMS", with).trim().trim_start_matches("WITH RECURSIVE").to_string());
+        }
+        if hide || matches!(filter, NoteFilter::Memory) {
+            ctes.push(MEMORY_OF.to_string());
+        }
+        if hide || matches!(filter, NoteFilter::GameData) {
+            ctes.push(GAME_OF.to_string());
+        }
+        let cte = if ctes.is_empty() { String::new() } else { format!("WITH RECURSIVE {}", ctes.join(",")) };
         let sql = format!(
             "{cte} SELECT i.id FROM items i
              LEFT JOIN flags p ON p.item = i.rowid AND p.flag = 0
@@ -432,6 +465,20 @@ impl Store {
         Ok(v)
     }
 
+    /// True if the note is a game data note of nyx24: it or an item below it has the tag
+    /// `nyx24` or a tag below it (ADR-050).
+    pub fn is_game(&self, note: ItemId) -> Result<bool> {
+        let mut st = self.db.prepare_cached(&format!("WITH RECURSIVE {GAME_OF} SELECT EXISTS(SELECT 1 FROM game WHERE id = ?1)"))?;
+        Ok(st.query_row([note], |r| r.get(0))?)
+    }
+
+    /// The game data notes, in no order. The tag index finds them, so this is fast.
+    pub fn game_notes(&self) -> Result<std::collections::HashSet<ItemId>> {
+        let mut st = self.db.prepare_cached(&format!("WITH RECURSIVE {GAME_OF} SELECT id FROM game"))?;
+        let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
     /// True if the note or an item below it has the tag or a tag below it. Case is ignored.
     pub fn note_has_tag(&self, note: ItemId, tag: &str) -> Result<bool> {
         let mut ids = vec![note];
@@ -448,19 +495,19 @@ impl Store {
         Ok(false)
     }
 
-    /// Each tag of the notes that are not archived, in the trash or AI memory (ADR-044), with
-    /// the number of notes that have it, sorted by name (case ignored).
+    /// Each tag of the notes that are not archived, in the trash, AI memory (ADR-044) or game
+    /// data (ADR-050), with the number of notes that have it, sorted by name (case ignored).
     pub fn tags(&self) -> Result<Vec<(String, u32)>> {
         let mut st = self.db.prepare_cached(&format!(
             "WITH RECURSIVE up(tag, id, parent) AS (
                  SELECT t.tag, i.id, i.parent FROM tags t JOIN items i ON i.rowid = t.item
                  UNION
                  SELECT up.tag, p.id, p.parent FROM up JOIN items p ON p.id = up.parent
-                 WHERE up.parent <> x'00000000000000000000000000000000'),{MEMORY_OF}
+                 WHERE up.parent <> x'00000000000000000000000000000000'),{MEMORY_OF},{GAME_OF}
              SELECT min(up.tag), count(DISTINCT up.id) FROM up JOIN items n ON n.id = up.id
              LEFT JOIN flags a ON a.item = n.rowid AND a.flag = 1
              WHERE up.parent = x'00000000000000000000000000000000' AND coalesce(a.value, 0) = 0
-               AND up.id NOT IN (SELECT id FROM memory)
+               AND up.id NOT IN (SELECT id FROM memory) AND up.id NOT IN (SELECT id FROM game)
              GROUP BY up.tag COLLATE NOCASE ORDER BY up.tag COLLATE NOCASE"
         ))?;
         let v = st.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u32)))?.collect::<rusqlite::Result<_>>()?;

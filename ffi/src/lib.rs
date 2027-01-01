@@ -169,6 +169,8 @@ pub enum NoteFilter {
     Shared,
     /// AI memory notes: the notes with the tag ai-memory (ADR-044).
     Memory,
+    /// Game data notes of nyx24: the notes with the tag nyx24 (ADR-050).
+    GameData,
 }
 
 impl From<NoteFilter> for core::NoteFilter {
@@ -185,6 +187,7 @@ impl From<NoteFilter> for core::NoteFilter {
             NoteFilter::Tag { tag } => core::NoteFilter::Tag(tag),
             NoteFilter::Shared => core::NoteFilter::Shared,
             NoteFilter::Memory => core::NoteFilter::Memory,
+            NoteFilter::GameData => core::NoteFilter::GameData,
         }
     }
 }
@@ -529,6 +532,7 @@ impl ChaozStore {
     /// - ["create", position, at, text, state]: position is first, last, after, or before
     /// - ["move", item, position, at], ["trash", item], ["restore", item], ["state", item, state]
     /// - ["splice", item, at, delete, insert] in UTF-16 units, ["text", item, text]
+    /// - ["check", item], ["settle", note, time], ["purge", item]: the game data of nyx24 (F124)
     pub fn outline_edit(&self, steps: String) -> Result<Vec<String>> {
         let steps: Vec<Vec<serde_json::Value>> =
             serde_json::from_str(&steps).map_err(|e| ChaozError::Position { message: e.to_string() })?;
@@ -572,6 +576,21 @@ impl ChaozStore {
                                 s.save_text(it, core::TextChange::Replace(&text(2)))?;
                                 touched.push(it.to_string());
                             }
+                            // The game data of nyx24 (F124): the check of a block, the slots of a
+                            // profile, and a capture that goes for good.
+                            "check" => {
+                                let it = item(1)?;
+                                core::gamedata::check_text(&s.get(it)?.text).map_err(|message| ChaozError::Position { message })?;
+                            }
+                            "settle" => {
+                                let note = item(1)?;
+                                for moved in s.settle_slots(note, &text(2))? {
+                                    touched.push(moved.to_string());
+                                }
+                            }
+                            "purge" => {
+                                s.purge_items(&[item(1)?])?;
+                            }
                             _ => return Err(ChaozError::Position { message: "not a step".into() }),
                         }
                         if let Some(id) = step.get(1).and_then(|v| v.as_str()).filter(|t| !t.starts_with('$')) {
@@ -600,17 +619,22 @@ impl ChaozStore {
     pub fn search(&self, query: String, limit: u32, include_trash: bool) -> Result<Vec<SearchHit>> {
         let opts = core::SearchOptions { limit: limit as usize, include_trash, ..Default::default() };
         let hits = self.lock().search(&query, opts)?;
-        Ok(hits
-            .into_iter()
-            .map(|h| SearchHit {
-                item: h.item.to_string(),
-                position: h.position as u32,
-                length: h.length as u32,
-                snippet: h.snippet,
-                snippet_start: h.snippet_match.0 as u32,
-                snippet_length: h.snippet_match.1 as u32,
-            })
-            .collect())
+        Ok(hits.into_iter().map(search_hit).collect())
+    }
+
+    /// The search of the view Game Builds: the items of the game data notes that contain each
+    /// word of the query (ADR-050).
+    pub fn search_game(&self, query: String, limit: u32) -> Result<Vec<SearchHit>> {
+        let s = self.lock();
+        let games = s.game_notes()?;
+        let opts = core::SearchOptions { limit: limit as usize, include_game: true, ..Default::default() };
+        let mut out = Vec::new();
+        for h in s.search(&query, opts)? {
+            if s.note_of(h.item)?.is_some_and(|n| games.contains(&n)) {
+                out.push(search_hit(h));
+            }
+        }
+        Ok(out)
     }
 
     /// Changes when another process, for example the command-line tool, changed the store.
@@ -1434,6 +1458,12 @@ impl SyncClient {
         Ok(endpoint_info(&self.client.create_endpoint(endpoint_body(&spec))?))
     }
 
+    /// Makes an endpoint from a preset of the server: "nyx24" gives the scope #nyx24, change and
+    /// create, the mark nyx24, and no end date (F125).
+    pub fn create_preset_endpoint(&self, preset: String) -> Result<EndpointInfo> {
+        Ok(endpoint_info(&self.client.create_endpoint(serde_json::json!({ "preset": preset }))?))
+    }
+
     /// Changes the name, scope, rights, end date, and mark tag of an endpoint (F083). The address,
     /// the token, and the OAuth connections stay.
     pub fn change_endpoint(&self, id: String, spec: EndpointSpec) -> Result<EndpointInfo> {
@@ -1493,5 +1523,17 @@ impl SyncClient {
     /// store loses each note.
     pub fn sign_out(&self, store: Arc<ChaozStore>, remove_notes: bool) -> Result<()> {
         Ok(self.client.sign_out(&store.store, remove_notes)?)
+    }
+}
+
+/// A hit of the core as a hit of the FFI.
+fn search_hit(h: core::SearchHit) -> SearchHit {
+    SearchHit {
+        item: h.item.to_string(),
+        position: h.position as u32,
+        length: h.length as u32,
+        snippet: h.snippet,
+        snippet_start: h.snippet_match.0 as u32,
+        snippet_length: h.snippet_match.1 as u32,
     }
 }

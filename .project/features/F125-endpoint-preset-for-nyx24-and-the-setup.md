@@ -1,0 +1,20 @@
+---
+id: F125
+title: Endpoint preset for nyx24 and the setup in the guide
+status: planned
+phase: P06
+tags: [server, mcp, app, web]
+decisions: [ADR-050]
+files: [server/src/mcp.rs, mcp/src/lib.rs, mcp/src/guide.md, ffi/src/lib.rs, web/app/src/SettingsDialog.svelte, app/Chaoz/Sources/ChaozApp/Endpoints.swift, docs/server.md, README.md, server/tests/mcp.rs]
+---
+
+## Goal
+The user connects nyx24 and the agents in a few steps, with the least rights.
+
+## Requirements
+- In Settings › AI Endpoints, a preset nyx24: scope the tag nyx24, the rights change and create, the mark tag nyx24, no end date. It makes one endpoint for the nyx24 service (long token chaoz_mcp_) and shows the address for Claude and ChatGPT.
+- The service token can only call add_captures, index and read_note on the inbox; the agents get the full tools in the scope.
+- docs/server.md and the README describe the preset and the flow of nyx24.
+
+## Acceptance
+The preset makes an endpoint that sees only #nyx24 notes. The service token can upload but cannot read or change a profile note. Claude and ChatGPT connect with OAuth to the same endpoint.

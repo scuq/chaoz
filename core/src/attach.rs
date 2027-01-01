@@ -224,6 +224,15 @@ pub struct Expired {
     pub gone: Vec<String>,
 }
 
+/// What `purge_items` did (ADR-050).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Purged {
+    /// The items that went, with the items below them.
+    pub items: Vec<ItemId>,
+    /// The hashes of the attachments that went, with no other reference in the store.
+    pub gone: Vec<String>,
+}
+
 /// The hash of each attachment address in a text, in the order of the text, each once.
 pub fn attachment_refs(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -317,25 +326,35 @@ impl Store {
 
 impl Store {
     /// Removes the line of each file whose time passed from the AI memory notes, and the bytes of
-    /// a file that no other text refers to (F101). The changes sync as edits of the text.
+    /// a file that no other text refers to (F101). In a game data note, a capture (an item) with
+    /// a time that passed goes for good, as with `purge_items` (ADR-050). The changes sync as
+    /// edits of the text.
     pub fn expire_files(&mut self, now_ms: u64) -> Result<Expired> {
-        let notes: Vec<ItemId> = self.memory_notes()?.into_iter().collect();
+        let mut notes = self.memory_notes()?;
+        notes.extend(self.game_notes()?);
+        let notes: Vec<ItemId> = notes.into_iter().collect();
         self.expire_files_in(&notes, now_ms)
     }
 
-    /// `expire_files` for these notes only. A note that is gone or no AI memory note is left out.
+    /// `expire_files` for these notes only. A note that is gone, or is no AI memory note and no
+    /// game data note, is left out.
     pub fn expire_files_in(&mut self, notes: &[ItemId], now_ms: u64) -> Result<Expired> {
         self.batch(|s| {
             let mut out = Expired::default();
             let mut removed = BTreeSet::new();
             for &note in notes {
                 let Ok(head) = s.get(note) else { continue };
-                if s.note_of(note)? != Some(note) || !s.is_memory(note)? {
+                if s.note_of(note)? != Some(note) {
+                    continue;
+                }
+                let game = s.is_game(note)?;
+                if !game && !s.is_memory(note)? {
                     continue;
                 }
                 let mut texts = vec![(note, head.text)];
                 texts.extend(s.subtree(note)?.into_iter().map(|(id, _, text, _)| (id, text)));
                 let mut changed = false;
+                let mut captures = Vec::new();
                 for (id, text) in texts {
                     let mut gone = Vec::new();
                     let kept: Vec<&str> = text
@@ -348,11 +367,20 @@ impl Store {
                             _ => true,
                         })
                         .collect();
-                    if !gone.is_empty() {
+                    if gone.is_empty() {
+                        continue;
+                    }
+                    changed = true;
+                    if game && id != note {
+                        captures.push(id);
+                    } else {
                         s.save_text(id, crate::TextChange::Replace(&kept.join("\n")))?;
                         removed.extend(gone);
-                        changed = true;
                     }
+                }
+                if !captures.is_empty() {
+                    let p = s.purge_items(&captures)?;
+                    out.gone.extend(p.gone);
                 }
                 if changed {
                     out.notes.push(note);
@@ -366,6 +394,53 @@ impl Store {
             }
             Ok(out)
         })
+    }
+
+    /// Deletes items for good, for the captures of a game data note (ADR-050): the texts of
+    /// each item and of the items below it become empty, the item goes to the trash, where the
+    /// lists do not show an empty item, and the bytes of each attachment that no other text
+    /// refers to go. The versions keep the old texts, but their attachments are gone. The
+    /// changes sync as edits of the text and a move.
+    pub fn purge_items(&mut self, items: &[ItemId]) -> Result<Purged> {
+        self.batch(|s| {
+            let mut out = Purged::default();
+            let mut refs = BTreeSet::new();
+            for &item in items {
+                if item.is_fixed() || s.get(item).is_err() {
+                    continue;
+                }
+                let mut ids = vec![item];
+                ids.extend(s.subtree(item)?.into_iter().map(|(id, ..)| id));
+                for id in &ids {
+                    let text = s.get(*id)?.text;
+                    if !text.is_empty() {
+                        refs.extend(attachment_refs(&text));
+                        s.save_text(*id, crate::TextChange::Replace(""))?;
+                    }
+                }
+                s.delete(item)?;
+                out.items.push(item);
+            }
+            for hash in refs {
+                if !s.attachment_in_use(&hash)? {
+                    s.remove_attachment(&hash)?;
+                    out.gone.push(hash);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// The hashes of the attachments that the game data notes among `notes` refer to. The server
+    /// compares them before and after a merge, to delete the bytes of purged captures.
+    pub fn game_refs(&self, notes: &[ItemId]) -> Result<BTreeSet<String>> {
+        let mut out = BTreeSet::new();
+        for &note in notes {
+            if self.get(note).is_ok() && self.is_game(note)? {
+                out.extend(self.attachments_of(note)?);
+            }
+        }
+        Ok(out)
     }
 
     /// True if a text of a note, also in the trash, refers to the attachment.

@@ -3,10 +3,10 @@ import ChaozCore
 
 /// An entry of the sidebar: a fixed filter or a tag (F024).
 public enum SidebarEntry: Hashable {
-    case all, untagged, todo, aiTodo, today, pinned, shared, archive, aiMemory, trash
+    case all, untagged, todo, aiTodo, today, pinned, shared, archive, aiMemory, gameBuilds, trash
     case tag(String)
 
-    public static let fixed: [SidebarEntry] = [.all, .untagged, .todo, .aiTodo, .today, .pinned, .shared, .archive, .aiMemory, .trash]
+    public static let fixed: [SidebarEntry] = [.all, .untagged, .todo, .aiTodo, .today, .pinned, .shared, .archive, .aiMemory, .gameBuilds, .trash]
 
     public var title: String {
         switch self {
@@ -19,6 +19,7 @@ public enum SidebarEntry: Hashable {
         case .shared: "Shared"
         case .archive: "Archive"
         case .aiMemory: "AI Memory"
+        case .gameBuilds: "Game Builds"
         case .trash: "Trash"
         case .tag(let t): String(t.split(separator: "/").last ?? Substring(t))
         }
@@ -35,6 +36,7 @@ public enum SidebarEntry: Hashable {
         case .shared: "person.2"
         case .archive: "archivebox"
         case .aiMemory: "brain"
+        case .gameBuilds: "gamecontroller"
         case .trash: "trash"
         case .tag: "number"
         }
@@ -52,6 +54,7 @@ public enum SidebarEntry: Hashable {
         case .shared: .shared
         case .archive: .archived
         case .aiMemory: .memory
+        case .gameBuilds: .gameData
         case .trash: .trash
         case .tag(let t): .tag(tag: t)
         }

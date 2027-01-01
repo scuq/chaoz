@@ -14,6 +14,8 @@
     ["archived", "Archive", "M4 5h16v4H4zM5.500 9v10h13V9M10 13h4"],
     // The notes of the agents, with the tag #ai-memory (ADR-044).
     ["memory", "AI Memory", "M9 4a3 3 0 00-3 3 3 3 0 00-2 5 3 3 0 002 5 3 3 0 006 0V7a3 3 0 00-3-3zM15 4a3 3 0 013 3 3 3 0 012 5 3 3 0 01-2 5 3 3 0 01-6 0"],
+    // The game data notes of nyx24, with the tag #nyx24 (ADR-050).
+    ["game", "Game Builds", "M6 9h12a3 3 0 013 3v3a3 3 0 01-5.200 2L14.500 16h-5L8.200 17A3 3 0 013 15v-3a3 3 0 013-3zM8 11v3M6.500 12.500h3M15 12h.010M17 14h.010"],
     ["trash", "Trash", "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6"],
   ];
 </script>

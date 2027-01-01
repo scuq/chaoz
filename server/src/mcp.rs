@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS endpoints (
     enabled INTEGER NOT NULL,
     token_hash TEXT UNIQUE,
     created_ms INTEGER NOT NULL,
-    mark_tag TEXT) WITHOUT ROWID;
+    mark_tag TEXT,
+    preset TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS endpoints_owner ON endpoints (owner);
 ";
 
@@ -56,6 +57,10 @@ pub fn migrate(db: &rusqlite::Connection) -> Result<()> {
     if !has {
         db.execute_batch("ALTER TABLE endpoints ADD COLUMN mark_tag TEXT;")?;
     }
+    let has: bool = db.query_row("SELECT count(*) FROM pragma_table_info('endpoints') WHERE name = 'preset'", [], |r| r.get::<_, i64>(0))? > 0;
+    if !has {
+        db.execute_batch("ALTER TABLE endpoints ADD COLUMN preset TEXT;")?;
+    }
     Ok(())
 }
 
@@ -64,7 +69,8 @@ pub const SEARCH_STORES: usize = 16;
 /// The longest time of one search over the stores of other owners.
 pub const SEARCH_TIME: Duration = Duration::from_secs(2);
 /// The largest MCP message, in bytes.
-const MAX_MESSAGE: usize = 4 * 1024 * 1024;
+// The captures of one call of add_captures (F122) are 24 MB in Base64 and their meta.
+const MAX_MESSAGE: usize = 34 * 1024 * 1024;
 
 /// The notes of an endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +98,16 @@ pub struct Endpoint {
     pub created_ms: i64,
     /// The tag that the server puts on each note that the agent creates or changes (F083).
     pub mark: Option<String>,
+    /// The preset that made the endpoint: "nyx24" (F125), or None.
+    pub preset: Option<String>,
 }
+
+/// The preset of the endpoint of nyx24 (F125): the scope #nyx24, change and create, the mark tag
+/// nyx24, no end date.
+pub const NYX24_PRESET: &str = "nyx24";
+/// The tools of the long token of a nyx24 endpoint: the service uploads captures and reads the
+/// inbox. The agents that connect with OAuth get all tools of the scope.
+pub const NYX24_SERVICE_TOOLS: [&str; 3] = ["add_captures", "index", "read_note"];
 
 impl Endpoint {
     /// True if the endpoint takes calls now: it is on, and its end date did not come.
@@ -112,12 +127,12 @@ impl Endpoint {
             "notes": if scope == "notes" { value } else { json!([]) },
             "shared": self.shared, "write": self.write, "create": self.create,
             "ends_ms": self.ends_ms, "enabled": self.enabled, "has_token": self.has_token, "created_ms": self.created_ms,
-            "mark": self.mark,
+            "mark": self.mark, "preset": self.preset,
         })
     }
 }
 
-const COLUMNS: &str = "id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, token_hash IS NOT NULL, created_ms, mark_tag";
+const COLUMNS: &str = "id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, token_hash IS NOT NULL, created_ms, mark_tag, preset";
 
 fn endpoint_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Endpoint> {
     let kind: String = r.get(3)?;
@@ -140,6 +155,7 @@ fn endpoint_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Endpoint> {
         has_token: r.get(10)?,
         created_ms: r.get(11)?,
         mark: r.get(12)?,
+        preset: r.get(13)?,
     })
 }
 
@@ -156,10 +172,10 @@ impl Store {
     pub fn save_endpoint(&self, e: &Endpoint) -> Result<()> {
         let (kind, value) = scope_columns(&e.scope);
         self.db().execute(
-            "INSERT INTO endpoints (id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, created_ms, mark_tag)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-             ON CONFLICT(id) DO UPDATE SET name=?3, scope=?4, scope_value=?5, shared=?6, can_write=?7, can_create=?8, ends_ms=?9, enabled=?10, mark_tag=?12",
-            params![e.id, e.owner, e.name, kind, value, e.shared, e.write, e.create, e.ends_ms, e.enabled, e.created_ms, e.mark],
+            "INSERT INTO endpoints (id, owner, name, scope, scope_value, shared, can_write, can_create, ends_ms, enabled, created_ms, mark_tag, preset)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(id) DO UPDATE SET name=?3, scope=?4, scope_value=?5, shared=?6, can_write=?7, can_create=?8, ends_ms=?9, enabled=?10, mark_tag=?12, preset=?13",
+            params![e.id, e.owner, e.name, kind, value, e.shared, e.write, e.create, e.ends_ms, e.enabled, e.created_ms, e.mark, e.preset],
         )?;
         Ok(())
     }
@@ -220,10 +236,30 @@ struct EndpointBody {
     enabled: Option<bool>,
     /// The tag that each note gets that the agent creates or changes, or "" for none.
     mark: Option<String>,
+    /// A preset: "nyx24" (F125) sets the scope, the rights, the mark and the end. The other
+    /// fields of the body come after it.
+    preset: Option<String>,
 }
 
 fn apply(e: &mut Endpoint, b: EndpointBody) -> std::result::Result<(), Refusal> {
     let bad = |t: &str| refuse(StatusCode::BAD_REQUEST, "invalid", t);
+    match b.preset.as_deref() {
+        None => {}
+        Some(NYX24_PRESET) => {
+            e.scope = Scope::Tag(NYX24_PRESET.into());
+            e.shared = false;
+            e.write = true;
+            e.create = true;
+            e.ends_ms = None;
+            e.mark = Some(NYX24_PRESET.into());
+            e.preset = Some(NYX24_PRESET.into());
+            if e.name.is_empty() && b.name.is_none() {
+                e.name = "nyx24".into();
+            }
+        }
+        Some("") => e.preset = None,
+        Some(_) => return Err(bad("the preset is nyx24")),
+    }
     if let Some(n) = b.name {
         let n: String = n.chars().filter(|c| !c.is_control()).take(80).collect();
         if n.trim().is_empty() {
@@ -317,8 +353,9 @@ async fn create(State(state): State<AppState>, Extension(addr): Extension<Client
                 has_token: false,
                 created_ms: now_ms(),
                 mark: None,
+                preset: None,
             };
-            let named = body.name.is_some();
+            let named = body.name.is_some() || body.preset.is_some();
             apply(&mut e, body)?;
             if !named {
                 return Err(refuse(StatusCode::BAD_REQUEST, "invalid", "an endpoint has a name"));
@@ -558,6 +595,12 @@ impl From<Refusal> for chaoz_mcp::Error {
 }
 
 impl ServerBackend {
+    /// True for a call with the long token of a nyx24 endpoint: the service of nyx24, which
+    /// uploads captures and reads the inbox only (F125).
+    fn service(&self) -> bool {
+        self.how == "token" && self.endpoint.preset.as_deref() == Some(NYX24_PRESET)
+    }
+
     /// The name of the agent for the live channel: the devices show "NAME is editing".
     fn agent_name(&self) -> Option<&str> {
         self.author.agent.then_some(self.author.name.as_str())
@@ -583,6 +626,13 @@ impl ServerBackend {
                 if !lock(&s).note_has_tag(note, t)? {
                     return Err(denied(note));
                 }
+            }
+        }
+        // The service of nyx24 sees only the inbox.
+        if self.service() {
+            let s = self.store_of(&owner)?;
+            if !lock(&s).note_has_tag(note, chaoz_mcp::INBOX_TAG)? {
+                return Err(denied(note));
             }
         }
         Ok(owner)
@@ -673,13 +723,23 @@ impl Backend for ServerBackend {
     }
 
     fn list(&self, tag: Option<&str>, limit: usize) -> chaoz_mcp::Result<Vec<NoteRef>> {
+        // The service of nyx24 lists only the inbox; no AI memory at connect.
+        let tag = if self.service() {
+            match tag {
+                None => Some(chaoz_mcp::INBOX_TAG),
+                Some(t) if t.eq_ignore_ascii_case(chaoz_mcp::INBOX_TAG) || t.to_ascii_lowercase().starts_with("nyx24/inbox/") => Some(t),
+                Some(_) => return Ok(Vec::new()),
+            }
+        } else {
+            tag
+        };
         let mut out = Vec::new();
         {
             let store = self.store_of(&self.user.id)?;
             let s = lock(&store);
             for id in self.own_notes(self.scoped(&s, None, tag, limit)?)? {
                 let i = s.get(id)?;
-                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)? });
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: None, memory: s.is_memory(id)?, game: s.is_game(id)? });
             }
         }
         for ((owner, name), notes) in self.shared_by_owner()? {
@@ -687,7 +747,7 @@ impl Backend for ServerBackend {
             let s = lock(&store);
             for id in self.scoped(&s, Some(&notes), tag, limit)? {
                 let i = s.get(id)?;
-                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: Some(name.clone()), memory: s.is_memory(id)? });
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: Some(name.clone()), memory: s.is_memory(id)?, game: s.is_game(id)? });
             }
         }
         out.sort_by_key(|a| std::cmp::Reverse(a.changed_ms));
@@ -710,7 +770,7 @@ impl Backend for ServerBackend {
             }
             for id in ids {
                 let i = s.get(id)?;
-                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: name.cloned(), memory: s.is_memory(id)? });
+                out.push(NoteRef { id, title: title(&i.text), changed_ms: i.changed_ms, owner: name.cloned(), memory: s.is_memory(id)?, game: s.is_game(id)? });
             }
             Ok(())
         };
@@ -732,7 +792,7 @@ impl Backend for ServerBackend {
 
     fn search(&self, query: &str, limit: usize) -> chaoz_mcp::Result<Vec<Hit>> {
         let start = Instant::now();
-        let opts = SearchOptions { limit, include_memory: true, ..SearchOptions::default() };
+        let opts = SearchOptions { limit, include_memory: true, include_game: true, ..SearchOptions::default() };
         let mut out = Vec::new();
         let mut collect = |s: &chaoz_core::Store, hits: Vec<chaoz_core::SearchHit>, allowed: &HashSet<ItemId>| -> chaoz_mcp::Result<()> {
             for h in hits {
@@ -870,6 +930,20 @@ impl Backend for ServerBackend {
         crate::attach::keep(&self.state, &owner, bytes).map_err(|r| chaoz_mcp::Error::Denied(r.reason))
     }
 
+    /// The sealed copies of the images of purged captures (F122). Only hashes that no text of
+    /// the owner refers to: the core checked that in the purge, and checks again here.
+    fn drop_attachments(&self, note: ItemId, hashes: &[String]) -> chaoz_mcp::Result<()> {
+        let owner = self.owner(note)?;
+        let store = self.store_of(&owner)?;
+        let s = lock(&store);
+        for h in hashes {
+            if !s.attachment_in_use(h)? {
+                self.state.store.delete_attachment(&owner, h).map_err(other)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The image at an https address, through the guarded fetch of `fetch.rs` (F098).
     fn fetch(&self, url: &str) -> chaoz_mcp::Result<Vec<u8>> {
         let handle = tokio::runtime::Handle::current();
@@ -880,6 +954,11 @@ impl Backend for ServerBackend {
         let owner = self.owner(note)?;
         let store = self.store_of(&owner)?;
         Ok(lock(&store).versions(note)?)
+    }
+
+    /// The long token of a nyx24 endpoint calls only the tools of the service (F125).
+    fn allows(&self, tool: &str) -> bool {
+        !self.service() || NYX24_SERVICE_TOOLS.contains(&tool)
     }
 
     /// The agent says its name in initialize: one connect of the connection log, with the name.
@@ -944,14 +1023,17 @@ mod tests {
 
     #[test]
     fn an_old_database_gets_the_column_of_the_mark_tag() {
+        // A database from before F083 has neither the mark tag nor the preset (F125).
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        let old = SCHEMA.replace(",\n    mark_tag TEXT)", ")");
+        let old = SCHEMA.replace(",\n    mark_tag TEXT,\n    preset TEXT)", ")");
         assert_ne!(old, SCHEMA);
         db.execute_batch(&old).unwrap();
         migrate(&db).unwrap();
         migrate(&db).unwrap();
-        let has: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('endpoints') WHERE name = 'mark_tag'", [], |r| r.get(0)).unwrap();
-        assert_eq!(has, 1);
+        for column in ["mark_tag", "preset"] {
+            let has: i64 = db.query_row("SELECT count(*) FROM pragma_table_info('endpoints') WHERE name = ?1", [column], |r| r.get(0)).unwrap();
+            assert_eq!(has, 1, "{column}");
+        }
     }
 
     #[test]

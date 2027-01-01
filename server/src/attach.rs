@@ -142,12 +142,12 @@ pub fn keep(state: &AppState, owner: &str, bytes: &[u8]) -> std::result::Result<
 }
 
 /// After a change of notes of an owner: notes the time of each file that expires in an AI memory
-/// note, so that `expire_files` finds it (F101). An agent on a device writes the line, and the
-/// line comes with a sync.
+/// note, and of each capture in a game data note (F122), so that `expire_files` finds it (F101).
+/// An agent on a device writes the line, and the line comes with a sync.
 pub fn register_expiring(state: &AppState, owner: &str, s: &chaoz_core::Store, notes: &[ItemId]) -> Result<()> {
     for &note in notes {
         let Ok(head) = s.get(note) else { continue };
-        if !s.is_memory(note)? {
+        if !s.is_memory(note)? && !s.is_game(note)? {
             continue;
         }
         let mut refs = chaoz_core::expiring_refs(&head.text);
@@ -161,9 +161,9 @@ pub fn register_expiring(state: &AppState, owner: &str, s: &chaoz_core::Store, n
     Ok(())
 }
 
-/// Removes the files whose time passed: their lines in the AI memory notes, which sync to the
-/// devices as a change, and the sealed bytes when no other text of the owner refers to them
-/// (F101). Gives the number of files that went.
+/// Removes the files whose time passed: their lines in the AI memory notes and the captures in
+/// the game data notes, which sync to the devices as a change, and the sealed bytes when no
+/// other text of the owner refers to them (F101, F122). Gives the number of files that went.
 pub fn expire_files(state: &AppState, now_ms: u64) -> Result<usize> {
     let author = chaoz_core::Author { id: "server:expiry".into(), name: "chaoz".into(), agent: false };
     let mut gone = 0;
@@ -187,6 +187,19 @@ pub fn expire_files(state: &AppState, now_ms: u64) -> Result<usize> {
             }
         }
         state.store.forget_expiring(&owner, &note, now_ms)?;
+    }
+    Ok(gone)
+}
+
+/// After a merge into the notes of an owner: removes the sealed bytes of the images that the
+/// game data notes referred to before and no text refers to now, as after a delete of captures
+/// on a device (F122). Other notes keep their attachments until the trash is emptied.
+pub fn drop_game_refs(state: &AppState, owner: &str, s: &chaoz_core::Store, before: &std::collections::BTreeSet<String>) -> Result<usize> {
+    let mut gone = 0;
+    for h in before {
+        if !s.attachment_in_use(h)? && state.store.delete_attachment(owner, h)? {
+            gone += 1;
+        }
     }
     Ok(gone)
 }

@@ -19,6 +19,8 @@
   // next row, Backspace at the start merges the item into the row above, Tab and Shift+Tab indent
   // and outdent. In the title row, Tab is a tab.
   import OutlineCards from "./OutlineCards.svelte";
+  import GameBuildView from "./GameBuildView.svelte";
+  import { gameKind } from "./lib/gamedata.js";
   import { cardGroups, coverChange, ratingChange } from "./lib/cards.js";
   import { onMount, tick, untrack } from "svelte";
   import { createEditor, runCommand } from "./lib/editor.js";
@@ -40,7 +42,8 @@
   /// `onmode({ editing, pending, hidesDone })` runs when the mode changes.
   /// `readOnly`: a note that the user can only read. `readMode`: the read mode of the note: no
   /// edit until Edit, but a tick of a task or Watched works.
-  let { oncontext = null, attach = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly: shared = false, readMode = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
+  /// `game`: { inbox(), sizeOf(hash) } of the host for the view Game Builds (F124), or null.
+  let { game = null, oncontext = null, attach = null, model, hide = false, reading = { fontSize: 16, lineHeight: 1.4, lineWidth: 72 }, readOnly: shared = false, readMode = false, focus: takeFocus = true, onchange = () => {}, onfail = () => {}, reread = async () => {}, onopen = () => {}, onmode = () => {} } = $props();
   let reader = $state(untrack(() => readMode));
   $effect(() => {
     reader = readMode;
@@ -59,12 +62,13 @@
   // The mode, the letters typed so far, and Hide Done, for the status line of a host (the Mac app).
   $effect(() => onmode({ editing: !!editing, pending, hidesDone }));
 
-  const views = ["outline", "cards", "watch"];
+  const views = ["outline", "cards", "watch", "game"];
   const viewKey = (id) => `chaoz-outline-view:${id}`;
   function savedView(id) {
     try {
       const value = localStorage.getItem(viewKey(id));
-      return views.includes(value) ? value : "outline";
+      // A note of nyx24 opens in Game Builds (F124), unless the user chose a view.
+      return views.includes(value) ? value : gameKind(model.tags()) ? "game" : "outline";
     } catch {
       return "outline";
     }
@@ -74,7 +78,7 @@
   let cardsView = $state(null);
   let groups = $derived.by(() => {
     version;
-    return presentation === "outline" ? [] : cardGroups(model.note, presentation);
+    return presentation === "outline" || presentation === "game" ? [] : cardGroups(model.note, presentation);
   });
 
   async function selectView(value) {
@@ -82,12 +86,25 @@
     navigate(current() ?? model.note);
     presentation = value;
     try {
-      if (value === "outline") localStorage.removeItem(viewKey(model.note.id));
+      if (value === (gameKind(model.tags()) ? "game" : "outline")) localStorage.removeItem(viewKey(model.note.id));
+      else if (value === "outline") localStorage.setItem(viewKey(model.note.id), value);
       else localStorage.setItem(viewKey(model.note.id), value);
     } catch {}
     await tick();
     if (value === "outline") scroller.focus({ preventScroll: true });
+    else if (value === "game") gameView?.focus();
     else cardsView?.focus();
+  }
+
+  let gameView = $state(null);
+  /// The steps of the view Game Builds: after the steps before them, then the outline again.
+  async function gameRun(steps) {
+    if (readOnly) return;
+    await model.idle();
+    await model.edit(steps);
+    await reread();
+    rebuild();
+    onchange();
   }
 
   async function saveCover(id, file) {
@@ -1214,6 +1231,7 @@
 
   /// The command mode with the first item selected, or the title row if there are no items.
   export function focus() {
+    if (presentation === "game") return gameView?.focus();
     if (presentation !== "outline") return cardsView?.focus();
     rebuild();
     navigate(rows[1] ?? rows[0]);
@@ -1343,10 +1361,13 @@
         <option value="outline">Outline</option>
         <option value="cards">Cards</option>
         <option value="watch">Watch Tracker</option>
+        <option value="game">Game Builds</option>
       </select>
     </label>
   </div>
-  {#if presentation !== "outline"}
+  {#if presentation === "game"}
+    <GameBuildView bind:this={gameView} {model} {version} title={titleOf(model.note.text) || "Untitled"} {readOnly} run={gameRun} inbox={game?.inbox ?? null} sizeOf={game?.sizeOf ?? null} />
+  {:else if presentation !== "outline"}
     <OutlineCards bind:this={cardsView} title={titleOf(model.note.text) || "Untitled"} {groups} {readOnly} canToggle={!shared} {attach} ontoggle={(item) => toggleDone([item])} oncover={saveCover} onrate={saveRating} />
   {/if}
   <div class="outline-box" hidden={presentation !== "outline"}>

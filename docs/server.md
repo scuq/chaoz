@@ -302,7 +302,7 @@ If the endpoint is off or ended, or the administrator locked the account, a call
 The removal of an endpoint revokes its OAuth connections.
 
 The tools are `guide`, `search`, `list_notes`, `index`, `read_note`, `get_image`, `get_file`, `list_versions`, and `open_requests`.
-With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `add_image`, `add_file`, `delete_item`, `take_request`, and `finish_request`.
+With the right to change notes, also `change_text`, `add_item`, `add_items`, `move_item`, `check_item`, `add_image`, `add_file`, `add_captures`, `delete_captures`, `delete_item`, `take_request`, and `finish_request`.
 With the right to create notes, also `create_note`.
 `guide` gives the agent the rules of the format of chaoz (`mcp/src/guide.md`), and the instructions of `initialize` tell the agent to read it first (F061).
 `create_note` with `outline` and `add_items` make many items in one call from a Markdown list: one line is one item, an indent of 2 spaces or a tab is one level, and `- [ ]` and `- [x]` are tasks. One call has at most 5000 items.
@@ -324,6 +324,38 @@ The server trusts the root certificates of `webpki-roots`, built into the binary
 
 `add_file` (F101) adds a zip or tar file of at most 10 MB to an AI memory note, for agents that exchange code and snippets. The kind comes from the bytes: zip, tar, or a tar compressed with gzip, bzip2, xz or zstd; the name must have the extension of that kind. Only a note with `#ai-memory` takes a file. The tool writes the line `[name](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`, by default 5 days after the call, 1 to 30 days with `days`. `get_file` gives an attachment of a note as an embedded resource in Base64, at most 10 MB.
 The time is in the text, so a line that an agent on a device wrote comes with the sync. After each change of an AI memory note, from a sync or from an agent, the server notes each such line in the table `expiring`. Each hour it removes the lines whose time passed, as a change that syncs to the devices, and deletes the sealed attachment when no other text of the owner refers to it. A version from before the removal still has the line, but its file is gone. On a device the bytes stay in the attachment files until the core removes them: `chaoz mcp` with no server removes the line and the file at the next call of an agent.
+#### Game data of nyx24
+
+nyx24 records the replays of Diablo IV, crops the item tooltips and the skill screens, and sends them to chaoz (ADR-050).
+A note with the tag `#nyx24` (or a tag below it, such as `#nyx24/d4`) is a game data note (F121).
+The apps of the user leave it out of All Notes, Todo, Today, the tag list and search, and show it only in the view Game Builds.
+A search in Game Builds finds it. An agent sees it: `list_notes`, `index`, `search` and `read_note` include it with `game: true`.
+The backup keeps it.
+
+The inbox note (`#nyx24/inbox`) holds the captures (F122):
+
+- `add_captures` takes up to 20 captures per call, each with `text` (the JSON meta of nyx24: source replay, time, kind, `phash`) and `data` (one PNG, JPEG or WebP image in Base64, at most 2 MB), at most 24 MB per call.
+- Each capture is one item with a title line, the line `![capture](att:HASH) (expires YYYY-MM-DD HH:MM UTC)`, and the meta in a block ```` ```nyx24-capture ````. The default is 14 days, 1 to 30 with `days`.
+- Bytes that the owner has already are not stored again. A capture with a `phash` that the inbox has already stores nothing and gives the id of that item with `duplicate: true`.
+- The agent marks a parsed capture done with `check_item`. `delete_captures` with `ids`, or with `parsed: true`, deletes the captures for good: the texts become empty, the items do not show in the trash, and the server deletes each sealed attachment that no other text of the owner refers to. The history of the note records the delete with the count of the items.
+- The hourly sweep of `expiring` deletes a capture whose time passed in the same way, with no call.
+- A delete of captures on a device comes with the sync: after the merge, the server deletes the sealed bytes of each image that a game data note referred to and that no text refers to now.
+
+A version from before a delete still has the text of the capture, but its image is gone: a download gives 404. Undo AI Change and a restore of a version cannot bring the image back.
+A capture counts against the storage of the owner, as an upload does.
+
+A profile note (`#nyx24/profile`) holds one character (F123). It is an outline with the sections Character, Build goal, Equipped, Inventory, Skills, Paragon and History.
+Each game item, skill, goal or paragon board is one item: a short title line and one block ```` ```nyx24 ```` with JSON of the schema version 1 (`core/src/gamedata.rs`).
+`change_text`, `add_item` and `add_items` refuse a block that does not fit the schema, with the name of the field, such as `field affixes[0].value: not a number`.
+In `add_items`, an item can be on one line: `- Title ```nyx24 {...}````.
+A new item in Equipped with the slot of an item there moves the old item under History, with the time in the field `replaced`.
+The guide has the section Game data with the layout and the schema.
+
+The preset nyx24 (F125) makes one endpoint for the nyx24 service and the agents: `POST /v1/endpoints` with `{"preset":"nyx24"}`, or Make the nyx24 Endpoint in Settings › AI Endpoints.
+It has the name `nyx24`, the scope tag `nyx24`, the rights to change and create, the mark tag `nyx24`, and no end date.
+The service of nyx24 gets the long token of the endpoint. A call with that token can use only `add_captures`, `index` and `read_note`, and only on an inbox note: it cannot read or change a profile note.
+Claude and ChatGPT connect to the same address with OAuth and get all tools of the scope.
+
 A note out of the scope gives a tool error, as if the note does not exist.
 A note that the user can only read takes no change.
 A note that an agent creates goes into the scope of the endpoint: it gets the tag of the scope, or joins the selected notes.
@@ -395,8 +427,8 @@ The variable `CHAOZ_WEB_CLIENT=required` at the build makes a missing `web/app/d
 | `GET /v1/shares/ID` | `{"owner":NAME,"role":ROLE,"members":[{"name":NAME,"role":ROLE}...]}` for the owner and each member. `role` is `owner`, `read`, or `write` |
 | `PUT /v1/shares/ID/members/NAME` | With the JSON body `{"role":"read"}` or `{"role":"write"}`: adds the user as a member, or changes the role. Only the owner |
 | `DELETE /v1/shares/ID/members/NAME` | Removes a member. The owner removes any member, and a member removes itself |
-| `GET /v1/endpoints` | `{"endpoints":[ENDPOINT...]}`: the MCP endpoints of the user. `ENDPOINT` has the fields `id`, `name`, `url`, `scope` (`all`, `tag`, or `notes`), `tag`, `notes`, `shared`, `write`, `create`, `ends_ms`, `enabled`, `has_token`, `created_ms`, and `mark`: the tag that the server adds to each note that the agent creates or changes, or null |
-| `POST /v1/endpoints` | Makes an endpoint from the same fields and gives `ENDPOINT`. Only `name` is necessary. The default scope is `all` with no shared notes and no right to write |
+| `GET /v1/endpoints` | `{"endpoints":[ENDPOINT...]}`: the MCP endpoints of the user. `ENDPOINT` has the fields `id`, `name`, `url`, `scope` (`all`, `tag`, or `notes`), `tag`, `notes`, `shared`, `write`, `create`, `ends_ms`, `enabled`, `has_token`, `created_ms`, `mark`: the tag that the server adds to each note that the agent creates or changes, or null, and `preset`: `nyx24` or null |
+| `POST /v1/endpoints` | Makes an endpoint from the same fields and gives `ENDPOINT`. Only `name` is necessary. The default scope is `all` with no shared notes and no right to write. `preset` `nyx24` sets the name, the scope, the rights, the mark tag and the end date of the endpoint of nyx24; the other fields of the body come after it |
 | `PATCH /v1/endpoints/ID` | Changes the fields in the body and gives `ENDPOINT`. `ends_ms` 0 removes the end date, and `mark` "" removes the mark tag. A mark tag with a space is refused. The address and the token stay |
 | `DELETE /v1/endpoints/ID` | Removes the endpoint and revokes its connections |
 | `POST /v1/endpoints/ID/token` | `{"token":TEXT}`: a new long token for the endpoint. The server keeps only its hash |
@@ -439,7 +471,7 @@ The environment wins.
 | none | `CHAOZ_SERVER_MASTER_KEY` | none | The master key itself. It wins over the file |
 | `cert_names` | `CHAOZ_SERVER_CERT_NAMES` | `chaoz-server`, `localhost` | The names in the self-signed certificate |
 | `cert_file`, `key_file` | `CHAOZ_SERVER_CERT_FILE`, `CHAOZ_SERVER_KEY_FILE` | none | A certificate and a key in PEM form, in place of the self-signed one |
-| `limits.body_bytes` | `CHAOZ_SERVER_BODY_BYTES` | 33554432 | The largest request body |
+| `limits.body_bytes` | `CHAOZ_SERVER_BODY_BYTES` | 35651584 | The largest request body |
 | `limits.requests_per_minute` | `CHAOZ_SERVER_REQUESTS_PER_MINUTE` | 600 | The requests of one client address in one minute. 0 is no limit |
 | `limits.batch_bytes` | `CHAOZ_SERVER_BATCH_BYTES` | 16777216 | The largest batch of one note |
 | `limits.notes_per_account` | `CHAOZ_SERVER_NOTES_PER_ACCOUNT` | 100000 | The notes of one account |

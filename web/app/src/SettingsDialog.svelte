@@ -122,6 +122,15 @@
     }
   }
 
+  /// The preset nyx24 (F125): one endpoint for the nyx24 service and the agents, with the scope
+  /// #nyx24, change and create, and the mark nyx24. Its long token is for the service only.
+  async function nyx24() {
+    const made = await act(() => call("createEndpoint", { preset: "nyx24" }));
+    if (!made) return;
+    message = `Made ${made.name}. Connect Claude and ChatGPT to ${made.url}: they sign in with OAuth. Give the token below to the nyx24 service.`;
+    await newToken(made);
+  }
+
   async function newToken(ep) {
     const t = await act(() => call("endpointToken", ep.id));
     if (t) token = { name: ep.name, token: t };
@@ -309,6 +318,13 @@
             <button onclick={() => copy(token.token, "Copied the token.").then(() => (token = null))}>Copy and Close</button>
             <button onclick={() => (token = null)}>Close</button>
           </div>
+        </div>
+      {/if}
+
+      {#if !endpoints?.some((ep) => ep.preset === "nyx24")}
+        <div class="row preset">
+          <button onclick={nyx24}>Make the nyx24 Endpoint</button>
+          <span class="hint">For the game data of nyx24: the notes with #nyx24 only. The token uploads captures; Claude and ChatGPT connect with OAuth.</span>
         </div>
       {/if}
 

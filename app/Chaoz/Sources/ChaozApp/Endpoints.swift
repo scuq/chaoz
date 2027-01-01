@@ -59,6 +59,7 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
             button("New Token…") { [weak self] in self?.newToken() },
             button("Show Log") { [weak self] in self?.showLog() },
             button("Delete") { [weak self] in self?.deleteSelected() },
+            button("Make nyx24 Endpoint") { [weak self] in self?.makeNyx24() },
         ])
         scope.addItems(withTitles: EndpointText.scopes)
         tag.placeholderString = "tag"
@@ -223,6 +224,21 @@ final class EndpointsWindow: NSWindowController, NSTableViewDelegate, NSTableVie
                     self?.refresh()
                 case .failure(let e): self?.info.stringValue = "The server refused: \(e.localizedDescription)"
                 }
+            }
+        }
+    }
+
+    /// The preset nyx24 (F125): one endpoint for the nyx24 service and the agents. The service
+    /// gets a long token; Claude and ChatGPT sign in with OAuth at the same address.
+    private func makeNyx24() {
+        run?({ try $0.createPresetEndpoint(preset: "nyx24") }) { [weak self] r in
+            switch r {
+            case .success(let v):
+                if let e = v as? EndpointInfo {
+                    self?.info.stringValue = "Made \(e.spec.name). Connect Claude and ChatGPT to \(e.url). For the nyx24 service, select it and click New Token…"
+                }
+                self?.refresh()
+            case .failure(let e): self?.info.stringValue = "The server refused: \(e.localizedDescription)"
             }
         }
     }

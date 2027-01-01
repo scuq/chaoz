@@ -1143,6 +1143,115 @@ for (const name of names) {
       await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     }
     step("a note with the tag #ai-memory is only in the view AI Memory, not in the lists, the tags or the search");
+
+    // Game data (F121): a note with the tag #nyx24 is not in All Notes, the tags or the search;
+    // the view Game Builds shows it, and a search in Game Builds finds it.
+    {
+      const game = await page.evaluate(async () => {
+        const id = await chaoz.call("create", "Sorc build\n#nyx24/d4 #gameonly\n\n- a wombat ring");
+        await chaoz.refresh();
+        return id;
+      });
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+      await page.waitForFunction(() => chaoz.rows().length > 0);
+      assert.ok(!(await page.evaluate(() => chaoz.rows())).includes("Sorc build"));
+      const tags = await page.locator(".sidebar button").allTextContents();
+      assert.ok(!tags.some((t) => /nyx24|gameonly/.test(t)), tags.join(", "));
+      const search = page.locator(".list input[type=search]");
+      await search.fill("wombat");
+      await page.waitForFunction(() => document.querySelector(".list .none") && chaoz.count() === 0);
+      await search.fill("");
+      await page.locator(".sidebar button", { hasText: "Game Builds" }).click();
+      await page.waitForFunction(() => chaoz.rows().includes("Sorc build"));
+      await search.fill("wombat");
+      await page.waitForFunction(() => chaoz.count() === 1 && chaoz.rows().includes("Sorc build"));
+      await search.fill("");
+      await page.evaluate(async (id) => {
+        await chaoz.call("trash", id);
+        await chaoz.refresh();
+      }, game);
+      await page.waitForFunction(() => !chaoz.rows().includes("Sorc build"));
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    }
+    step("a note with the tag #nyx24 is only in the view Game Builds, not in the lists, the tags or the search; a search in Game Builds finds it");
+
+    // Game Builds (F124): a profile opens in the view with its slots, skills and inbox; a ring
+    // entered by hand moves the old one under History; compare shows the old values; the core
+    // refuses a block that does not fit; Delete all parsed empties the parsed captures.
+    {
+      await page.locator(".sidebar button", { hasText: "Game Builds" }).click();
+      const made = await page.evaluate(async () => {
+        const block = (title, data) => `${title}\n\`\`\`nyx24\n${JSON.stringify(data)}\n\`\`\``;
+        const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+        const { hash } = await chaoz.call("attach", png);
+        const capture = (n) => `Capture: item 00:0${n}\n![capture](att:${hash}) (expires 2099-01-01 00:00 UTC)\n\`\`\`nyx24-capture\n{"phash":"p${n}"}\n\`\`\``;
+        const inbox = await chaoz.call("create", "nyx24 inbox\n#nyx24/inbox");
+        await chaoz.call("outlineEdit", [["create", "last", inbox, capture(1), "done"], ["create", "last", inbox, capture(2), ""]]);
+        const id = await chaoz.call("create", "Sorc: Lyra\n#nyx24/profile");
+        await chaoz.call("outlineEdit", [
+          ["create", "last", id, "Character", ""],
+          ["create", "last", "$0", block("Lyra", { type: "character", name: "Lyra", class: "sorcerer", level: 60, world_tier: 4 }), ""],
+          ["create", "last", id, "Build goal", ""],
+          ["create", "last", id, "Equipped", ""],
+          ["create", "last", "$3", block("Band of Ember", { type: "item", slot: "ring1", name: "Band of Ember", rarity: "legendary", item_power: 925, affixes: [{ text: "Critical Strike Chance", value: 12.5, min: 8, max: 14, greater: true }] }), ""],
+          ["create", "last", id, "Skills", ""],
+          ["create", "last", "$5", block("Fireball", { type: "skill", name: "Fireball", kind: "active", rank: 5, bar: 1 }), ""],
+          ["create", "last", id, "History", ""],
+        ]);
+        await chaoz.refresh();
+        await chaoz.select(id);
+        return { id, inbox };
+      });
+      const view = page.getByRole("region", { name: "Game Builds" });
+      await view.getByText("World Tier 4").waitFor();
+      await view.getByText("Band of Ember").waitFor();
+      await view.getByRole("region", { name: "Skills" }).getByText("Fireball").waitFor();
+      const inbox = view.getByRole("region", { name: "Inbox" });
+      await inbox.getByText("2 captures", { exact: false }).waitFor();
+      // A ring by hand, with the keys: 7 selects Ring 1, n opens the form of a new item.
+      await view.focus();
+      await page.keyboard.press("7");
+      await page.keyboard.press("n");
+      const form = page.getByRole("form", { name: "Item" });
+      await form.getByLabel("Name").fill("Hand Ring");
+      await form.getByLabel("Item power").fill("5000");
+      await form.getByRole("button", { name: "Save" }).click();
+      await form.getByRole("alert").getByText("item_power", { exact: false }).waitFor();
+      await form.getByLabel("Item power").fill("910");
+      await form.locator("fieldset", { hasText: "Affix" }).first().getByRole("button", { name: "Add" }).click();
+      await form.getByLabel("Affix 1: text").fill("Critical Strike Chance");
+      await form.getByLabel("Affix 1: value").fill("10");
+      await form.getByRole("button", { name: "Save" }).click();
+      await form.waitFor({ state: "detached" });
+      await view.getByText("Hand Ring").waitFor();
+      await page.keyboard.press("7");
+      await page.keyboard.press("c");
+      const table = view.getByRole("region", { name: "Compare Ring 1" });
+      await table.getByText("Old: Band of Ember").waitFor();
+      assert.equal(await table.locator("tr", { hasText: "Critical Strike Chance" }).locator("td").nth(3).textContent(), "-2.5");
+      const rows = await page.evaluate(async (id) => JSON.parse(await chaoz.call("outline", id)), made.id);
+      const history = rows.find((r) => r[2] === "History")[0];
+      const old = rows.find((r) => r[2].startsWith("Band of Ember"));
+      assert.equal(old[1], history, "the old ring is under History");
+      assert.match(old[2], /"replaced":"\d{4}-\d\d-\d\d \d\d:\d\d UTC"/);
+      assert.ok(rows.some((r) => r[2].startsWith("Hand Ring\n```nyx24\n{") && r[2].includes('"item_power":910')));
+      // Delete all parsed: the parsed capture goes for good, not to the trash.
+      await inbox.getByRole("button", { name: "Delete all parsed" }).click();
+      await inbox.getByText("1 capture", { exact: false }).waitFor();
+      const trash = await page.evaluate(() => chaoz.call("noteIds", { filter: "trash" }));
+      const box = await page.evaluate(async (id) => JSON.parse(await chaoz.call("outline", id)), made.inbox);
+      assert.equal(box.filter((r) => r[2].trim()).length, 2, "the inbox note and one capture");
+      assert.ok(!(await page.evaluate(async (ids) => (await chaoz.call("rows", ids)).some((r) => !r.title), trash)), "no empty entry in the trash");
+      // The outline of the note stays.
+      await page.getByLabel("View", { exact: true }).selectOption("outline");
+      await page.locator(".outline .orow", { hasText: "Equipped" }).waitFor();
+      await page.evaluate(async (ids) => {
+        for (const id of ids) await chaoz.call("trash", id);
+        await chaoz.refresh();
+      }, [made.id, made.inbox]);
+      await page.locator(".sidebar button", { hasText: "All Notes" }).click();
+    }
+    step("Game Builds shows a profile with its slots, skills and inbox; a ring by hand moves the old one under History, compare shows the change, and Delete all parsed empties the inbox");
     await page.locator(".sidebar button", { hasText: "All Notes" }).click();
     step("the commands of the outline: letters of one and two keys, undo, Shift and drag selection, duplicate, tasks, hidden done items, depth, focus on a branch with its path, and g o");
 

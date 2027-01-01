@@ -15,6 +15,7 @@ mod backup;
 mod batch;
 mod chunks;
 mod error;
+pub mod gamedata;
 mod help;
 mod hlc;
 mod id;
@@ -30,7 +31,7 @@ mod wire;
 
 pub use backup::BackupSummary;
 pub use attach::{
-    ATTACHMENT_SCHEME, Attachment, AttachmentFiles, DirectoryFiles, Expired, archive_kind, archive_names, attachment_refs, expiring_line, expiring_refs,
+    ATTACHMENT_SCHEME, Attachment, AttachmentFiles, DirectoryFiles, Expired, Purged, archive_kind, archive_names, attachment_refs, expiring_line, expiring_refs,
     sniff_mime, utc_minute, valid_attachment_hash,
 };
 pub use batch::{Batch, ImportReport, Source, StateOp, TakeBack, TextOp};
@@ -39,7 +40,7 @@ pub use help::{HelpRequest, RequestState};
 pub use hlc::{Clock, MAX_AHEAD_MS, Stamp, wall_ms};
 pub use id::ItemId;
 pub use outline_text::{OutlineLine, parse_outline};
-pub use notes::{Flag, MEMORY_TAG, NoteFilter, PersonalBatch, PersonalOp, PersonalValue, Reminder};
+pub use notes::{Flag, GAME_TAG, MEMORY_TAG, NoteFilter, PersonalBatch, PersonalOp, PersonalValue, Reminder};
 pub use peer::{PeerState, ShareMark, ShareRole};
 pub use search::{Order, Search, SearchHit, SearchOptions};
 pub use version::{Author, DiffLine, NoteContent, RestoreReport, VersionInfo, VersionItem, diff_lines};

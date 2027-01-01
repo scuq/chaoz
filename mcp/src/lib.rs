@@ -21,7 +21,7 @@ mod local;
 
 pub use local::LocalBackend;
 
-use chaoz_core::{HelpRequest, ItemId, OutlineLine, Position, State, Store, TextChange, VersionInfo, parse_outline};
+use chaoz_core::{HelpRequest, ItemId, gamedata, OutlineLine, Position, State, Store, TextChange, VersionInfo, parse_outline};
 use serde_json::{Value, json};
 use std::str::FromStr;
 
@@ -40,6 +40,18 @@ pub const MAX_FILE_DAYS: u64 = 30;
 pub const IMAGE_KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// The most items that one call of `create_note` or `add_items` makes.
 pub const MAX_OUTLINE_ITEMS: usize = 5000;
+/// The captures of nyx24 (F122): at most so many per call of add_captures, bytes per capture,
+/// and bytes per call; the days until a capture expires, by default.
+pub const MAX_CAPTURES: usize = 20;
+pub const MAX_CAPTURE: usize = 2 * 1024 * 1024;
+pub const MAX_CAPTURES_BYTES: usize = 24 * 1024 * 1024;
+pub const CAPTURE_DAYS: u64 = 14;
+/// The image kinds of a capture.
+pub const CAPTURE_KINDS: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+/// The tag of the inbox note of nyx24, which holds the captures (ADR-050).
+pub const INBOX_TAG: &str = "nyx24/inbox";
+/// The fence of the meta of a capture in the text of its item.
+pub const CAPTURE_FENCE: &str = "```nyx24-capture";
 /// The most headings or top items that `index` gives for one note, and their most characters (F102).
 pub const INDEX_HEADS: usize = 30;
 pub const INDEX_HEAD_CHARS: usize = 80;
@@ -53,7 +65,7 @@ pub const MEMORY_BLOCK_CHARS: usize = 4000;
 /// The guide for agents: what chaoz is and how to write notes and outlines.
 pub const GUIDE: &str = include_str!("guide.md");
 /// The instructions of `initialize`: the short form of the guide.
-pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call index with tag ai-memory (the list at the end of these instructions gives them at connect) and read only the notes or sections that apply; write there what the next agent must know (see the guide). A new open task that you write gets @ai and shows in the AI Todo list of the user, not in Todo; for a task of the user, such as a list that the user asked for, give for: human (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. To exchange code or snippets with other agents, call add_file with a zip or tar file on an AI memory note: the file is deleted after 5 days; get_file gives it back. To find notes, call index: it gives the title, the tags and the headings of each note in one call; read_note with heading gives one section. The argument note of each tool takes the id of a note or its exact title. Read a note before you change it. Each change is a version that the user can restore.";
+pub const INSTRUCTIONS: &str = "The notes of the user in chaoz. Call the tool guide one time before your first change: it gives the rules of the format. A note is a text note in Markdown, or an outline: a note with items. The first line of the text is the title. To make an outline, call create_note with outline, or add_items: do not write the list into the text. Tags are #tag in the text. A text note with headings has the line [[_TOC_]] once, after the title and tag lines, and each heading is short: a few words, not a sentence. Before you make a note, search for it: change the note that exists, do not make a second one. Notes with the tag #ai-memory are AI memory, shared by agents of all kinds and hidden from the user's lists: at the start of a task, call index with tag ai-memory (the list at the end of these instructions gives them at connect) and read only the notes or sections that apply; write there what the next agent must know (see the guide). A new open task that you write gets @ai and shows in the AI Todo list of the user, not in Todo; for a task of the user, such as a list that the user asked for, give for: human (see the guide). A done task can have a hidden done note: a line \"done: YYYY-MM-DD HH:MM — remark\" in the item text, or under the task line of a text note, indented two spaces more; keep these lines when you change a text. To give an item or a note a picture, such as the poster of a card, call add_image with an https address or the bytes. To exchange code or snippets with other agents, call add_file with a zip or tar file on an AI memory note: the file is deleted after 5 days; get_file gives it back. Notes with the tag #nyx24 are game data of the nyx24 service (game: true): read the section Game data of the guide before you change them. To find notes, call index: it gives the title, the tags and the headings of each note in one call; read_note with heading gives one section. The argument note of each tool takes the id of a note or its exact title. Read a note before you change it. Each change is a version that the user can restore.";
 
 /// Why a tool call failed. The agent gets the text.
 #[derive(Debug)]
@@ -105,6 +117,8 @@ pub struct NoteRef {
     pub owner: Option<String>,
     /// An AI memory note: it has the tag `ai-memory` (ADR-044).
     pub memory: bool,
+    /// A game data note of nyx24: it has the tag `nyx24` (ADR-050).
+    pub game: bool,
 }
 
 /// A match of a search in the scope.
@@ -161,6 +175,12 @@ pub trait Backend {
     fn put_attachment(&self, note: ItemId, bytes: &[u8]) -> Result<String>;
     /// Removes the files that expired (F101), before a call. The server does it on its own clock.
     fn sweep(&self) {}
+    /// After a purge of captures (F122): removes the kept bytes of these attachments of the note,
+    /// which no text refers to now. The local store removed them in the purge; the server
+    /// removes its sealed copies.
+    fn drop_attachments(&self, _note: ItemId, _hashes: &[String]) -> Result<()> {
+        Ok(())
+    }
     /// The bytes at an https address, for `add_image`. A backend that cannot fetch refuses.
     fn fetch(&self, _url: &str) -> Result<Vec<u8>> {
         Err(Error::Invalid("this connection cannot fetch an address: send the image as data in Base64".into()))
@@ -179,6 +199,16 @@ pub trait Backend {
     fn audit(&self, _tool: &str, _note: Option<ItemId>) {}
     /// The name of the client from `initialize`, for example "Claude Code".
     fn hello(&self, _client: &str) {}
+    /// True if the connection may call the tool. The service token of nyx24 may call only a few
+    /// (F125); all tools by default.
+    fn allows(&self, _tool: &str) -> bool {
+        true
+    }
+}
+
+/// The tools of the connection: those of its rights that the backend allows.
+fn tools_of(backend: &dyn Backend) -> Vec<Value> {
+    tools(backend.rights()).into_iter().filter(|t| t["name"].as_str().is_some_and(|n| backend.allows(n))).collect()
 }
 
 /// The answer to one JSON-RPC message, or None for a notification.
@@ -203,11 +233,11 @@ pub fn handle(backend: &dyn Backend, msg: &Value) -> Option<Value> {
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools(backend.rights()) })),
+        "tools/list" => Ok(json!({ "tools": tools_of(backend) })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            if !tools(backend.rights()).iter().any(|t| t["name"] == name) {
+            if !tools_of(backend).iter().any(|t| t["name"] == name) {
                 Err((-32602, format!("no tool {name}")))
             } else {
                 Ok(call(backend, name, &args))
@@ -273,6 +303,10 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": note, "item": id, "url": { "type": "string", "description": "An https address of the image" }, "data": { "type": "string", "description": "The image bytes in Base64" }, "name": { "type": "string", "description": "The text of the image, if not a cover" }, "cover": { "type": "boolean", "description": "Default: true with an item, false on the note" } }), &["note"]), false),
             tool("add_file", "Adds a zip or tar file to an AI memory note (a note with #ai-memory), to give code or snippets to the next agent: data is the bytes in Base64, name the file name with its extension (.zip, .tar, .tar.gz, .tgz, .tar.bz2, .tar.xz or .tar.zst). At most 10 MB. The tool adds the line [name](att:HASH) (expires YYYY-MM-DD HH:MM UTC) at the end of the note, or of an item with item. After days (default 5, at most 30) the line and the file are deleted. get_file gives the file back.",
                  schema(json!({ "note": note, "item": id, "data": { "type": "string", "description": "The bytes of the file in Base64" }, "name": { "type": "string", "description": "The file name, such as fix.tar.gz" }, "days": { "type": "integer", "minimum": 1, "maximum": MAX_FILE_DAYS, "description": "The days until the file is deleted, default 5" } }), &["note", "data", "name"]), false),
+            tool("add_captures", "Adds captures of nyx24 to the inbox note (a note with #nyx24/inbox): up to 20 per call, each with text, the JSON meta of nyx24 (source replay, time, kind, phash), and data, one PNG, JPEG or WebP image in Base64 of at most 2 MB; at most 24 MB per call. Each capture is an item with the line ![capture](att:HASH) (expires YYYY-MM-DD HH:MM UTC) and the meta in a ```nyx24-capture block. A capture with a phash that the inbox has already stores nothing and gives the id of that item, with duplicate: true. After days (default 14, 1 to 30) the capture is deleted for good. Mark a parsed capture done with check_item, then delete it with delete_captures.",
+                 schema(json!({ "note": note, "captures": { "type": "array", "maxItems": MAX_CAPTURES, "items": { "type": "object", "properties": { "text": { "description": "The JSON meta of nyx24, as an object or a string" }, "data": { "type": "string", "description": "The image bytes in Base64" } }, "required": ["text", "data"] } }, "days": { "type": "integer", "minimum": 1, "maximum": MAX_FILE_DAYS, "description": "The days until a capture is deleted, default 14" } }), &["note", "captures"]), false),
+            tool("delete_captures", "Deletes captures of the inbox note of nyx24 for good, with no trash: the items with the ids, or with parsed: true all captures that are done. The image bytes go when no other text refers to them; the old versions keep the text, but not the image. Keep the parsed values in the profile note before you delete a capture.",
+                 schema(json!({ "note": note, "ids": { "type": "array", "items": { "type": "string" } }, "parsed": { "type": "boolean", "description": "Delete all captures that are done" } }), &["note"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": note, "item": id }), &["note", "item"]), false),
             tool("take_request", "Takes the open help request of a note, so that no other agent works on it. Gives the request and the note. Then do the work with the other tools, and call finish_request.",
@@ -364,10 +398,11 @@ fn note_title(backend: &dyn Backend, note: ItemId) -> Result<String> {
     Ok(note_head(backend, note)?.0)
 }
 
-/// The title of a note in the scope of the connection, and true if it is an AI memory note.
-fn note_head(backend: &dyn Backend, note: ItemId) -> Result<(String, bool)> {
-    let v = backend.read(note, &mut |s| Ok(json!([title(&s.get(note)?.text), s.is_memory(note)?])))?;
-    Ok((v[0].as_str().unwrap_or_default().to_string(), v[1].as_bool().unwrap_or(false)))
+/// The title of a note in the scope of the connection, true if it is an AI memory note, and
+/// true if it is a game data note.
+fn note_head(backend: &dyn Backend, note: ItemId) -> Result<(String, bool, bool)> {
+    let v = backend.read(note, &mut |s| Ok(json!([title(&s.get(note)?.text), s.is_memory(note)?, s.is_game(note)?])))?;
+    Ok((v[0].as_str().unwrap_or_default().to_string(), v[1].as_bool().unwrap_or(false), v[2].as_bool().unwrap_or(false)))
 }
 
 /// The notes of the connection with the same title as `text` (the tags, the case and the spaces
@@ -515,6 +550,7 @@ fn section_json(s: &Store, note: ItemId, want: &str) -> Result<Value> {
         "section": part.trim_end(),
         "changed_ms": top.changed_ms,
         "memory": s.is_memory(note)?,
+        "game": s.is_game(note)?,
     }))
 }
 
@@ -541,6 +577,7 @@ fn item_part_json(s: &Store, note: ItemId, item: ItemId) -> Result<Value> {
         "items": items,
         "changed_ms": top.changed_ms,
         "memory": s.is_memory(note)?,
+        "game": s.is_game(note)?,
     }))
 }
 
@@ -664,6 +701,7 @@ pub fn note_json(s: &Store, note: ItemId) -> Result<Value> {
         "items": items,
         "attachments": attachments,
         "memory": s.is_memory(note)?,
+        "game": s.is_game(note)?,
     }))
 }
 
@@ -711,9 +749,10 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 heads.entry(h.note).or_insert_with(|| note_head(backend, h.note).unwrap_or_default());
             }
             Ok(json!({ "hits": hits.iter().map(|h| {
-                let (t, memory) = &heads[&h.note];
+                let (t, memory, game) = &heads[&h.note];
                 let mut v = json!({ "note": h.note.to_string(), "title": t, "item": h.item.to_string(), "snippet": h.snippet });
                 if *memory { v["memory"] = json!(true); }
+                if *game { v["game"] = json!(true); }
                 v
             }).collect::<Vec<_>>() }))
         }
@@ -724,6 +763,7 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 let mut v = json!({ "id": n.id.to_string(), "title": n.title, "changed_ms": n.changed_ms });
                 if let Some(o) = &n.owner { v["owner"] = json!(o); }
                 if n.memory { v["memory"] = json!(true); }
+                if n.game { v["game"] = json!(true); }
                 v
             }).collect::<Vec<_>>() }))
         }
@@ -740,6 +780,9 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 }
                 if n.memory {
                     v["memory"] = json!(true);
+                }
+                if n.game {
+                    v["game"] = json!(true);
                 }
                 size += v.to_string().len();
                 if size > INDEX_CHARS && !out.is_empty() {
@@ -926,6 +969,54 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                            "expires": format!("{} UTC", chaoz_core::utc_minute(expires)), "expires_ms": expires }))
             })
         }
+        "add_captures" => {
+            if !rights.write {
+                return Err(Error::Denied("the connection cannot write".into()));
+            }
+            let note = need_id(args, "note")?;
+            add_captures(backend, note, args)
+        }
+        "delete_captures" => {
+            if !rights.write {
+                return Err(Error::Denied("the connection cannot write".into()));
+            }
+            let note = need_id(args, "note")?;
+            let ids: Vec<ItemId> = match args.get("ids") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|v| v.as_str().and_then(|t| ItemId::from_str(t).ok()).ok_or_else(|| Error::Invalid("ids holds an id that is not valid".into())))
+                    .collect::<Result<_>>()?,
+                Some(_) => return Err(Error::Invalid("ids is a list of item ids".into())),
+            };
+            let parsed = args.get("parsed").and_then(Value::as_bool).unwrap_or(false);
+            if ids.is_empty() && !parsed {
+                return Err(Error::Invalid("give ids, or parsed: true".into()));
+            }
+            let r = backend.change(note, "delete_captures", &mut |s| {
+                inbox(s, note)?;
+                let mut items = Vec::new();
+                for &id in &ids {
+                    if id == note {
+                        return Err(Error::Invalid("delete_captures does not delete the inbox note itself".into()));
+                    }
+                    in_note(s, note, id)?;
+                    items.push(id);
+                }
+                if parsed {
+                    for (id, parent, _, st) in s.subtree(note)? {
+                        if parent == note && st == State::Done && !items.contains(&id) {
+                            items.push(id);
+                        }
+                    }
+                }
+                let p = s.purge_items(&items)?;
+                Ok(json!({ "deleted": p.items.len(), "gone": p.gone }))
+            })?;
+            let gone: Vec<String> = r["gone"].as_array().map(|a| a.iter().filter_map(|h| h.as_str().map(String::from)).collect()).unwrap_or_default();
+            backend.drop_attachments(note, &gone)?;
+            Ok(json!({ "deleted": r["deleted"], "images_deleted": gone.len() }))
+        }
         "list_versions" => {
             let note = need_id(args, "note")?;
             let v = backend.versions(note)?;
@@ -942,6 +1033,17 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
             };
             let text = &tidy_text(arg_text(args, "text")?)?;
             let text = &if ai { chaoz_core::markdown::mark_ai_tasks(text, "") } else { text.clone() };
+            // A new profile note of nyx24 (F123): its blocks fit the schema too.
+            let lines = if chaoz_core::markdown::tags(text).iter().any(|t| t.eq_ignore_ascii_case(gamedata::PROFILE_TAG) || t.to_ascii_lowercase().starts_with("nyx24/profile/")) {
+                let mut lines = lines;
+                for l in &mut lines {
+                    l.text = gamedata::expand_inline(&l.text);
+                    gamedata::check_text(&l.text).map_err(Error::Invalid)?;
+                }
+                lines
+            } else {
+                lines
+            };
             if !args.get("new").and_then(Value::as_bool).unwrap_or(false)
                 && let Some((id, t)) = same_title(backend, text)
             {
@@ -962,16 +1064,167 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
     }
 }
 
+/// The note is an inbox note of nyx24: it has the tag #nyx24/inbox (F122).
+fn inbox(s: &Store, note: ItemId) -> Result<()> {
+    if s.note_of(note)? != Some(note) || !s.note_has_tag(note, INBOX_TAG)? {
+        return Err(Error::Invalid(format!("captures go only to an inbox note of nyx24: a note with the tag #{INBOX_TAG}")));
+    }
+    Ok(())
+}
+
+/// The meta of a capture in the text of its item: the JSON of its ```nyx24-capture block.
+pub fn capture_meta(text: &str) -> Option<Value> {
+    let start = text.find(CAPTURE_FENCE)? + CAPTURE_FENCE.len();
+    let rest = &text[start..];
+    let end = rest.find("\n```")?;
+    serde_json::from_str(rest[..end].trim()).ok()
+}
+
+/// The pHash of the meta of a capture, in lowercase.
+fn meta_phash(meta: &Value) -> Option<String> {
+    meta.get("phash").or_else(|| meta.get("pHash")).and_then(Value::as_str).map(|p| p.trim().to_ascii_lowercase()).filter(|p| !p.is_empty())
+}
+
+/// The text of the item of a capture: a title, the line of the image that expires, and the meta.
+fn capture_text(meta: &Value, hash: &str, expires_ms: u64) -> String {
+    let field = |k: &str| meta.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let head = match (field("kind"), field("time")) {
+        (Some(k), Some(t)) => format!("Capture: {k} {t}"),
+        (Some(k), None) => format!("Capture: {k}"),
+        (None, Some(t)) => format!("Capture {t}"),
+        (None, None) => "Capture".to_string(),
+    };
+    let head: String = head.chars().filter(|c| !c.is_control()).take(120).collect();
+    let line = chaoz_core::expiring_line("capture", hash, expires_ms);
+    format!("{head}\n!{line}\n{CAPTURE_FENCE}\n{}\n```", serde_json::to_string(meta).unwrap_or_default())
+}
+
+/// `add_captures` (F122): checks all captures first, keeps the bytes of the new ones, then adds
+/// their items in one change.
+fn add_captures(backend: &dyn Backend, note: ItemId, args: &Value) -> Result<Value> {
+    let list = args.get("captures").and_then(Value::as_array).ok_or_else(|| Error::Invalid("captures is necessary: a list of { text, data }".into()))?;
+    if list.is_empty() || list.len() > MAX_CAPTURES {
+        return Err(Error::Invalid(format!("captures has 1 to {MAX_CAPTURES} captures")));
+    }
+    let days = match args.get("days") {
+        None | Some(Value::Null) => CAPTURE_DAYS,
+        Some(d) => d.as_u64().filter(|d| (1..=MAX_FILE_DAYS).contains(d)).ok_or_else(|| Error::Invalid(format!("days is a number from 1 to {MAX_FILE_DAYS}")))?,
+    };
+    let mut caps = Vec::new();
+    let mut total = 0;
+    for (i, c) in list.iter().enumerate() {
+        let meta = match c.get("text") {
+            Some(Value::Object(m)) => Value::Object(m.clone()),
+            Some(Value::String(t)) => match serde_json::from_str::<Value>(t) {
+                Ok(v @ Value::Object(_)) => v,
+                _ => return Err(Error::Invalid(format!("capture {i}: text is not a JSON object"))),
+            },
+            _ => return Err(Error::Invalid(format!("capture {i}: text is necessary, the JSON meta of nyx24"))),
+        };
+        let data = c.get("data").and_then(Value::as_str).ok_or_else(|| Error::Invalid(format!("capture {i}: data is necessary")))?;
+        let bytes = unbase64(data).ok_or_else(|| Error::Invalid(format!("capture {i}: data is not Base64")))?;
+        if bytes.len() > MAX_CAPTURE {
+            return Err(Error::Invalid(format!("capture {i}: the image has more than {MAX_CAPTURE} bytes")));
+        }
+        total += bytes.len();
+        if total > MAX_CAPTURES_BYTES {
+            return Err(Error::Invalid(format!("the captures of one call have at most {MAX_CAPTURES_BYTES} bytes")));
+        }
+        let mime = chaoz_core::sniff_mime(&bytes);
+        if !CAPTURE_KINDS.contains(&mime) {
+            return Err(Error::Invalid(format!("capture {i}: not a PNG, JPEG or WebP image ({mime})")));
+        }
+        caps.push((meta, bytes));
+    }
+    // The pHashes of the inbox, to store a frame only once.
+    let known = backend.read(note, &mut |s| {
+        inbox(s, note)?;
+        let mut m = serde_json::Map::new();
+        for (id, parent, text, _) in s.subtree(note)? {
+            if parent == note
+                && let Some(p) = capture_meta(&text).as_ref().and_then(meta_phash)
+            {
+                m.entry(p).or_insert(json!(id.to_string()));
+            }
+        }
+        Ok(Value::Object(m))
+    })?;
+    let expires = now_ms() + days * 24 * 3600 * 1000;
+    let mut answers: Vec<Value> = vec![Value::Null; caps.len()];
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut new: Vec<(usize, String)> = Vec::new();
+    let mut again: Vec<(usize, usize)> = Vec::new();
+    for (i, (meta, bytes)) in caps.iter().enumerate() {
+        let phash = meta_phash(meta);
+        if let Some(p) = &phash {
+            if let Some(id) = known.get(p) {
+                answers[i] = json!({ "id": id, "duplicate": true });
+                continue;
+            }
+            if let Some(&j) = seen.get(p) {
+                again.push((i, j));
+                continue;
+            }
+            seen.insert(p.clone(), i);
+        }
+        let hash = backend.put_attachment(note, bytes)?;
+        new.push((i, capture_text(meta, &hash, expires)));
+        answers[i] = json!({ "hash": hash });
+    }
+    if !new.is_empty() {
+        let made = backend.change(note, "add_captures", &mut |s| {
+            inbox(s, note)?;
+            let mut ids = Vec::new();
+            for (_, text) in &new {
+                ids.push(s.create(Position::LastIn(note), text)?.to_string());
+            }
+            Ok(json!(ids))
+        })?;
+        for ((i, _), id) in new.iter().zip(made.as_array().into_iter().flatten()) {
+            answers[*i]["id"] = id.clone();
+            answers[*i]["duplicate"] = json!(false);
+        }
+    }
+    for (i, j) in again {
+        answers[i] = json!({ "id": answers[j]["id"], "duplicate": true });
+    }
+    let added = new.len();
+    Ok(json!({ "captures": answers, "added": added, "duplicates": caps.len() - added,
+               "expires": format!("{} UTC", chaoz_core::utc_minute(expires)), "expires_ms": expires }))
+}
+
 fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value> {
     if s.note_of(note)? != Some(note) {
         return Err(Error::Invalid("the note is not a note in the list, for example it is in the trash".into()));
     }
+    // A profile note of nyx24 (F123): each block ```nyx24 must fit the schema, and a new item of
+    // a slot moves the old one under History.
+    let profile = s.is_profile(note)?;
+    let game = |text: String| -> Result<String> {
+        if !profile {
+            return Ok(text);
+        }
+        let text = gamedata::expand_inline(&text);
+        gamedata::check_text(&text).map_err(Error::Invalid)?;
+        Ok(text)
+    };
+    let mut v = change_tool(s, note, tool, args, &game)?;
+    if profile && matches!(tool, "change_text" | "add_item" | "add_items" | "move_item") {
+        let moved = s.settle_slots(note, &format!("{} UTC", chaoz_core::utc_minute(now_ms())))?;
+        if !moved.is_empty() {
+            v["moved_to_history"] = json!(moved.iter().map(ItemId::to_string).collect::<Vec<_>>());
+        }
+    }
+    Ok(v)
+}
+
+fn change_tool(s: &mut Store, note: ItemId, tool: &str, args: &Value, game: &dyn Fn(String) -> Result<String>) -> Result<Value> {
     match tool {
         "change_text" => {
             let item = arg_id(args, "item")?.unwrap_or(note);
             in_note(s, note, item)?;
             let text = arg_text(args, "text")?;
-            let text = if item == note { tidy_text(text)? } else { text.to_string() };
+            let text = game(if item == note { tidy_text(text)? } else { text.to_string() })?;
             // The new open task lines of the agent get @ai; the lines that were there stay.
             let text = if for_ai(args)? { chaoz_core::markdown::mark_ai_tasks(&text, &s.get(item)?.text) } else { text };
             s.save_text(item, TextChange::Replace(&text))?;
@@ -984,8 +1237,8 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
             };
             let task = args.get("task").and_then(Value::as_bool) == Some(true);
             let ai = for_ai(args)?;
-            let text = arg_text(args, "text")?;
-            let text = if task && ai { ai_text(text) } else { text.to_string() };
+            let text = game(arg_text(args, "text")?.to_string())?;
+            let text = if task && ai { ai_text(&text) } else { text };
             let id = s.create(pos, &text)?;
             if task {
                 s.set_state(id, State::Open)?;
@@ -993,7 +1246,10 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
             Ok(json!({ "id": id.to_string() }))
         }
         "add_items" => {
-            let lines = ai_lines(outline_lines(arg_text(args, "outline")?)?, for_ai(args)?);
+            let mut lines = ai_lines(outline_lines(arg_text(args, "outline")?)?, for_ai(args)?);
+            for l in &mut lines {
+                l.text = game(std::mem::take(&mut l.text))?;
+            }
             if lines.is_empty() {
                 return Err(Error::Invalid("the outline has no lines".into()));
             }

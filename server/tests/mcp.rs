@@ -466,3 +466,174 @@ async fn files_on_ai_memory_expire_on_the_server() -> AnyResult<()> {
     server.stop().await;
     Ok(())
 }
+
+/// A PNG-like capture of `size` bytes that differs by `n`.
+fn capture_png(n: u32, size: usize) -> Vec<u8> {
+    let mut b = vec![0u8; size];
+    b[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    b[8..12].copy_from_slice(&n.to_le_bytes());
+    for (i, x) in b.iter_mut().enumerate().skip(12) {
+        *x = (i as u32).wrapping_mul(2_654_435_761).wrapping_add(n).to_le_bytes()[1];
+    }
+    b
+}
+
+/// F122: nyx24 uploads 50 captures in 3 calls; the same frame again stores nothing; a delete of
+/// the parsed captures and the expiry of the others leave no sealed bytes; a capture outside the
+/// inbox is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn captures_upload_in_batches_and_go_for_good() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server")).await;
+    let alice = account(&server, "alice");
+    let laptop = connect(&server, &alice, "Laptop", oauth::SCOPE_ACCOUNT);
+    let h2 = http(&server, false);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    let day = 24 * 3600 * 1000;
+
+    let mut a = Store::open(dir.path().join("a.db"))?;
+    let inbox = a.create(Position::LastIn(ItemId::ROOT), "nyx24 inbox\n#nyx24/inbox")?;
+    let plain = a.create(Position::LastIn(ItemId::ROOT), "Plain")?;
+    send(&h2, &server, &laptop, &mut a).await;
+    let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "name": "nyx24", "write": true })).send().await?;
+    let id = res.json::<Value>().await?["id"].as_str().unwrap().to_string();
+    let res = h2.post(url(&server, &format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop).send().await?;
+    let token = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    let path = format!("/mcp/{id}");
+
+    let cap = |n: u32| json!({ "text": { "source": "replay-1.mp4", "time": format!("00:{n:02}"), "kind": "item", "phash": format!("{n:016x}") }, "data": chaoz_mcp::base64(&capture_png(n, 200 * 1024)) });
+    let mut ids = Vec::new();
+    let mut hashes = Vec::new();
+    for range in [0..20, 20..40, 40..50] {
+        let caps: Vec<Value> = range.map(cap).collect();
+        let (status, _, out, _) = post(&h2, &server, &path, &token, &call("add_captures", json!({ "note": inbox.to_string(), "captures": caps }))).await;
+        assert_eq!((status, out["result"]["isError"].as_bool()), (200, Some(false)), "{out}");
+        for c in out["result"]["structuredContent"]["captures"].as_array().unwrap() {
+            assert_eq!(c["duplicate"], false, "{c}");
+            ids.push(c["id"].as_str().unwrap().to_string());
+            hashes.push(c["hash"].as_str().unwrap().to_string());
+        }
+    }
+    assert_eq!(ids.len(), 50);
+    assert!(hashes.iter().all(|h| server.state.store.attachment(&alice, h).unwrap().is_some()));
+    let bytes = server.state.store.attachment_bytes(&alice)?;
+    // The same frame again: no item and no bytes; the id of the first.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_captures", json!({ "note": inbox.to_string(), "captures": [cap(3)] }))).await;
+    let again = &out["result"]["structuredContent"];
+    assert_eq!((again["added"].as_u64(), again["captures"][0]["duplicate"].as_bool(), again["captures"][0]["id"].as_str()), (Some(0), Some(true), Some(ids[3].as_str())), "{out}");
+    assert_eq!(server.state.store.attachment_bytes(&alice)?, bytes);
+    // Not in a note with no #nyx24/inbox, and not an image of another kind.
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_captures", json!({ "note": plain.to_string(), "captures": [cap(60)] }))).await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+    let gif = json!({ "text": { "phash": "ff" }, "data": chaoz_mcp::base64(b"GIF89a-------") });
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("add_captures", json!({ "note": inbox.to_string(), "captures": [gif] }))).await;
+    assert_eq!(out["result"]["isError"], true, "{out}");
+
+    // The agent parses 5 captures and deletes them: no sealed bytes, a download gives 404, and
+    // the history has the delete.
+    for c in &ids[..5] {
+        let (_, _, out, _) = post(&h2, &server, &path, &token, &call("check_item", json!({ "note": inbox.to_string(), "item": c, "done": true }))).await;
+        assert_eq!(out["result"]["isError"], false, "{out}");
+    }
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("delete_captures", json!({ "note": inbox.to_string(), "parsed": true }))).await;
+    let del = &out["result"]["structuredContent"];
+    assert_eq!((del["deleted"].as_u64(), del["images_deleted"].as_u64()), (Some(5), Some(5)), "{out}");
+    for h in &hashes[..5] {
+        assert!(server.state.store.attachment(&alice, h)?.is_none());
+        let res = h2.get(url(&server, &format!("/v1/sync/attachments/{h}?note={inbox}&length=1000"))).bearer_auth(&laptop).send().await?;
+        assert_eq!(res.status(), 404);
+        let (_, _, out, _) = post(&h2, &server, &path, &token, &call("get_image", json!({ "note": inbox.to_string(), "hash": h }))).await;
+        assert_eq!(out["result"]["isError"], true, "{out}");
+    }
+    assert!(server.state.store.attachment_bytes(&alice)? < bytes);
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": inbox.to_string() }))).await;
+    let items = out["result"]["structuredContent"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 45, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("list_versions", json!({ "note": inbox.to_string() }))).await;
+    assert!(out["result"]["structuredContent"]["versions"].as_array().unwrap().iter().any(|v| v["summary"].as_str().unwrap_or("").contains("5 items removed")), "{out}");
+    // The trash of the user does not show the purged captures.
+    let store = server.state.stores.get(&alice)?;
+    assert!(chaoz_server::sync::lock(&store).notes(&chaoz_core::NoteFilter::Trash, 100)?.is_empty());
+    drop(store);
+
+    // The others expire after 14 days, with no call.
+    let state = server.state.clone();
+    assert_eq!(tokio::task::spawn_blocking(move || chaoz_server::attach::expire_files(&state, now + day)).await??, 0);
+    let state = server.state.clone();
+    assert_eq!(tokio::task::spawn_blocking(move || chaoz_server::attach::expire_files(&state, now + 15 * day)).await??, 45);
+    assert!(hashes.iter().all(|h| server.state.store.attachment(&alice, h).unwrap().is_none()));
+    let (_, _, out, _) = post(&h2, &server, &path, &token, &call("read_note", json!({ "note": inbox.to_string() }))).await;
+    assert!(out["result"]["structuredContent"]["items"].as_array().unwrap().is_empty(), "{out}");
+    server.stop().await;
+    Ok(())
+}
+
+/// F125: the preset nyx24 makes an endpoint that sees only the #nyx24 notes. Its long token
+/// uploads captures and reads the inbox, and cannot read or change a profile note. An agent
+/// that connects with OAuth to the same endpoint gets all tools of the scope.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope() -> AnyResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = start(&dir.path().join("server")).await;
+    let alice = account(&server, "alice");
+    let laptop = connect(&server, &alice, "Laptop", oauth::SCOPE_ACCOUNT);
+    let h2 = http(&server, false);
+    let mut a = Store::open(dir.path().join("a.db"))?;
+    let inbox = a.create(Position::LastIn(ItemId::ROOT), "nyx24 inbox\n#nyx24/inbox")?;
+    let profile = a.create(Position::LastIn(ItemId::ROOT), "Sorc: Lyra\n#nyx24/profile")?;
+    a.create(Position::LastIn(profile), "Equipped")?;
+    let diary = a.create(Position::LastIn(ItemId::ROOT), "Diary\n\nsecret")?;
+    send(&h2, &server, &laptop, &mut a).await;
+
+    let res = h2.post(url(&server, "/v1/endpoints")).bearer_auth(&laptop).json(&json!({ "preset": "nyx24" })).send().await?;
+    let ep: Value = res.json().await?;
+    assert_eq!(
+        (ep["name"].as_str(), ep["scope"].as_str(), ep["tag"].as_str(), ep["write"].as_bool(), ep["create"].as_bool(), ep["mark"].as_str(), ep["preset"].as_str(), ep["ends_ms"].is_null()),
+        (Some("nyx24"), Some("tag"), Some("nyx24"), Some(true), Some(true), Some("nyx24"), Some("nyx24"), true),
+        "{ep}"
+    );
+    let id = ep["id"].as_str().unwrap().to_string();
+    let path = format!("/mcp/{id}");
+    let res = h2.post(url(&server, &format!("/v1/endpoints/{id}/token"))).bearer_auth(&laptop).send().await?;
+    let service = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
+    assert!(service.starts_with("chaoz_mcp_"));
+
+    // The service: three tools, the inbox only.
+    let (_, _, list, _) = post(&h2, &server, &path, &service, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
+    let mut names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["add_captures", "index", "read_note"], "{list}");
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[7u8; 64][..]].concat();
+    let caps = json!([{ "text": { "phash": "aa", "kind": "item" }, "data": chaoz_mcp::base64(&png) }]);
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": inbox.to_string(), "captures": caps }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let capture = out["result"]["structuredContent"]["captures"][0]["id"].as_str().unwrap().to_string();
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("index", json!({}))).await;
+    let titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["nyx24 inbox"], "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": inbox.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["items"][0]["id"], capture.as_str(), "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": profile.to_string() }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service cannot read a profile: {out}");
+    for (tool, args) in [("change_text", json!({ "note": profile.to_string(), "text": "x #nyx24/profile" })), ("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true })), ("search", json!({ "query": "Lyra" }))] {
+        let (_, _, out, _) = post(&h2, &server, &path, &service, &call(tool, args)).await;
+        assert!(out.get("error").is_some() || out["result"]["isError"] == true, "{tool}: {out}");
+    }
+
+    // An agent with OAuth: all tools, the #nyx24 notes, not the diary.
+    let agent = connect(&server, &alice, "Claude", &format!("mcp:{id}"));
+    let (_, _, list, _) = post(&h2, &server, &path, &agent, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
+    assert!(list["result"]["tools"].as_array().unwrap().len() > 10, "{list}");
+    let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("list_notes", json!({}))).await;
+    let mut titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    titles.sort();
+    assert_eq!(titles, ["Sorc: Lyra", "nyx24 inbox"], "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("read_note", json!({ "note": diary.to_string() }))).await;
+    assert_eq!(out["result"]["isError"], true);
+    let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("read_note", json!({ "note": profile.to_string() }))).await;
+    assert_eq!(out["result"]["structuredContent"]["game"], true, "{out}");
+    server.stop().await;
+    Ok(())
+}

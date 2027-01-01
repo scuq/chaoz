@@ -463,7 +463,7 @@ A crate with a member in Direct is a dependency of that member, and each other c
 | `serde_columnar_derive` | 0.3.7 | server, client |  | MIT OR Apache-2.0 |
 | `serde_core` | 1.0.229 | server, client |  | MIT OR Apache-2.0 |
 | `serde_derive` | 1.0.229 | server, client |  | MIT OR Apache-2.0 |
-| `serde_json` | 1.0.154 | server, client | cli, ffi, mcp, server, sync | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.154 | server, client | cli, core, ffi, mcp, server, sync | MIT OR Apache-2.0 |
 | `serde_path_to_error` | 0.1.20 | server |  | MIT OR Apache-2.0 |
 | `serde_spanned` | 1.1.3 | server, client |  | MIT OR Apache-2.0 |
 | `serde_urlencoded` | 0.7.1 | server |  | MIT/Apache-2.0 |

@@ -13,6 +13,19 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
+## Unreleased
+
+### Added
+- A new view, Game Builds, shows the game data notes of nyx24. These are notes with the tag #nyx24 or a tag below it, such as #nyx24/d4. They stay out of All Notes, Todo, Today, the tag list, and search. A search in Game Builds finds them, and agents get them over MCP.
+- nyx24 can upload the screenshots of a game session to its inbox note (a note with #nyx24/inbox), up to 20 in one call. A frame that the inbox has already is not stored again.
+- When an agent has read a screenshot of nyx24, it can delete it for good. The screenshot does not go to the trash, and its image leaves the server. A screenshot that nobody reads goes after 14 days.
+- Agents can keep a character of nyx24 in a profile note: the items, the skills, the paragon boards, and the build goal. chaoz refuses a value that does not fit and names it, and a new item in a slot keeps the old one under History.
+- A profile of nyx24 opens in Game Builds. It shows the character, the build goal, the equipped slots, the skills, the paragon boards, and the inbox of screenshots. You can compare an item with the one before it, enter an item or a build goal by hand, and delete the screenshots that an agent has read.
+- In Settings › AI Endpoints, one button makes the endpoint for nyx24. Its token can only upload screenshots and read the inbox. Claude and ChatGPT sign in to the same address and get all tools for your game notes.
+
+### Changed
+- One request to the server can now have 34 MB, not 32 MB, so that one upload of nyx24 fits.
+
 ## app 0.1.23, server 0.3.24, core 0.3.16 — 30 December 2026 — The iOS app, card ratings on the Mac, and true change times after a sync
 
 ### Added

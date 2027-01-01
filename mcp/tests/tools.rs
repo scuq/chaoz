@@ -236,6 +236,72 @@ fn an_agent_finds_the_ai_memory_of_other_agents() {
     assert_eq!(again["isError"], true, "{again}");
 }
 
+/// F121: an agent gets a game data note from list_notes, index, search and read_note with
+/// game: true; the user's list does not have it.
+#[test]
+fn an_agent_finds_the_game_data_notes() {
+    let (_dir, store, _note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let made = tool(&b, "create_note", json!({ "text": "Sorc level 60\n#nyx24/profile\n\nwand of ember" }));
+    assert_eq!(made["isError"], false, "{made}");
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    assert!(store.lock().unwrap().notes(&chaoz_core::NoteFilter::All, 50).unwrap().iter().all(|n| n.to_string() != id));
+
+    let list = tool(&b, "list_notes", json!({ "tag": "nyx24" }));
+    let notes = list["structuredContent"]["notes"].as_array().unwrap();
+    assert_eq!((notes.len(), notes[0]["id"].as_str(), notes[0]["game"].as_bool()), (1, Some(id.as_str()), Some(true)), "{list}");
+    assert!(notes[0].get("memory").is_none());
+    let index = tool(&b, "index", json!({ "tag": "nyx24" }));
+    assert_eq!(index["structuredContent"]["notes"][0]["game"], true, "{index}");
+    let hits = tool(&b, "search", json!({ "query": "ember" }));
+    assert_eq!(hits["structuredContent"]["hits"][0]["note"], id.as_str(), "{hits}");
+    assert_eq!(hits["structuredContent"]["hits"][0]["game"], true);
+    assert_eq!(tool(&b, "read_note", json!({ "note": id }))["structuredContent"]["game"], true);
+}
+
+/// F123: an agent keeps a character in a profile note: a ring with a greater affix in
+/// Equipped, a second ring of the same slot moves the first under History, and an invalid block
+/// is refused with the name of the field.
+#[test]
+fn an_agent_keeps_the_items_of_a_character_in_a_profile() {
+    let (_dir, store, _note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let outline = "- Character\n- Build goal\n- Equipped\n- Inventory\n- Skills\n- Paragon\n- History";
+    let made = tool(&b, "create_note", json!({ "text": "Sorc: Lyra\n#nyx24/profile", "outline": outline }));
+    assert_eq!(made["isError"], false, "{made}");
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    let read = |b: &LocalBackend| tool(b, "read_note", json!({ "note": id }))["structuredContent"]["items"].as_array().unwrap().clone();
+    let section = |items: &[Value], name: &str| items.iter().find(|i| i["text"] == name).unwrap()["id"].as_str().unwrap().to_string();
+    let items = read(&b);
+    let equipped = section(&items, "Equipped");
+    let history = section(&items, "History");
+
+    let ring = |name: &str, value: f64| format!("{name}\n```nyx24\n{}\n```", json!({ "v": 1, "type": "item", "slot": "ring1", "name": name, "rarity": "legendary", "item_power": 925,
+        "affixes": [{ "text": "+X% Critical Strike Chance", "value": value, "min": 8, "max": 14, "greater": true }], "aspect": { "name": "Aspect of Control" } }));
+    let first = tool(&b, "add_item", json!({ "note": id, "parent": equipped, "text": ring("Band of Ember", 12.5) }));
+    assert_eq!(first["isError"], false, "{first}");
+    let first_id = first["structuredContent"]["id"].as_str().unwrap().to_string();
+    // The one-line form of add_items.
+    let line = format!("- Ring of Frost ```nyx24 {}```", json!({ "type": "item", "slot": "ring1", "name": "Ring of Frost", "rarity": "rare", "affixes": [{ "text": "+X% Critical Strike Chance", "value": 9 }] }));
+    let second = tool(&b, "add_items", json!({ "note": id, "parent": equipped, "outline": line }));
+    assert_eq!(second["isError"], false, "{second}");
+    assert_eq!(second["structuredContent"]["moved_to_history"][0], first_id.as_str(), "{second}");
+
+    let items = read(&b);
+    let old = items.iter().find(|i| i["id"] == first_id.as_str()).unwrap();
+    assert_eq!(old["parent"], history.as_str());
+    let block = chaoz_core::gamedata::block(old["text"].as_str().unwrap()).unwrap();
+    assert_eq!((block["affixes"][0]["value"].as_f64(), block["affixes"][0]["greater"].as_bool()), (Some(12.5), Some(true)));
+    assert!(block["replaced"].as_str().unwrap().ends_with("UTC"));
+    let now: Vec<&Value> = items.iter().filter(|i| i["parent"] == equipped.as_str()).collect();
+    assert_eq!(now.len(), 1);
+    assert!(now[0]["text"].as_str().unwrap().starts_with("Ring of Frost\n```nyx24\n{"), "{}", now[0]["text"]);
+
+    let bad = tool(&b, "add_item", json!({ "note": id, "parent": equipped, "text": "Bad\n```nyx24\n{\"type\":\"item\",\"slot\":\"ring2\",\"name\":\"x\",\"rarity\":\"rare\",\"affixes\":[{\"text\":\"a\",\"value\":\"much\"}]}\n```" }));
+    assert_eq!(bad["isError"], true, "{bad}");
+    assert!(bad["content"][0]["text"].as_str().unwrap().contains("field affixes[0].value: not a number"), "{bad}");
+}
+
 /// F093: a text of an agent keeps one table of contents, gets one if it has a heading, and is
 /// refused if it holds the note twice.
 #[test]

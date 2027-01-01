@@ -225,6 +225,44 @@ fn an_ai_memory_note_is_only_in_its_view() {
     assert_eq!(s.notes(&Trash, 10).unwrap(), [outline]);
 }
 
+/// F121: a note with the tag #nyx24 is only in the view Game Builds, in Archived when it is
+/// archived, and in a list of a caller that asks for it. Its tags are not in the tag list.
+#[test]
+fn a_game_data_note_is_only_in_game_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let plain = s.create(LastIn(ItemId::ROOT), "Plan #work\n- [ ] call").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let game = s.create(LastIn(ItemId::ROOT), "Sorc #nyx24/d4 #work\n- [ ] farm").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    // The tag in an item of an outline counts too; a tag that only starts with nyx24 does not.
+    let inbox = s.create(LastIn(ItemId::ROOT), "Inbox").unwrap();
+    s.create(LastIn(inbox), "capture #NYX24/inbox").unwrap();
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let other = s.create(LastIn(ItemId::ROOT), "Other #nyx240").unwrap();
+
+    assert!(s.is_game(game).unwrap() && s.is_game(inbox).unwrap() && !s.is_game(plain).unwrap() && !s.is_game(other).unwrap());
+    for f in [Todo, Tag("work".into())] {
+        assert_eq!(s.notes(&f, 10).unwrap(), [plain], "{f:?}");
+    }
+    assert_eq!(s.notes(&All, 10).unwrap(), [other, plain]);
+    assert_eq!(s.notes(&ChangedSince(0), 10).unwrap(), [other, plain]);
+    assert!(s.notes(&Tag("nyx24".into()), 10).unwrap().is_empty());
+    assert_eq!(s.notes(&GameData, 10).unwrap(), [inbox, game]);
+    assert!(s.notes(&Memory, 10).unwrap().is_empty());
+    assert_eq!(s.notes_with(&All, 10, true).unwrap(), [other, inbox, game, plain]);
+    assert_eq!(s.notes_with(&Tag("nyx24".into()), 10, true).unwrap(), [inbox, game]);
+    assert_eq!(s.tags().unwrap(), [("nyx240".to_string(), 1), ("work".to_string(), 1)]);
+
+    s.set_flag(game, Flag::Archived, true).unwrap();
+    assert_eq!(s.notes(&GameData, 10).unwrap(), [inbox]);
+    assert_eq!(s.notes(&Archived, 10).unwrap(), [game]);
+    s.delete(inbox).unwrap();
+    assert!(s.notes(&GameData, 10).unwrap().is_empty());
+    assert_eq!(s.notes(&Trash, 10).unwrap(), [inbox]);
+}
+
 /// F120: a note that comes by sync keeps the time of its last change; Today on the new device
 /// does not list it because it came today.
 #[test]
@@ -249,4 +287,41 @@ fn a_merged_note_keeps_the_time_of_its_change() {
     a.s.save_text(note, TextChange::Replace("Old note, changed again")).unwrap();
     b.s.import_batch(&a.s.export_note(note, since, Source::Own).unwrap()).unwrap();
     assert_eq!(b.s.notes(&ChangedSince(1_700_000_000_000 + 6 * day), 10).unwrap(), [note]);
+}
+
+/// F122: a purge of captures leaves empty items that the trash does not show, removes the bytes
+/// that no other text refers to, and keeps shared bytes; an expired capture goes as a whole.
+#[test]
+fn a_purged_capture_leaves_no_bytes_and_no_trash_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dev::new(dir.path(), "s.db", 1, 1_000_000);
+    let mut s = d.s;
+    let inbox = s.create(LastIn(ItemId::ROOT), "Inbox #nyx24/inbox").unwrap();
+    let a = s.put_attachment(b"\x89PNG one").unwrap().hash;
+    let b = s.put_attachment(b"\x89PNG two").unwrap().hash;
+    let one = s.create(LastIn(inbox), &format!("Capture\n![capture](att:{a}) (expires 1970-01-01 00:30 UTC)")).unwrap();
+    let two = s.create(LastIn(inbox), &format!("Capture\n![capture](att:{b}) (expires 1970-01-02 00:00 UTC)")).unwrap();
+    // A second text with the image of `one` keeps its bytes.
+    let keep = s.create(LastIn(ItemId::ROOT), &format!("Keep ![x](att:{a})")).unwrap();
+    let old = s.create(LastIn(ItemId::ROOT), "Old note").unwrap();
+    s.delete(old).unwrap();
+
+    let p = s.purge_items(&[one]).unwrap();
+    assert_eq!((p.items, p.gone), (vec![one], vec![]));
+    assert_eq!(s.get(one).unwrap().text, "");
+    assert!(s.attachment(&a).unwrap().is_some());
+    assert_eq!(s.notes(&Trash, 10).unwrap(), [old], "the trash does not show a purged capture");
+    // An empty note that the user left stays in the trash.
+    d.t.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
+    let blank = s.create(LastIn(ItemId::ROOT), "").unwrap();
+    s.delete(blank).unwrap();
+    assert_eq!(s.notes(&Trash, 10).unwrap(), [blank, old]);
+    s.save_text(keep, TextChange::Replace("Keep")).unwrap();
+    // The expiry: `two` goes as a whole at its time, and its bytes with it.
+    assert!(s.expire_files(1_000_000).unwrap().gone.is_empty());
+    let e = s.expire_files(86_400_000).unwrap();
+    assert_eq!((e.notes, e.gone), (vec![inbox], vec![b.clone()]));
+    assert!(s.attachment(&b).unwrap().is_none());
+    assert_eq!(s.get(two).unwrap().text, "");
+    assert!(s.children(inbox).unwrap().is_empty());
 }

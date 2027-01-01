@@ -668,9 +668,15 @@ pub fn accept(state: &AppState, user: &User, author: &chaoz_core::Author, note: 
     // The history of each note of the batch (F034).
     let notes: Vec<ItemId> = named.into_iter().collect();
     crate::versions::before_merge(state, &mut s, &notes, author)?;
+    // The images of the game data notes before the merge: a purge of captures on a device
+    // removes their sealed bytes here (F122).
+    let game = s.game_refs(&notes)?;
     let report = s.import_batch(batch)?;
     crate::versions::after_merge(state, &mut s, &notes, author)?;
     crate::attach::register_expiring(state, &owner, &s, &notes)?;
+    if !game.is_empty() {
+        crate::attach::drop_game_refs(state, &owner, &s, &game)?;
+    }
     Ok(report)
 }
 

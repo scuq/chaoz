@@ -135,3 +135,17 @@ fn an_ai_memory_note_is_not_found_by_the_user() {
     e.sort();
     assert_eq!(all, e);
 }
+
+/// F121: the search of the user does not find a game data note; with include_game it does.
+#[test]
+fn a_game_data_note_is_not_found_by_the_user() {
+    let (_d, mut s) = store();
+    let g = s.create(LastIn(ItemId::ROOT), "ring okapi #nyx24/profile").unwrap();
+    let c = s.create(LastIn(ItemId::ROOT), "user okapi").unwrap();
+    assert_eq!(found(&s, "okapi"), vec![c]);
+    let mut all: Vec<ItemId> = s.search("okapi", SearchOptions { include_game: true, ..Default::default() }).unwrap().into_iter().map(|h| h.item).collect();
+    all.sort();
+    let mut e = vec![g, c];
+    e.sort();
+    assert_eq!(all, e);
+}

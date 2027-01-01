@@ -113,7 +113,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            body_bytes: 32 * 1024 * 1024,
+            body_bytes: 34 * 1024 * 1024,
             requests_per_minute: 600,
             batch_bytes: 16 * 1024 * 1024,
             notes_per_account: 100_000,
