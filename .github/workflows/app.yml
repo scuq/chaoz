@@ -27,7 +27,8 @@ permissions:
 # GitHub gives this repository one runner of the label xcode-27 at a time: a second job waits
 # 15 minutes, and then GitHub cancels it. The workflows app and ios share this group, so that a
 # run waits for the other. A third run cancels the run that waits; the next run on main releases
-# a version that has no tag yet.
+# a version that has no tag yet. GitHub also cancels a job when no runner of the label comes in 15
+# minutes, with nothing else on it: the workflow retry starts such a run again.
 concurrency:
   group: xcode-27
   cancel-in-progress: false
