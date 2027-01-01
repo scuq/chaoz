@@ -1,7 +1,7 @@
 ---
 id: F125
 title: Endpoint preset for nyx24 and the setup in the guide
-status: planned
+status: done
 phase: P06
 tags: [server, mcp, app, web]
 decisions: [ADR-050]
@@ -17,4 +17,4 @@ The user connects nyx24 and the agents in a few steps, with the least rights.
 - docs/server.md and the README describe the preset and the flow of nyx24.
 
 ## Acceptance
-The preset makes an endpoint that sees only #nyx24 notes. The service token can upload but cannot read or change a profile note. Claude and ChatGPT connect with OAuth to the same endpoint.
+Settings on the web and Endpoints in the Mac app make the nyx24 endpoint preset: scope #nyx24, write and create, mark nyx24. The long service token can call only add_captures, index, and read_note, and only on #nyx24/inbox. OAuth agents get all tools in the scope. Server test the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope passes. docs/server.md and README describe it.
