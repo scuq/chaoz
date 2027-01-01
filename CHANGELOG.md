@@ -13,7 +13,7 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
-## Unreleased
+## app 0.1.25, server 0.3.26, core 0.3.18 — 1 January 2027 — nyx24 deletes read screenshots, and the inbox images stay on the server
 
 ### Added
 - nyx24 can now delete the screenshots that an agent has read, right after each poll, so they leave the server within seconds. Its token can delete only screenshots that are marked as read. It cannot delete one by name, and it still cannot read your profile.
