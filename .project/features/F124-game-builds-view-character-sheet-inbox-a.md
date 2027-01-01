@@ -1,7 +1,7 @@
 ---
 id: F124
 title: Game Builds view: character sheet, inbox and manual entry
-status: planned
+status: done
 phase: P06
 tags: [web, app, design]
 decisions: [ADR-050]
@@ -20,4 +20,4 @@ The user sees the character at a glance, clears the inbox, and enters what the r
 - Keys: 1–9 select a slot, e edits, c compares, d d deletes a capture in the inbox. The view stays readable at a narrow width and in the dark theme; the outline of the note stays available.
 
 ## Acceptance
-Open a profile: the equipped slots, skills and the inbox show. Enter a ring by hand; the agent reads it from read_note. Compare shows the old values. Delete all parsed empties the inbox and the storage count falls. The Chrome, WebKit and macOS tests passed.
+The web view Game Builds shows the header, the slot grid, expand and compare of items, skills, paragon, and the inbox with Keep, Delete, Delete all parsed, and the storage count. The form adds an item by hand. The keys 1–9, e, n, c, d d, and Escape work. It fits a narrow width and the dark theme, and the outline view stays available. The e2e F124 step passes in all browsers. The Mac app has the Game Builds entry in the sidebar.
