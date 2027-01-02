@@ -105,8 +105,8 @@ pub struct Endpoint {
 /// The preset of the endpoint of nyx24 (F125): the scope #nyx24, change and create, the mark tag
 /// nyx24, no end date.
 pub const NYX24_PRESET: &str = "nyx24";
-/// The tools of the long token of a nyx24 endpoint: the service uploads captures and reads the
-/// inbox. The agents that connect with OAuth get all tools of the scope.
+/// The tools of the long token of a nyx24 endpoint: the service uploads captures, reads the
+/// inbox, and reads the profile notes for the character sheet of the nyx24 app (F128). The agents that connect with OAuth get all tools of the scope.
 pub const NYX24_SERVICE_TOOLS: [&str; 4] = ["add_captures", "delete_captures", "index", "read_note"];
 
 impl Endpoint {
@@ -628,10 +628,12 @@ impl ServerBackend {
                 }
             }
         }
-        // The service of nyx24 sees only the inbox.
+        // The service of nyx24 sees only the inbox and the profile notes (F128). It cannot change a
+        // profile: its write tools, add_captures and delete_captures, take only an inbox note.
         if self.service() {
             let s = self.store_of(&owner)?;
-            if !lock(&s).note_has_tag(note, chaoz_mcp::INBOX_TAG)? {
+            let s = lock(&s);
+            if !s.note_has_tag(note, chaoz_mcp::INBOX_TAG)? && !s.note_has_tag(note, chaoz_core::gamedata::PROFILE_TAG)? {
                 return Err(denied(note));
             }
         }
@@ -723,11 +725,13 @@ impl Backend for ServerBackend {
     }
 
     fn list(&self, tag: Option<&str>, limit: usize) -> chaoz_mcp::Result<Vec<NoteRef>> {
-        // The service of nyx24 lists only the inbox; no AI memory at connect.
+        // The service of nyx24 lists only the inbox, and the profile notes with their tag (F128);
+        // no AI memory at connect.
+        let below = |t: &str, base: &str| t.eq_ignore_ascii_case(base) || t.to_ascii_lowercase().starts_with(&format!("{base}/"));
         let tag = if self.service() {
             match tag {
                 None => Some(chaoz_mcp::INBOX_TAG),
-                Some(t) if t.eq_ignore_ascii_case(chaoz_mcp::INBOX_TAG) || t.to_ascii_lowercase().starts_with("nyx24/inbox/") => Some(t),
+                Some(t) if below(t, chaoz_mcp::INBOX_TAG) || below(t, chaoz_core::gamedata::PROFILE_TAG) => Some(t),
                 Some(_) => return Ok(Vec::new()),
             }
         } else {

@@ -353,7 +353,7 @@ The guide has the section Game data with the layout and the schema.
 
 The preset nyx24 (F125) makes one endpoint for the nyx24 service and the agents: `POST /v1/endpoints` with `{"preset":"nyx24"}`, or Make the nyx24 Endpoint in Settings › AI Endpoints.
 It has the name `nyx24`, the scope tag `nyx24`, the rights to change and create, the mark tag `nyx24`, and no end date.
-The service of nyx24 gets the long token of the endpoint. A call with that token can use only `add_captures`, `delete_captures`, `index` and `read_note`, and only on an inbox note: it cannot read or change a profile note.
+The service of nyx24 gets the long token of the endpoint. A call with that token can use only `add_captures`, `delete_captures`, `index` and `read_note`, and only on an inbox note or a profile note. It reads the profile notes (`index` with the tag `nyx24/profile`, `read_note`) to show the character sheet in the nyx24 app. It cannot change a profile note: `add_captures` and `delete_captures` work only on an inbox note.
 With that token, `delete_captures` takes only `parsed: true` and no `ids` (F126): the service deletes only the captures that an agent marked done, for example after each poll.
 
 The sync does not give the images of an inbox note to the devices (F127): they are large and temporary. The text of each capture syncs. The device gets the images when the user clicks Sync Images in the inbox of Game Builds, or chooses Note › Sync Images on the Mac.

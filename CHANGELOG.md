@@ -13,6 +13,11 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
+## Unreleased
+
+### Added
+- The nyx24 app can now show your character sheet from chaoz: the token of the nyx24 endpoint may read your profile notes. It still cannot change them, and it sees no other notes.
+
 ## app 0.1.25, server 0.3.26, core 0.3.18 — 1 January 2027 — nyx24 deletes read screenshots, and the inbox images stay on the server
 
 ### Added

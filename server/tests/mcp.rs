@@ -598,7 +598,7 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     let service = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
     assert!(service.starts_with("chaoz_mcp_"));
 
-    // The service: four tools, the inbox only.
+    // The service: four tools, the inbox; the profiles only to read.
     let (_, _, list, _) = post(&h2, &server, &path, &service, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
     let mut names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
@@ -613,8 +613,18 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     assert_eq!(titles, ["nyx24 inbox"], "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": inbox.to_string() }))).await;
     assert_eq!(out["result"]["structuredContent"]["items"][0]["id"], capture.as_str(), "{out}");
+    // The service reads the profile notes for the sheet of the app (F128), and no other note.
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": profile.to_string() }))).await;
-    assert_eq!(out["result"]["isError"], true, "the service cannot read a profile: {out}");
+    assert_eq!(out["result"]["structuredContent"]["game"], true, "the service reads a profile: {out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("index", json!({ "tag": "nyx24/profile" }))).await;
+    let titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Sorc: Lyra"], "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("index", json!({ "tag": "nyx24" }))).await;
+    assert_eq!(out["result"]["structuredContent"]["notes"].as_array().map(Vec::len), Some(0), "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": diary.to_string() }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service reads no other note: {out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": profile.to_string(), "captures": caps }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service adds no capture to a profile: {out}");
     for (tool, args) in [("change_text", json!({ "note": profile.to_string(), "text": "x #nyx24/profile" })), ("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true })), ("search", json!({ "query": "Lyra" }))] {
         let (_, _, out, _) = post(&h2, &server, &path, &service, &call(tool, args)).await;
         assert!(out.get("error").is_some() || out["result"]["isError"] == true, "{tool}: {out}");
