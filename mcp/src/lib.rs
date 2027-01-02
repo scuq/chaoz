@@ -312,6 +312,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": note, "captures": { "type": "array", "maxItems": MAX_CAPTURES, "items": { "type": "object", "properties": { "text": { "description": "The JSON meta of nyx24, as an object or a string" }, "data": { "type": "string", "description": "The image bytes in Base64" } }, "required": ["text", "data"] } }, "days": { "type": "integer", "minimum": 1, "maximum": MAX_FILE_DAYS, "description": "The days until a capture is deleted, default 14" } }), &["note", "captures"]), false),
             tool("delete_captures", "Deletes captures of the inbox note of nyx24 for good, with no trash: the items with the ids, or with parsed: true all captures that are done. The image bytes go when no other text refers to them; the old versions keep the text, but not the image. Keep the parsed values in the profile note before you delete a capture.",
                  schema(json!({ "note": note, "ids": { "type": "array", "items": { "type": "string" } }, "parsed": { "type": "boolean", "description": "Delete all captures that are done" } }), &["note"]), false),
+            tool("put_profile", "Writes the profile note of one character of nyx24 in one change (F129). text is the note text: the title, the tag #nyx24/profile and a short summary. sections maps a section name (Character, Build goal, Equipped, Inventory, Skills, Paragon, History) to its items, each { title, data }: data is the JSON of the block ```nyx24, which must fit the schema. Without note the tool makes a new profile note; with note it changes that profile note: the text, and each given section gets exactly the given items. A section that is not given stays as it is. The old items of a replaced section are deleted for good, with no trash.",
+                 schema(json!({ "note": note, "text": { "type": "string" }, "sections": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "object", "properties": { "title": { "type": "string" }, "data": { "type": "object" } }, "required": ["title", "data"] } } } }), &["text", "sections"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": note, "item": id }), &["note", "item"]), false),
             tool("take_request", "Takes the open help request of a note, so that no other agent works on it. Gives the request and the note. Then do the work with the other tools, and call finish_request.",
@@ -1032,6 +1034,12 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
                 "seq": v.seq, "at_ms": v.at_ms, "author": v.author.name, "agent": v.author.agent, "summary": v.summary,
             })).collect::<Vec<_>>() }))
         }
+        "put_profile" => {
+            if !rights.write {
+                return Err(Error::Denied("the connection cannot write".into()));
+            }
+            put_profile(backend, args)
+        }
         "guide" => Ok(json!({ "content": [{ "type": "text", "text": GUIDE }], "isError": false })),
         "create_note" if rights.create => {
             let ai = for_ai(args)?;
@@ -1070,6 +1078,100 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
         }
         _ => Err(Error::Denied(format!("the connection has no right for {name}"))),
     }
+}
+
+/// The most items that one call of `put_profile` writes.
+pub const MAX_PROFILE_ITEMS: usize = 2000;
+
+/// The sections of a call of `put_profile`, checked: each section name once, as the schema spells
+/// it, with the text of each item (a title line and one block ```nyx24).
+fn profile_sections(args: &Value) -> Result<Vec<(&'static str, Vec<String>)>> {
+    let map = args.get("sections").and_then(Value::as_object).ok_or_else(|| Error::Invalid("sections is necessary: an object of section name -> list of { title, data }".into()))?;
+    let mut out: Vec<(&'static str, Vec<String>)> = Vec::new();
+    let mut total = 0;
+    for (name, list) in map {
+        let Some(section) = gamedata::SECTIONS.iter().find(|s| s.eq_ignore_ascii_case(name.trim())) else {
+            return Err(Error::Invalid(format!("sections: {name} is not one of {}", gamedata::SECTIONS.join(", "))));
+        };
+        if out.iter().any(|(s, _)| s == section) {
+            return Err(Error::Invalid(format!("sections: {section} is there twice")));
+        }
+        let items = list.as_array().ok_or_else(|| Error::Invalid(format!("sections.{section}: not a list")))?;
+        total += items.len();
+        if total > MAX_PROFILE_ITEMS {
+            return Err(Error::Invalid(format!("sections: at most {MAX_PROFILE_ITEMS} items in one call")));
+        }
+        let mut texts = Vec::with_capacity(items.len());
+        for (i, it) in items.iter().enumerate() {
+            let title: String = it.get("title").and_then(Value::as_str).unwrap_or_default().chars().filter(|c| !c.is_control()).take(200).collect();
+            let title = title.trim();
+            if title.is_empty() {
+                return Err(Error::Invalid(format!("sections.{section}[{i}].title: necessary, one line")));
+            }
+            let data = it.get("data").filter(|d| d.is_object()).ok_or_else(|| Error::Invalid(format!("sections.{section}[{i}].data: necessary, a JSON object")))?;
+            gamedata::check_block(data).map_err(|e| Error::Invalid(format!("sections.{section}[{i}]: {e}")))?;
+            let json = serde_json::to_string(data).map_err(|e| Error::Other(e.to_string()))?;
+            texts.push(format!("{title}\n{}\n{json}\n```", gamedata::FENCE));
+        }
+        out.push((section, texts));
+    }
+    // The order of the note, not of the call.
+    out.sort_by_key(|(s, _)| gamedata::SECTIONS.iter().position(|x| x == s));
+    Ok(out)
+}
+
+/// `put_profile` (F129): the profile note of one character, made or changed in one change.
+fn put_profile(backend: &dyn Backend, args: &Value) -> Result<Value> {
+    let text = tidy_text(arg_text(args, "text")?)?;
+    if !chaoz_core::markdown::tags(&text).iter().any(|t| t.eq_ignore_ascii_case(gamedata::PROFILE_TAG) || t.to_ascii_lowercase().starts_with("nyx24/profile/")) {
+        return Err(Error::Invalid(format!("text: a profile note has the tag #{}", gamedata::PROFILE_TAG)));
+    }
+    let sections = profile_sections(args)?;
+    let items: usize = sections.iter().map(|(_, t)| t.len()).sum();
+    let Some(note) = arg_id(args, "note")? else {
+        let mut lines = Vec::new();
+        for (section, texts) in &sections {
+            lines.push(OutlineLine { depth: 0, text: section.to_string(), state: State::None });
+            lines.extend(texts.iter().map(|t| OutlineLine { depth: 1, text: t.clone(), state: State::None }));
+        }
+        let id = backend.create(&text, &lines)?;
+        return Ok(json!({ "id": id.to_string(), "created": true, "sections": sections.len(), "items": items }));
+    };
+    backend.change(note, "put_profile", &mut |s| {
+        if s.note_of(note)? != Some(note) || !s.is_profile(note)? {
+            return Err(Error::Invalid(format!("put_profile changes only a profile note of nyx24: a note with the tag #{}", gamedata::PROFILE_TAG)));
+        }
+        s.save_text(note, TextChange::Replace(&text))?;
+        for (section, texts) in &sections {
+            let parent = match s.profile_section(note, section)? {
+                Some(p) => {
+                    let old = s.children(p)?;
+                    s.purge_items(&old)?;
+                    p
+                }
+                None => {
+                    // After the section before it in the order of the note, else first.
+                    let at = gamedata::SECTIONS.iter().position(|x| x == section).unwrap_or(0);
+                    let mut after = None;
+                    for prev in gamedata::SECTIONS[..at].iter().rev() {
+                        if let Some(p) = s.profile_section(note, prev)? {
+                            after = Some(p);
+                            break;
+                        }
+                    }
+                    let pos = match after {
+                        Some(a) => Position::After(a),
+                        None => Position::FirstIn(note),
+                    };
+                    s.create(pos, section)?
+                }
+            };
+            for t in texts {
+                s.create(Position::LastIn(parent), t)?;
+            }
+        }
+        Ok(json!({ "id": note.to_string(), "created": false, "sections": sections.len(), "items": items }))
+    })
 }
 
 /// The note is an inbox note of nyx24: it has the tag #nyx24/inbox (F122).

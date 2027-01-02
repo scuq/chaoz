@@ -302,6 +302,59 @@ fn an_agent_keeps_the_items_of_a_character_in_a_profile() {
     assert!(bad["content"][0]["text"].as_str().unwrap().contains("field affixes[0].value: not a number"), "{bad}");
 }
 
+/// F129: nyx24 writes the profile of a character with put_profile: a new note in one call, then
+/// a second call replaces the given sections and keeps the others, such as a Build goal that the
+/// user wrote. A block that does not fit the schema, or a note with no profile tag, is refused.
+#[test]
+fn the_nyx24_app_syncs_a_character_with_put_profile() {
+    let (_dir, store, note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let ring = |name: &str| json!({ "title": name, "data": { "v": 1, "type": "item", "slot": "ring1", "name": name, "rarity": "legendary", "masterwork": 4,
+        "affixes": [{ "text": "+12.5% Critical Strike Chance", "value": 12.5, "stat": "crit_chance" }] } });
+    let character = json!({ "title": "Sorcerer 60", "data": { "type": "character", "class": "Sorcerer", "name": "Lyra", "game": "d4", "id": "d4-lyra", "level": 60 } });
+    let made = tool(&b, "put_profile", json!({ "text": "D4 Sorcerer: Lyra\n#nyx24/profile\n\nDamage index 812", "sections": { "Equipped": [ring("Band of Ember")], "Character": [character] } }));
+    assert_eq!(made["isError"], false, "{made}");
+    assert_eq!(made["structuredContent"]["created"], true);
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    let top = |b: &LocalBackend| -> Vec<(String, Vec<String>)> {
+        let items = tool(b, "read_note", json!({ "note": id }))["structuredContent"]["items"].as_array().unwrap().clone();
+        items.iter().filter(|i| i["parent"] == id.as_str()).map(|sec| {
+            let kids = items.iter().filter(|i| i["parent"] == sec["id"]).map(|i| i["text"].as_str().unwrap().lines().next().unwrap().to_string()).collect();
+            (sec["text"].as_str().unwrap().to_string(), kids)
+        }).collect()
+    };
+    assert_eq!(top(&b), [("Character".to_string(), vec!["Sorcerer 60".to_string()]), ("Equipped".to_string(), vec!["Band of Ember".to_string()])]);
+
+    // The user writes a Build goal in Game Builds; the next sync keeps it.
+    let goal = json!({ "title": "Blizzard", "data": { "type": "goal", "name": "Blizzard" } });
+    let r = tool(&b, "put_profile", json!({ "note": id, "text": "D4 Sorcerer: Lyra\n#nyx24/profile", "sections": { "Build goal": [goal] } }));
+    assert_eq!(r["isError"], false, "{r}");
+    let r = tool(&b, "put_profile", json!({ "note": id, "text": "D4 Sorcerer: Lyra\n#nyx24/profile\n\nDamage index 901", "sections": { "Equipped": [ring("Ring of Frost"), ring("Band of Ember")], "History": [] } }));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(
+        top(&b),
+        [
+            ("Character".to_string(), vec!["Sorcerer 60".to_string()]),
+            ("Build goal".to_string(), vec!["Blizzard".to_string()]),
+            ("Equipped".to_string(), vec!["Ring of Frost".to_string(), "Band of Ember".to_string()]),
+            ("History".to_string(), vec![]),
+        ]
+    );
+    let s = store.lock().unwrap();
+    assert!(s.get(ItemId::from_str(&id).unwrap()).unwrap().text.ends_with("Damage index 901"));
+    drop(s);
+
+    let bad = tool(&b, "put_profile", json!({ "note": id, "text": "D4 Sorcerer: Lyra\n#nyx24/profile", "sections": { "Equipped": [{ "title": "x", "data": { "type": "item", "slot": "ring9", "name": "x", "rarity": "rare" } }] } }));
+    assert_eq!(bad["isError"], true, "{bad}");
+    assert!(bad["content"][0]["text"].as_str().unwrap().contains("sections.Equipped[0]: field slot"), "{bad}");
+    let bad = tool(&b, "put_profile", json!({ "note": id, "text": "D4 Sorcerer: Lyra\n#nyx24/profile", "sections": { "Loot": [] } }));
+    assert_eq!(bad["isError"], true, "{bad}");
+    let bad = tool(&b, "put_profile", json!({ "note": note.to_string(), "text": "Trip\n#nyx24/profile", "sections": {} }));
+    assert_eq!(bad["isError"], true, "a note with no profile tag: {bad}");
+    let bad = tool(&b, "put_profile", json!({ "text": "No tag", "sections": {} }));
+    assert_eq!(bad["isError"], true, "{bad}");
+}
+
 /// F093: a text of an agent keeps one table of contents, gets one if it has a heading, and is
 /// refused if it holds the note twice.
 #[test]

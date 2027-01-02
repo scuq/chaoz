@@ -96,6 +96,8 @@ pub fn check_block(v: &Value) -> std::result::Result<(), String> {
         "character" => &[
             ("name", Kind::Text),
             ("class", Kind::Text),
+            ("game", Kind::Text),
+            ("id", Kind::Text),
             ("level", Kind::Int(1, 100)),
             ("paragon_level", Kind::Int(0, 1000)),
             ("world_tier", Kind::Int(1, 10)),
@@ -119,6 +121,7 @@ pub fn check_block(v: &Value) -> std::result::Result<(), String> {
             ("tempers", Kind::List(&Kind::Affix)),
             ("aspect", Kind::Aspect),
             ("sockets", Kind::List(&Kind::Text)),
+            ("masterwork", Kind::Int(0, 12)),
             ("source", Kind::Text),
             ("time", Kind::Text),
             ("replaced", Kind::Text),
@@ -172,7 +175,8 @@ enum Kind {
     Int(i64, i64),
     OneOf(&'static [&'static str]),
     List(&'static Kind),
-    /// `{ text, value, min, max, greater }`: an affix, an implicit, or a temper.
+    /// `{ text, value, min, max, greater, stat }`: an affix, an implicit, or a temper. `stat` is
+    /// the key of nyx24 for the calculation.
     Affix,
     /// `{ name, text }`.
     Aspect,
@@ -206,7 +210,11 @@ impl Kind {
                 }
                 Ok(())
             }
-            Kind::Affix => object(v, &[("text", &Kind::Text), ("value", &Kind::Number), ("min", &Kind::Number), ("max", &Kind::Number), ("greater", &Kind::Bool)], &["text"]),
+            Kind::Affix => object(
+                v,
+                &[("text", &Kind::Text), ("value", &Kind::Number), ("min", &Kind::Number), ("max", &Kind::Number), ("greater", &Kind::Bool), ("stat", &Kind::Text)],
+                &["text"],
+            ),
             Kind::Aspect => object(v, &[("name", &Kind::Text), ("text", &Kind::Text), ("value", &Kind::Number)], &["name"]),
             Kind::Wanted => object(v, &[("text", &Kind::Text), ("slot", &Kind::OneOf(&SLOTS)), ("greater", &Kind::Bool)], &["text"]),
             Kind::Stat => object(v, &[("name", &Kind::Text), ("value", &Kind::NumberOrText)], &["name", "value"]),

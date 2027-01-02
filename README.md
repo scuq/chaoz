@@ -177,13 +177,14 @@ their connection.
 Game Builds is for the game data of nyx24 (F121, ADR-050). A note with the tag `#nyx24`, or a tag
 below it, is a game data note. The lists, the tags and the search of the apps do not show these
 notes; the view Game Builds does, and a search in Game Builds finds them. The agents see them with
-`game: true`. nyx24 records the replays of Diablo IV and uploads the crops of the item tooltips and
-the skill screens to the inbox note (`#nyx24/inbox`). An agent in Claude or ChatGPT parses each
-capture into the profile note of the character (`#nyx24/profile`) and then deletes the capture for
-good: the image leaves the server, and the trash does not keep it. A capture that nobody parses
-goes after 14 days. The nyx24 service can also delete the captures that an agent marked done
-(F126), and read the profile notes to show the character sheet in the nyx24 app, but not change
-them (F128). The sync does not put the images of the inbox on your devices: Sync Images in the inbox of
+`game: true`. The nyx24 app reads the replays of Diablo IV on your computer and keeps one profile
+note (`#nyx24/profile`) for each character: it writes the character, the items and the skills
+with the tool `put_profile`, and keeps the Build goal that you write (F129). It uploads no
+screenshots. Older versions of nyx24 uploaded the crops to the inbox note (`#nyx24/inbox`), where
+an agent in Claude or ChatGPT parsed each capture and then deleted it for good: the image leaves
+the server, and the trash does not keep it. A capture that nobody parses goes after 14 days. The
+nyx24 service can also delete the captures that an agent marked done (F126), and read the profile
+notes to show the character sheet in the nyx24 app (F128). The sync does not put the images of the inbox on your devices: Sync Images in the inbox of
 Game Builds, or Note › Sync Images on the Mac, gets them (F127). To connect nyx24, open Settings › AI Endpoints and make the nyx24 endpoint.
 Give its token to the nyx24 service, and connect Claude and ChatGPT to its address with OAuth
 (F125, docs/server.md).

@@ -234,14 +234,15 @@ Band of Ember
 In `add_items`, write such an item on one line: `- Band of Ember ```nyx24 {...}````. The schema
 has version 1 (`"v": 1`). The field `type` is one of these:
 
-- `character` (in Character): `class` (necessary), `name`, `level`, `paragon_level`,
-  `world_tier`, `season`, `time`.
+- `character` (in Character): `class` (necessary), `name`, `game` (such as `d4`), `id` (the
+  id of the character in nyx24), `level`, `paragon_level`, `world_tier`, `season`, `time`.
 - `goal` (in Build goal): `name` (necessary), `guide` (a web address), `affixes` (the wanted
   affixes in order: `{ "text", "slot", "greater" }`), `stats` (`{ "name", "value" }`), `time`.
 - `item` (in Equipped, Inventory, History): `slot`, `name` and `rarity` (necessary),
   `item_power`, `implicits`, `affixes`, `tempers`, `aspect` (`{ "name", "text", "value" }`),
-  `sockets` (texts), `source` (the capture), `time`, `replaced`. An affix is `{ "text",
-  "value", "min", "max", "greater" }`; `greater` marks a greater affix.
+  `sockets` (texts), `masterwork` (0 to 12), `source` (the capture), `time`, `replaced`. An
+  affix is `{ "text", "value", "min", "max", "greater", "stat" }`; `greater` marks a greater
+  affix, `stat` is the key of the stat in the calculation of nyx24.
   Slots: helm, chest, gloves, pants, boots, amulet, ring1, ring2, weapon, offhand, weapon2,
   weapon3. Rarities: common, magic, rare, legendary, unique, mythic.
 - `skill` (in Skills): `name` (necessary), `kind` (active, passive, key_passive), `rank`, `bar`
@@ -253,6 +254,8 @@ has version 1 (`"v": 1`). The field `type` is one of these:
 - A new item in Equipped with the slot of an item there moves the old item under History, with
   the time in `replaced`. Compare the two to answer what changed.
 - Read the Build goal first, then answer a build question from the values of the profile.
+- The nyx24 app writes its profile notes with `put_profile`: each sync replaces the sections
+  that it gives. Do not change those items; change the Build goal, which the app keeps.
 
 ## Help requests
 

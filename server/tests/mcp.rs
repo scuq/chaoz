@@ -602,7 +602,7 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     let (_, _, list, _) = post(&h2, &server, &path, &service, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
     let mut names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(names, ["add_captures", "delete_captures", "index", "read_note"], "{list}");
+    assert_eq!(names, ["add_captures", "delete_captures", "index", "put_profile", "read_note"], "{list}");
     let png = [&b"\x89PNG\r\n\x1a\n"[..], &[7u8; 64][..]].concat();
     let caps = json!([{ "text": { "phash": "aa", "kind": "item" }, "data": chaoz_mcp::base64(&png) }]);
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": inbox.to_string(), "captures": caps }))).await;
@@ -623,6 +623,16 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     assert_eq!(out["result"]["structuredContent"]["notes"].as_array().map(Vec::len), Some(0), "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["isError"], true, "the service reads no other note: {out}");
+    // The service writes the profile of a character (F129), and only a profile note.
+    let ring = json!({ "title": "Band of Ember", "data": { "type": "item", "slot": "ring1", "name": "Band of Ember", "rarity": "legendary" } });
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_profile", json!({ "note": profile.to_string(), "text": "Sorc: Lyra\n#nyx24/profile", "sections": { "Equipped": [ring] } }))).await;
+    assert_eq!(out["result"]["isError"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_profile", json!({ "text": "Barb: Brak\n#nyx24/profile", "sections": { "Equipped": [ring] } }))).await;
+    assert_eq!(out["result"]["structuredContent"]["created"], true, "a new character: {out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_profile", json!({ "note": inbox.to_string(), "text": "nyx24 inbox\n#nyx24/profile", "sections": {} }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service writes no inbox with put_profile: {out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_profile", json!({ "note": diary.to_string(), "text": "Diary\n#nyx24/profile", "sections": {} }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service writes no other note: {out}");
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": profile.to_string(), "captures": caps }))).await;
     assert_eq!(out["result"]["isError"], true, "the service adds no capture to a profile: {out}");
     for (tool, args) in [("change_text", json!({ "note": profile.to_string(), "text": "x #nyx24/profile" })), ("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true })), ("search", json!({ "query": "Lyra" }))] {
@@ -637,7 +647,7 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("list_notes", json!({}))).await;
     let mut titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
     titles.sort();
-    assert_eq!(titles, ["Sorc: Lyra", "nyx24 inbox"], "{out}");
+    assert_eq!(titles, ["Barb: Brak", "Sorc: Lyra", "nyx24 inbox"], "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["isError"], true);
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true }))).await;
