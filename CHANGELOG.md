@@ -13,7 +13,7 @@ The history before 30 December 2026 is in the git log only.
 
 ---
 
-## Unreleased
+## server 0.3.27, core 0.3.19 — 2 January 2027 — nyx24 syncs character profiles and season rules
 
 ### Added
 - The nyx24 app can now show your character sheet from chaoz: the token of the nyx24 endpoint may read your profile notes. It sees no other notes.
