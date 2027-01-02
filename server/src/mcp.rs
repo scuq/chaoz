@@ -107,9 +107,10 @@ pub struct Endpoint {
 pub const NYX24_PRESET: &str = "nyx24";
 /// The tools of the long token of a nyx24 endpoint: the service uploads captures, reads the
 /// inbox, reads the profile notes for the character sheet of the nyx24 app (F128), and writes the
-/// profile note of each character with put_profile (F129). The agents that connect with OAuth
-/// get all tools of the scope.
-pub const NYX24_SERVICE_TOOLS: [&str; 5] = ["add_captures", "delete_captures", "index", "put_profile", "read_note"];
+/// profile note of each character with put_profile (F129), and reads and writes the rules notes
+/// of the seasons with put_rules (F130). The agents that connect with OAuth get all tools of the
+/// scope.
+pub const NYX24_SERVICE_TOOLS: [&str; 6] = ["add_captures", "delete_captures", "index", "put_profile", "put_rules", "read_note"];
 
 impl Endpoint {
     /// True if the endpoint takes calls now: it is on, and its end date did not come.
@@ -598,7 +599,8 @@ impl From<Refusal> for chaoz_mcp::Error {
 
 impl ServerBackend {
     /// True for a call with the long token of a nyx24 endpoint: the service of nyx24, which syncs
-    /// the profiles of the nyx24 app and keeps to the tools of NYX24_SERVICE_TOOLS (F125, F129).
+    /// the profiles and the rules of the nyx24 app and keeps to the tools of NYX24_SERVICE_TOOLS
+    /// (F125, F129, F130).
     fn service(&self) -> bool {
         self.how == "token" && self.endpoint.preset.as_deref() == Some(NYX24_PRESET)
     }
@@ -630,12 +632,13 @@ impl ServerBackend {
                 }
             }
         }
-        // The service of nyx24 sees only the inbox and the profile notes (F128). add_captures and
-        // delete_captures take only an inbox note, put_profile only a profile note (F129).
+        // The service of nyx24 sees only the inbox, the profile notes (F128) and the rules notes
+        // (F130). add_captures and delete_captures take only an inbox note, put_profile only a
+        // profile note (F129), put_rules only a rules note (F130).
         if self.service() {
             let s = self.store_of(&owner)?;
             let s = lock(&s);
-            if !s.note_has_tag(note, chaoz_mcp::INBOX_TAG)? && !s.note_has_tag(note, chaoz_core::gamedata::PROFILE_TAG)? {
+            if !s.note_has_tag(note, chaoz_mcp::INBOX_TAG)? && !s.note_has_tag(note, chaoz_core::gamedata::PROFILE_TAG)? && !s.note_has_tag(note, chaoz_core::gamedata::RULES_TAG)? {
                 return Err(denied(note));
             }
         }
@@ -727,13 +730,13 @@ impl Backend for ServerBackend {
     }
 
     fn list(&self, tag: Option<&str>, limit: usize) -> chaoz_mcp::Result<Vec<NoteRef>> {
-        // The service of nyx24 lists only the inbox, and the profile notes with their tag (F128);
-        // no AI memory at connect.
+        // The service of nyx24 lists only the inbox, and the profile notes (F128) and the rules
+        // notes (F130) with their tag; no AI memory at connect.
         let below = |t: &str, base: &str| t.eq_ignore_ascii_case(base) || t.to_ascii_lowercase().starts_with(&format!("{base}/"));
         let tag = if self.service() {
             match tag {
                 None => Some(chaoz_mcp::INBOX_TAG),
-                Some(t) if below(t, chaoz_mcp::INBOX_TAG) || below(t, chaoz_core::gamedata::PROFILE_TAG) => Some(t),
+                Some(t) if below(t, chaoz_mcp::INBOX_TAG) || below(t, chaoz_core::gamedata::PROFILE_TAG) || below(t, chaoz_core::gamedata::RULES_TAG) => Some(t),
                 Some(_) => return Ok(Vec::new()),
             }
         } else {

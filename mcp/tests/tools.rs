@@ -355,6 +355,73 @@ fn the_nyx24_app_syncs_a_character_with_put_profile() {
     assert_eq!(bad["isError"], true, "{bad}");
 }
 
+/// A block of type rules of one season, with all constants (F130).
+fn rules(season: &str, name: &str, crit: f64) -> Value {
+    json!({ "v": 1, "type": "rules", "game": "Diablo IV", "season": season, "name": name, "status": "chaoz", "researched": "2027-01-02T10:00:00Z", "by": "Claude",
+        "constants": { "main_stat_per_point": 0.001, "base_crit_chance": crit, "base_crit_damage": 50, "crit_chance_cap": 100, "vulnerable_base": 20,
+            "overpower_chance": 3, "overpower_base": 50, "armor_cap": 9230, "armor_max_dr": 85, "resist_cap": 70 },
+        "buckets": [{ "key": "crit", "name": "Critical Strike" }], "stat_bucket": { "damage": "additive" }, "steps": { "crit_chance": 1 } })
+}
+
+/// F130: nyx24 writes the rules of the seasons of a game with put_rules: a new note in one call,
+/// then a second call replaces the item of one season in place, adds a new season, and keeps the
+/// others. A block that does not fit the schema, or a note with no rules tag, is refused, and
+/// add_item checks the blocks of a rules note too.
+#[test]
+fn the_nyx24_app_syncs_the_rules_of_the_seasons_with_put_rules() {
+    let (_dir, store, note, _) = setup();
+    let b = LocalBackend::new(store.clone(), Rights { write: true, create: true });
+    let text = "Nyktikon: Diablo IV\n#nyx24/rules\n\nThe damage rules of each season";
+    let made = tool(&b, "put_rules", json!({ "text": text, "seasons": [rules("s11", "Season of Witchcraft", 5.0), rules("s12", "Season of Slaughter", 5.0)] }));
+    assert_eq!(made["isError"], false, "{made}");
+    assert_eq!((made["structuredContent"]["created"].as_bool(), made["structuredContent"]["seasons"].as_u64()), (Some(true), Some(2)), "{made}");
+    let id = made["structuredContent"]["id"].as_str().unwrap().to_string();
+    let top = |b: &LocalBackend| -> Vec<(String, String)> {
+        let items = tool(b, "read_note", json!({ "note": id }))["structuredContent"]["items"].as_array().unwrap().clone();
+        items.iter().filter(|i| i["parent"] == id.as_str()).map(|i| (i["id"].as_str().unwrap().to_string(), i["text"].as_str().unwrap().to_string())).collect()
+    };
+    let first = top(&b);
+    assert_eq!(first.iter().map(|(_, t)| t.lines().next().unwrap()).collect::<Vec<_>>(), ["Season of Witchcraft (s11)", "Season of Slaughter (s12)"]);
+    assert!(first[1].1.starts_with("Season of Slaughter (s12)\n```nyx24\n{"), "{}", first[1].1);
+
+    let r = tool(&b, "put_rules", json!({ "note": id, "text": text, "seasons": [rules("s12", "Season of Slaughter", 7.5), rules("s13", "", 5.0)] }));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!((r["structuredContent"]["created"].as_bool(), r["structuredContent"]["seasons"].as_u64()), (Some(false), Some(2)), "{r}");
+    let now = top(&b);
+    assert_eq!(now.len(), 3);
+    assert_eq!((&now[0], now[1].0.as_str()), (&first[0], first[1].0.as_str()), "s11 stays, s12 keeps its item");
+    assert_eq!(chaoz_core::gamedata::block(&now[1].1).unwrap()["constants"]["base_crit_chance"], 7.5);
+    assert!(now[2].1.starts_with("s13 (s13)\n"), "{}", now[2].1);
+
+    let mut bad = rules("s14", "x", 5.0);
+    bad["constants"].as_object_mut().unwrap().remove("armor_cap");
+    let r = tool(&b, "put_rules", json!({ "note": id, "text": text, "seasons": [bad] }));
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("seasons[0]: field constants.armor_cap: necessary"), "{r}");
+    let r = tool(&b, "put_rules", json!({ "note": id, "text": text, "seasons": [rules("s12", "a", 5.0), rules("s12", "b", 5.0)] }));
+    assert_eq!(r["isError"], true, "a season twice: {r}");
+    let r = tool(&b, "put_rules", json!({ "note": id, "text": text, "seasons": [{ "type": "item", "slot": "ring1", "name": "x", "rarity": "rare" }] }));
+    assert_eq!(r["isError"], true, "a block of another type: {r}");
+    let r = tool(&b, "put_rules", json!({ "note": note.to_string(), "text": text, "seasons": [] }));
+    assert_eq!(r["isError"], true, "a note with no rules tag: {r}");
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("put_rules changes only a rules note"), "{r}");
+    let r = tool(&b, "put_rules", json!({ "text": "No tag", "seasons": [] }));
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(top(&b).len(), 3, "a refused call changes nothing");
+
+    // An agent saves a season with add_item; a bad block is refused.
+    let mut bad = rules("s14", "x", 5.0);
+    bad["constants"].as_object_mut().unwrap().remove("resist_cap");
+    let r = tool(&b, "add_item", json!({ "note": id, "text": format!("x (s14)\n```nyx24\n{bad}\n```") }));
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("field constants.resist_cap: necessary"), "{r}");
+    let r = tool(&b, "add_item", json!({ "note": id, "text": format!("Season of Fire (s14)\n```nyx24\n{}\n```", rules("s14", "Season of Fire", 5.0)) }));
+    assert_eq!(r["isError"], false, "{r}");
+    // create_note with the rules tag checks its outline too.
+    let r = tool(&b, "create_note", json!({ "text": "Nyktikon: Other\n#nyx24/rules", "outline": format!("- x ```nyx24 {bad}```") }));
+    assert_eq!(r["isError"], true, "{r}");
+}
+
 /// F093: a text of an agent keeps one table of contents, gets one if it has a heading, and is
 /// refused if it holds the note twice.
 #[test]

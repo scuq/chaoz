@@ -8,12 +8,17 @@
 //! - `check_block` checks the JSON against the schema of version 1 and names the field of an
 //!   error. `settle_slots` moves an item of Equipped that a newer item of the same slot replaced
 //!   under History, so that a compare has the old values.
+//! - A rules note has the tag `#nyx24/rules` and holds the rules of one game (F130): each top
+//!   item is one season with one block of type `rules`, the damage constants and formulas of
+//!   the Nyktikon of nyx24. chaoz checks the shape of the block; nyx24 checks the ranges.
 
 use crate::{ItemId, Position, Result, Store};
 use serde_json::{Map, Value};
 
 /// The tag of a profile note of nyx24.
 pub const PROFILE_TAG: &str = "nyx24/profile";
+/// The tag of a rules note of nyx24: the rules of the seasons of one game (F130).
+pub const RULES_TAG: &str = "nyx24/rules";
 /// The tag of the inbox note of the captures (ADR-050).
 pub const INBOX_TAG: &str = "nyx24/inbox";
 /// The version of the schema of a block.
@@ -29,7 +34,22 @@ pub const RARITIES: [&str; 6] = ["common", "magic", "rare", "legendary", "unique
 /// The kinds of a skill.
 pub const SKILL_KINDS: [&str; 3] = ["active", "passive", "key_passive"];
 /// The kinds of a block.
-pub const KINDS: [&str; 5] = ["character", "goal", "item", "skill", "paragon"];
+pub const KINDS: [&str; 6] = ["character", "goal", "item", "skill", "paragon", "rules"];
+/// The constants of a block of type rules: each one is a number, and each one is necessary.
+pub const RULES_CONSTANTS: [&str; 10] = [
+    "main_stat_per_point",
+    "base_crit_chance",
+    "base_crit_damage",
+    "crit_chance_cap",
+    "vulnerable_base",
+    "overpower_chance",
+    "overpower_base",
+    "armor_cap",
+    "armor_max_dr",
+    "resist_cap",
+];
+/// The keys of the damage buckets of a block of type rules.
+pub const BUCKETS: [&str; 8] = ["weapon", "main", "additive", "vulnerable", "crit", "overpower", "multiplier", "speed"];
 
 /// The JSON of each block ```nyx24 in a text, with its start in bytes. A block ```nyx24-capture
 /// is no block of a profile.
@@ -91,7 +111,7 @@ pub fn check_block(v: &Value) -> std::result::Result<(), String> {
     {
         return Err(format!("field v: the schema version is {SCHEMA_VERSION}"));
     }
-    let kind = o.get("type").and_then(Value::as_str).ok_or("field type: necessary, one of character, goal, item, skill, paragon")?;
+    let kind = o.get("type").and_then(Value::as_str).ok_or_else(|| format!("field type: necessary, one of {}", KINDS.join(", ")))?;
     let fields: &[(&str, Kind)] = match kind {
         "character" => &[
             ("name", Kind::Text),
@@ -143,12 +163,31 @@ pub fn check_block(v: &Value) -> std::result::Result<(), String> {
             ("nodes", Kind::List(&Kind::Text)),
             ("time", Kind::Text),
         ],
-        other => return Err(format!("field type: {other} is not one of character, goal, item, skill, paragon")),
+        "rules" => &[
+            ("game", Kind::Text),
+            ("season", Kind::Text),
+            ("name", Kind::Text),
+            ("patch", Kind::Text),
+            ("start", Kind::Text),
+            ("status", Kind::Text),
+            ("researched", Kind::Text),
+            ("by", Kind::Text),
+            ("time", Kind::Text),
+            ("constants", Kind::Constants),
+            ("main_stat", Kind::MapOf(&Kind::Text)),
+            ("buckets", Kind::List(&Kind::Bucket)),
+            ("stat_bucket", Kind::MapOf(&Kind::Text)),
+            ("steps", Kind::MapOf(&Kind::Number)),
+            ("notes", Kind::List(&Kind::Text)),
+            ("sources", Kind::List(&Kind::Source)),
+        ],
+        other => return Err(format!("field type: {other} is not one of {}", KINDS.join(", "))),
     };
     let required: &[&str] = match kind {
         "character" => &["class"],
         "item" => &["slot", "name", "rarity"],
         "paragon" => &["board"],
+        "rules" => &["game", "season", "constants"],
         _ => &["name"],
     };
     for r in required {
@@ -184,6 +223,14 @@ enum Kind {
     Wanted,
     /// `{ name, value }`: a stat that the build goal must reach.
     Stat,
+    /// The constants of a block of type rules: each key of RULES_CONSTANTS, a number.
+    Constants,
+    /// `{ key, name, formula, text }`: a damage bucket of a block of type rules.
+    Bucket,
+    /// `{ title, url }`: a source of a block of type rules.
+    Source,
+    /// An object with any keys, each value of this kind.
+    MapOf(&'static Kind),
     Number,
     NumberOrText,
     Bool,
@@ -218,6 +265,23 @@ impl Kind {
             Kind::Aspect => object(v, &[("name", &Kind::Text), ("text", &Kind::Text), ("value", &Kind::Number)], &["name"]),
             Kind::Wanted => object(v, &[("text", &Kind::Text), ("slot", &Kind::OneOf(&SLOTS)), ("greater", &Kind::Bool)], &["text"]),
             Kind::Stat => object(v, &[("name", &Kind::Text), ("value", &Kind::NumberOrText)], &["name", "value"]),
+            Kind::Constants => {
+                let fields: Vec<(&str, &Kind)> = RULES_CONSTANTS.iter().map(|k| (*k, &Kind::Number)).collect();
+                object(v, &fields, &RULES_CONSTANTS)
+            }
+            Kind::Bucket => object(
+                v,
+                &[("key", &Kind::OneOf(&BUCKETS)), ("name", &Kind::Text), ("formula", &Kind::Text), ("text", &Kind::Text)],
+                &["key"],
+            ),
+            Kind::Source => object(v, &[("title", &Kind::Text), ("url", &Kind::Text)], &[]),
+            Kind::MapOf(k) => {
+                let o = v.as_object().ok_or(": not an object")?;
+                for (key, x) in o {
+                    k.check(x).map_err(|e| format!(".{key}{e}"))?;
+                }
+                Ok(())
+            }
             Kind::Number => v.as_f64().map(|_| ()).ok_or_else(|| ": not a number".to_string()),
             Kind::NumberOrText => {
                 if v.is_number() || v.is_string() {
@@ -258,6 +322,11 @@ impl Store {
     /// True if the note is a profile note of nyx24: it has the tag `#nyx24/profile`.
     pub fn is_profile(&self, note: ItemId) -> Result<bool> {
         self.note_has_tag(note, PROFILE_TAG)
+    }
+
+    /// True if the note is a rules note of nyx24: it has the tag `#nyx24/rules` (F130).
+    pub fn is_rules(&self, note: ItemId) -> Result<bool> {
+        self.note_has_tag(note, RULES_TAG)
     }
 
     /// The section of a profile note with this title, a top item: its first line, case ignored.
@@ -347,6 +416,39 @@ mod tests {
         assert!(check_block(&bad).unwrap_err().starts_with("field itempower: not a field of type item"));
         assert_eq!(check_block(&json!({ "type": "skill", "name": "Fireball", "kind": "active", "rank": 5, "bar": 2 })), Ok(()));
         assert!(check_block(&json!({ "v": 2, "type": "skill", "name": "x" })).is_err());
+    }
+
+    /// F130: a block of type rules has the 10 constants as numbers, and the error names the field.
+    #[test]
+    fn a_rules_block_is_checked_with_the_name_of_the_field() {
+        let rules = json!({ "v": 1, "type": "rules", "game": "Diablo IV", "season": "s12", "name": "Season of Slaughter", "patch": "2.4", "status": "chaoz",
+            "researched": "2027-01-02T10:00:00Z", "by": "Claude",
+            "constants": { "main_stat_per_point": 0.001, "base_crit_chance": 5, "base_crit_damage": 50, "crit_chance_cap": 100, "vulnerable_base": 20,
+                "overpower_chance": 3, "overpower_base": 50, "armor_cap": 9230, "armor_max_dr": 85, "resist_cap": 70 },
+            "main_stat": { "Sorcerer": "intelligence" },
+            "buckets": [{ "key": "crit", "name": "Critical Strike", "formula": "1 + cd/100" }],
+            "stat_bucket": { "damage": "additive" }, "steps": { "crit_chance": 1 },
+            "notes": ["x"], "sources": [{ "title": "Patch notes", "url": "https://example.com" }] });
+        assert_eq!(check_block(&rules), Ok(()));
+        let mut bad = rules.clone();
+        bad["constants"].as_object_mut().unwrap().remove("armor_cap");
+        assert_eq!(check_block(&bad), Err("field constants.armor_cap: necessary".into()));
+        bad = rules.clone();
+        bad["constants"]["resist_cap"] = json!("70%");
+        assert_eq!(check_block(&bad), Err("field constants.resist_cap: not a number".into()));
+        bad = rules.clone();
+        bad["constants"]["extra"] = json!(1);
+        assert_eq!(check_block(&bad), Err("field constants.extra: not a field here".into()));
+        bad = rules.clone();
+        bad["buckets"][0]["key"] = json!("luck");
+        assert!(check_block(&bad).unwrap_err().starts_with("field buckets[0].key: one of weapon"));
+        bad = rules.clone();
+        bad["steps"]["crit_chance"] = json!("one");
+        assert_eq!(check_block(&bad), Err("field steps.crit_chance: not a number".into()));
+        bad = rules.clone();
+        bad.as_object_mut().unwrap().remove("season");
+        assert_eq!(check_block(&bad), Err("field season: necessary for a block of type rules".into()));
+        assert!(check_block(&json!({ "type": "law" })).unwrap_err().ends_with("paragon, rules"));
     }
 
     #[test]

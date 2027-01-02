@@ -354,12 +354,18 @@ The guide has the section Game data with the layout and the schema.
 
 The preset nyx24 (F125) makes one endpoint for the nyx24 service and the agents: `POST /v1/endpoints` with `{"preset":"nyx24"}`, or Make the nyx24 Endpoint in Settings › AI Endpoints.
 It has the name `nyx24`, the scope tag `nyx24`, the rights to change and create, the mark tag `nyx24`, and no end date.
-The service of nyx24 gets the long token of the endpoint. A call with that token can use only `add_captures`, `delete_captures`, `index` and `read_note`, and only on an inbox note or a profile note. It reads the profile notes (`index` with the tag `nyx24/profile`, `read_note`) to show the character sheet in the nyx24 app. `add_captures` and `delete_captures` work only on an inbox note.
+The service of nyx24 gets the long token of the endpoint. A call with that token can use only `add_captures`, `delete_captures`, `index`, `put_profile`, `put_rules` and `read_note`, and only on an inbox note, a profile note or a rules note. It reads the profile notes (`index` with the tag `nyx24/profile`, `read_note`) to show the character sheet in the nyx24 app. `add_captures` and `delete_captures` work only on an inbox note.
 Since nyx24 0.4 the app parses the captures on the computer of the user and uploads no captures. It writes the profile note of each character with `put_profile` (F129), which works only on a profile note or makes a new one:
 
 - `text` is the note text: the title, the tag `#nyx24/profile`, and a short summary.
 - `sections` maps a section name to its items, each `{title, data}`: `data` is the JSON of the block, checked against the schema.
 - Without `note`, the tool makes a new profile note. With `note`, it replaces the text and each given section, and keeps the sections that are not given, such as a Build goal that the user wrote. The old items of a replaced section are deleted for good, with no trash.
+A rules note (`#nyx24/rules`) holds the rules of one game, the Nyktikon of nyx24 (F130): each top item is one season, the title line `NAME (SEASON)` and one block of type `rules` with `game`, `season` and the 10 numbers of `constants` (necessary), and the damage buckets, formulas and sources. chaoz checks the shape of the block, as for a profile note; nyx24 checks the ranges. The service token can also use `put_rules` and reads the rules notes (`index` with the tag `nyx24/rules`, `read_note`). `put_rules` works only on a rules note or makes a new one:
+
+- `text` is the note text: the title `Nyktikon: GAME`, the tag `#nyx24/rules`, and a short summary.
+- `seasons` is a list of blocks of type `rules`, at most 100, each season once.
+- Without `note`, the tool makes a new rules note with one top item for each season. With `note`, it replaces the text and the item of each given season in place, adds a season that the note does not have at the end, and keeps the other seasons, such as a season that an agent researched.
+
 With that token, `delete_captures` takes only `parsed: true` and no `ids` (F126): the service deletes only the captures that an agent marked done, for example after each poll.
 
 The sync does not give the images of an inbox note to the devices (F127): they are large and temporary. The text of each capture syncs. The device gets the images when the user clicks Sync Images in the inbox of Game Builds, or chooses Note › Sync Images on the Mac.

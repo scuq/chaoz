@@ -194,10 +194,13 @@ note. The files are for an exchange, not to keep: each file is deleted after 5 d
 nyx24 records the replays of Diablo IV, crops the item tooltips and the skill screens, and
 sends them to chaoz. A game data note is a note with the tag `#nyx24` (or a tag below it, such
 as `#nyx24/d4`). The user sees these notes only in the view Game Builds. You see them:
-`list_notes`, `index`, `search` and `read_note` give `game: true` for them. There are two kinds.
+`list_notes`, `index`, `search` and `read_note` give `game: true` for them. There are three
+kinds.
 
 - The inbox note (`#nyx24/inbox`) holds the captures of nyx24, one item for each.
 - A profile note (`#nyx24/profile`) holds one character.
+- A rules note (`#nyx24/rules`) holds the rules of the seasons of one game: the Nyktikon of
+  nyx24, the damage formulas and constants.
 
 ### Captures
 
@@ -256,6 +259,65 @@ has version 1 (`"v": 1`). The field `type` is one of these:
 - Read the Build goal first, then answer a build question from the values of the profile.
 - The nyx24 app writes its profile notes with `put_profile`: each sync replaces the sections
   that it gives. Do not change those items; change the Build goal, which the app keeps.
+
+### Rules notes
+
+A rules note is an outline. Its text has the title line `Nyktikon: GAME` (such as `Nyktikon:
+Diablo IV`), the tag line `#nyx24/rules`, and a short summary. Each top item is one season: the
+title line `NAME (SEASON)`, then one block ```` ```nyx24 ```` of type `rules`:
+
+````
+Season of Slaughter (s12)
+```nyx24
+{"v":1,"type":"rules","game":"Diablo IV","season":"s12","name":"Season of Slaughter",
+ "patch":"2.4.0","status":"chaoz","researched":"2027-01-02T10:00:00Z","by":"Claude",
+ "constants":{"main_stat_per_point":0.001,"base_crit_chance":5,"base_crit_damage":50,
+  "crit_chance_cap":100,"vulnerable_base":20,"overpower_chance":3,"overpower_base":50,
+  "armor_cap":9230,"armor_max_dr":85,"resist_cap":70},
+ "buckets":[{"key":"crit","name":"Critical Strike","formula":"1 + crit_damage/100"}],
+ "stat_bucket":{"damage":"additive","damage_skill":"multiplier"},
+ "sources":[{"title":"Patch notes 2.4.0","url":"https://..."}]}
+```
+````
+
+The fields of a block of type `rules`:
+
+- `game` and `season` (necessary): the season id has 1 to 32 characters of a-z, 0-9 and `-`,
+  such as `s12`.
+- `constants` (necessary): exactly these 10 numbers, each one necessary:
+  `main_stat_per_point` (0 to 0.01), `base_crit_chance` (0 to 100), `base_crit_damage` (0 to
+  500), `crit_chance_cap` (1 to 100), `vulnerable_base` (0 to 500), `overpower_chance` (0 to
+  100), `overpower_base` (0 to 1000), `armor_cap` (1 to 100000), `armor_max_dr` (0 to 95),
+  `resist_cap` (0 to 95). Write a percent value in percent: 5 for 5%.
+- `name`, `patch`, `start`, `status`, `researched`, `by`, `time`: texts.
+- `main_stat`: an object of class -> main stat, such as `{"Sorcerer": "intelligence"}`.
+- `buckets`: a list of `{ "key", "name", "formula", "text" }`. `key` is necessary, one of
+  weapon, main, additive, vulnerable, crit, overpower, multiplier, speed.
+- `stat_bucket`: an object of stat key -> bucket. The keys `damage`, `damage_conditional`,
+  `damage_skill`, `damage_element` and `damage_over_time` take `additive`, `multiplier` or
+  `none`.
+- `steps`: an object of stat key -> number. `notes`: a list of texts. `sources`: a list of
+  `{ "title", "url" }`.
+
+chaoz checks the shape; nyx24 checks the ranges above and ignores a block that fails them.
+`change_text`, `add_item`, `add_items` and `create_note` refuse a block that does not fit the
+shape, with the name of the field, such as `field constants.armor_cap: necessary`.
+
+To research a season and save it:
+
+1. Find the rules note of the game with `index` and the tag `nyx24/rules`, and read it. If there
+   is none, make it with `create_note`: the text `Nyktikon: GAME`, the tag line `#nyx24/rules`
+   and a summary.
+2. Research the season with a web search: the patch notes of the game, and theorycrafting sites.
+3. Write the block of type `rules`. Set `researched` to the current time in UTC in ISO 8601
+   (such as `2027-01-02T10:00:00Z`), `by` to the name of the agent, and `status` to `chaoz`.
+   Give each source in `sources`.
+4. For a new season, add a top item with `add_item` (no parent). For a season that the note has,
+   change the text of its item with `change_text`. Keep one item for each season.
+
+nyx24 takes a season when its `researched` is newer than the copy that nyx24 has. The nyx24 app
+writes its own seasons with `put_rules`: it replaces the item of each season that it gives, adds
+a new season at the end, and keeps the other seasons.
 
 ## Help requests
 

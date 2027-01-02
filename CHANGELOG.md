@@ -18,6 +18,7 @@ The history before 30 December 2026 is in the git log only.
 ### Added
 - The nyx24 app can now show your character sheet from chaoz: the token of the nyx24 endpoint may read your profile notes. It sees no other notes.
 - The nyx24 app can now keep one profile note for each of your characters up to date, with no screenshots: it writes the character, the items and the skills that it read on your computer. A build goal that you wrote in Game Builds stays. A profile also names its game, and an affix can carry the stat key of the calculation of nyx24.
+- The nyx24 app can now keep the rules of each game season, its Book of the Night with the damage formulas and constants, in chaoz. Claude or ChatGPT can read these rules, research a new season on the web, and save it, and nyx24 then uses the newer season. A season block with a missing or wrong value is refused with the name of the field.
 
 ## app 0.1.25, server 0.3.26, core 0.3.18 — 1 January 2027 — nyx24 deletes read screenshots, and the inbox images stay on the server
 

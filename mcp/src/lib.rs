@@ -314,6 +314,8 @@ pub fn tools(rights: Rights) -> Vec<Value> {
                  schema(json!({ "note": note, "ids": { "type": "array", "items": { "type": "string" } }, "parsed": { "type": "boolean", "description": "Delete all captures that are done" } }), &["note"]), false),
             tool("put_profile", "Writes the profile note of one character of nyx24 in one change (F129). text is the note text: the title, the tag #nyx24/profile and a short summary. sections maps a section name (Character, Build goal, Equipped, Inventory, Skills, Paragon, History) to its items, each { title, data }: data is the JSON of the block ```nyx24, which must fit the schema. Without note the tool makes a new profile note; with note it changes that profile note: the text, and each given section gets exactly the given items. A section that is not given stays as it is. The old items of a replaced section are deleted for good, with no trash.",
                  schema(json!({ "note": note, "text": { "type": "string" }, "sections": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "object", "properties": { "title": { "type": "string" }, "data": { "type": "object" } }, "required": ["title", "data"] } } } }), &["text", "sections"]), false),
+            tool("put_rules", "Writes the rules note of one game of nyx24 (the Nyktikon) in one change (F130). text is the note text: the title (Nyktikon: GAME), the tag #nyx24/rules and a short summary. seasons is a list of blocks of type rules, one for each season, each the JSON of a block ```nyx24 that must fit the schema: type rules, game, season, constants and the other fields of the guide. A season is there at most once in one call, and one call takes at most 100 seasons. Each season is one top item with the title line NAME (SEASON). Without note the tool makes a new rules note; with note it changes that rules note: the text, and the item of each given season gets the new block in place. A season that the note does not have is added at the end. A season that is not given stays as it is.",
+                 schema(json!({ "note": note, "text": { "type": "string" }, "seasons": { "type": "array", "maxItems": MAX_RULES_SEASONS, "items": { "type": "object", "description": "The JSON of a block of type rules" } } }), &["text", "seasons"]), false),
             tool("delete_item", "Moves an item of a note, with its items, to the trash. The user can restore it.",
                  schema(json!({ "note": note, "item": id }), &["note", "item"]), false),
             tool("take_request", "Takes the open help request of a note, so that no other agent works on it. Gives the request and the note. Then do the work with the other tools, and call finish_request.",
@@ -1040,6 +1042,12 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
             }
             put_profile(backend, args)
         }
+        "put_rules" => {
+            if !rights.write {
+                return Err(Error::Denied("the connection cannot write".into()));
+            }
+            put_rules(backend, args)
+        }
         "guide" => Ok(json!({ "content": [{ "type": "text", "text": GUIDE }], "isError": false })),
         "create_note" if rights.create => {
             let ai = for_ai(args)?;
@@ -1049,8 +1057,8 @@ fn run(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value> {
             };
             let text = &tidy_text(arg_text(args, "text")?)?;
             let text = &if ai { chaoz_core::markdown::mark_ai_tasks(text, "") } else { text.clone() };
-            // A new profile note of nyx24 (F123): its blocks fit the schema too.
-            let lines = if chaoz_core::markdown::tags(text).iter().any(|t| t.eq_ignore_ascii_case(gamedata::PROFILE_TAG) || t.to_ascii_lowercase().starts_with("nyx24/profile/")) {
+            // A new profile note (F123) or rules note (F130) of nyx24: its blocks fit the schema too.
+            let lines = if has_tag(text, gamedata::PROFILE_TAG) || has_tag(text, gamedata::RULES_TAG) {
                 let mut lines = lines;
                 for l in &mut lines {
                     l.text = gamedata::expand_inline(&l.text);
@@ -1123,7 +1131,7 @@ fn profile_sections(args: &Value) -> Result<Vec<(&'static str, Vec<String>)>> {
 /// `put_profile` (F129): the profile note of one character, made or changed in one change.
 fn put_profile(backend: &dyn Backend, args: &Value) -> Result<Value> {
     let text = tidy_text(arg_text(args, "text")?)?;
-    if !chaoz_core::markdown::tags(&text).iter().any(|t| t.eq_ignore_ascii_case(gamedata::PROFILE_TAG) || t.to_ascii_lowercase().starts_with("nyx24/profile/")) {
+    if !has_tag(&text, gamedata::PROFILE_TAG) {
         return Err(Error::Invalid(format!("text: a profile note has the tag #{}", gamedata::PROFILE_TAG)));
     }
     let sections = profile_sections(args)?;
@@ -1171,6 +1179,93 @@ fn put_profile(backend: &dyn Backend, args: &Value) -> Result<Value> {
             }
         }
         Ok(json!({ "id": note.to_string(), "created": false, "sections": sections.len(), "items": items }))
+    })
+}
+
+/// True if the text has the tag, or a tag below it.
+fn has_tag(text: &str, base: &str) -> bool {
+    let below = format!("{base}/");
+    chaoz_core::markdown::tags(text).iter().any(|t| t.eq_ignore_ascii_case(base) || t.to_ascii_lowercase().starts_with(&below))
+}
+
+/// The most seasons that one call of `put_rules` writes.
+pub const MAX_RULES_SEASONS: usize = 100;
+
+/// The seasons of a call of `put_rules`, checked: each one a block of type rules, each season
+/// once. Gives the season and the text of its item (a title line and one block ```nyx24).
+fn rules_seasons(args: &Value) -> Result<Vec<(String, String)>> {
+    let list = args.get("seasons").and_then(Value::as_array).ok_or_else(|| Error::Invalid("seasons is necessary: a list of blocks of type rules".into()))?;
+    if list.len() > MAX_RULES_SEASONS {
+        return Err(Error::Invalid(format!("seasons: at most {MAX_RULES_SEASONS} in one call")));
+    }
+    let mut out: Vec<(String, String)> = Vec::with_capacity(list.len());
+    for (i, data) in list.iter().enumerate() {
+        if !data.is_object() {
+            return Err(Error::Invalid(format!("seasons[{i}]: necessary, a JSON object")));
+        }
+        if data.get("type").and_then(Value::as_str) != Some("rules") {
+            return Err(Error::Invalid(format!("seasons[{i}]: field type: necessary, rules")));
+        }
+        gamedata::check_block(data).map_err(|e| Error::Invalid(format!("seasons[{i}]: {e}")))?;
+        let season = data["season"].as_str().unwrap_or_default().trim().to_string();
+        if season.is_empty() {
+            return Err(Error::Invalid(format!("seasons[{i}]: field season: not empty")));
+        }
+        if out.iter().any(|(s, _)| *s == season) {
+            return Err(Error::Invalid(format!("seasons[{i}]: the season {season} is there twice")));
+        }
+        let name = data.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&season);
+        let title: String = format!("{name} ({season})").chars().filter(|c| !c.is_control()).take(200).collect();
+        let json = serde_json::to_string(data).map_err(|e| Error::Other(e.to_string()))?;
+        out.push((season, format!("{title}\n{}\n{json}\n```", gamedata::FENCE)));
+    }
+    Ok(out)
+}
+
+/// The season of a top item of a rules note: the season of its first block, if that block is
+/// valid and of type rules.
+fn season_of(text: &str) -> Option<String> {
+    let b = gamedata::block(text)?;
+    if b["type"] != "rules" {
+        return None;
+    }
+    Some(b["season"].as_str()?.trim().to_string())
+}
+
+/// `put_rules` (F130): the rules note of one game, made or changed in one change.
+fn put_rules(backend: &dyn Backend, args: &Value) -> Result<Value> {
+    let text = tidy_text(arg_text(args, "text")?)?;
+    if !has_tag(&text, gamedata::RULES_TAG) {
+        return Err(Error::Invalid(format!("text: a rules note has the tag #{}", gamedata::RULES_TAG)));
+    }
+    let seasons = rules_seasons(args)?;
+    let Some(note) = arg_id(args, "note")? else {
+        let lines: Vec<OutlineLine> = seasons.iter().map(|(_, t)| OutlineLine { depth: 0, text: t.clone(), state: State::None }).collect();
+        let id = backend.create(&text, &lines)?;
+        return Ok(json!({ "id": id.to_string(), "created": true, "seasons": seasons.len() }));
+    };
+    backend.change(note, "put_rules", &mut |s| {
+        if s.note_of(note)? != Some(note) || !s.is_rules(note)? {
+            return Err(Error::Invalid(format!("put_rules changes only a rules note of nyx24: a note with the tag #{}", gamedata::RULES_TAG)));
+        }
+        s.save_text(note, TextChange::Replace(&text))?;
+        let mut have: Vec<(String, ItemId)> = Vec::new();
+        for id in s.children(note)? {
+            if let Some(season) = season_of(&s.get(id)?.text)
+                && !have.iter().any(|(x, _)| *x == season)
+            {
+                have.push((season, id));
+            }
+        }
+        for (season, t) in &seasons {
+            match have.iter().find(|(x, _)| x == season) {
+                Some((_, id)) => s.save_text(*id, TextChange::Replace(t))?,
+                None => {
+                    s.create(Position::LastIn(note), t)?;
+                }
+            }
+        }
+        Ok(json!({ "id": note.to_string(), "created": false, "seasons": seasons.len() }))
     })
 }
 
@@ -1308,10 +1403,11 @@ fn change(s: &mut Store, note: ItemId, tool: &str, args: &Value) -> Result<Value
         return Err(Error::Invalid("the note is not a note in the list, for example it is in the trash".into()));
     }
     // A profile note of nyx24 (F123): each block ```nyx24 must fit the schema, and a new item of
-    // a slot moves the old one under History.
+    // a slot moves the old one under History. A rules note (F130): the blocks fit the schema too.
     let profile = s.is_profile(note)?;
+    let rules = s.is_rules(note)?;
     let game = |text: String| -> Result<String> {
-        if !profile {
+        if !profile && !rules {
             return Ok(text);
         }
         let text = gamedata::expand_inline(&text);

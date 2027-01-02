@@ -184,7 +184,10 @@ screenshots. Older versions of nyx24 uploaded the crops to the inbox note (`#nyx
 an agent in Claude or ChatGPT parsed each capture and then deleted it for good: the image leaves
 the server, and the trash does not keep it. A capture that nobody parses goes after 14 days. The
 nyx24 service can also delete the captures that an agent marked done (F126), and read the profile
-notes to show the character sheet in the nyx24 app (F128). The sync does not put the images of the inbox on your devices: Sync Images in the inbox of
+notes to show the character sheet in the nyx24 app (F128). The rules of the seasons of each game,
+the Nyktikon of nyx24 with its damage formulas and constants, are in a rules note
+(`#nyx24/rules`): the app writes them with the tool `put_rules`, and an agent researches a new
+season on the web and saves it there for the app (F130). The sync does not put the images of the inbox on your devices: Sync Images in the inbox of
 Game Builds, or Note › Sync Images on the Mac, gets them (F127). To connect nyx24, open Settings › AI Endpoints and make the nyx24 endpoint.
 Give its token to the nyx24 service, and connect Claude and ChatGPT to its address with OAuth
 (F125, docs/server.md).

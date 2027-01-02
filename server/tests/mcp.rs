@@ -598,11 +598,11 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     let service = res.json::<Value>().await?["token"].as_str().unwrap().to_string();
     assert!(service.starts_with("chaoz_mcp_"));
 
-    // The service: four tools, the inbox; the profiles only to read.
+    // The service: six tools, the inbox, the profiles and the rules.
     let (_, _, list, _) = post(&h2, &server, &path, &service, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
     let mut names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(names, ["add_captures", "delete_captures", "index", "put_profile", "read_note"], "{list}");
+    assert_eq!(names, ["add_captures", "delete_captures", "index", "put_profile", "put_rules", "read_note"], "{list}");
     let png = [&b"\x89PNG\r\n\x1a\n"[..], &[7u8; 64][..]].concat();
     let caps = json!([{ "text": { "phash": "aa", "kind": "item" }, "data": chaoz_mcp::base64(&png) }]);
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": inbox.to_string(), "captures": caps }))).await;
@@ -633,6 +633,26 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     assert_eq!(out["result"]["isError"], true, "the service writes no inbox with put_profile: {out}");
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_profile", json!({ "note": diary.to_string(), "text": "Diary\n#nyx24/profile", "sections": {} }))).await;
     assert_eq!(out["result"]["isError"], true, "the service writes no other note: {out}");
+    // The service writes and reads the rules of the seasons (F130), and only a rules note.
+    let season = json!({ "type": "rules", "game": "Diablo IV", "season": "s12", "name": "Season of Slaughter",
+        "constants": { "main_stat_per_point": 0.001, "base_crit_chance": 5, "base_crit_damage": 50, "crit_chance_cap": 100, "vulnerable_base": 20,
+            "overpower_chance": 3, "overpower_base": 50, "armor_cap": 9230, "armor_max_dr": 85, "resist_cap": 70 } });
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_rules", json!({ "text": "Nyktikon: Diablo IV\n#nyx24/rules", "seasons": [season] }))).await;
+    assert_eq!(out["result"]["structuredContent"]["created"], true, "{out}");
+    let rules = out["result"]["structuredContent"]["id"].as_str().unwrap().to_string();
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_rules", json!({ "note": rules, "text": "Nyktikon: Diablo IV\n#nyx24/rules\n\nResearched", "seasons": [season] }))).await;
+    assert_eq!(out["result"]["structuredContent"]["created"], false, "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("index", json!({ "tag": "nyx24/rules" }))).await;
+    let titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Nyktikon: Diablo IV"], "{out}");
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("read_note", json!({ "note": rules }))).await;
+    assert!(out["result"]["structuredContent"]["items"][0]["text"].as_str().unwrap().starts_with("Season of Slaughter (s12)\n```nyx24"), "{out}");
+    for other in [profile.to_string(), inbox.to_string(), diary.to_string()] {
+        let (_, _, out, _) = post(&h2, &server, &path, &service, &call("put_rules", json!({ "note": other, "text": "x\n#nyx24/rules", "seasons": [] }))).await;
+        assert_eq!(out["result"]["isError"], true, "the service writes no other note with put_rules: {out}");
+    }
+    let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": rules, "captures": caps }))).await;
+    assert_eq!(out["result"]["isError"], true, "the service adds no capture to a rules note: {out}");
     let (_, _, out, _) = post(&h2, &server, &path, &service, &call("add_captures", json!({ "note": profile.to_string(), "captures": caps }))).await;
     assert_eq!(out["result"]["isError"], true, "the service adds no capture to a profile: {out}");
     for (tool, args) in [("change_text", json!({ "note": profile.to_string(), "text": "x #nyx24/profile" })), ("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true })), ("search", json!({ "query": "Lyra" }))] {
@@ -647,7 +667,7 @@ async fn the_nyx24_preset_gives_the_service_the_inbox_and_the_agents_the_scope()
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("list_notes", json!({}))).await;
     let mut titles: Vec<&str> = out["result"]["structuredContent"]["notes"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap()).collect();
     titles.sort();
-    assert_eq!(titles, ["Barb: Brak", "Sorc: Lyra", "nyx24 inbox"], "{out}");
+    assert_eq!(titles, ["Barb: Brak", "Nyktikon: Diablo IV", "Sorc: Lyra", "nyx24 inbox"], "{out}");
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("read_note", json!({ "note": diary.to_string() }))).await;
     assert_eq!(out["result"]["isError"], true);
     let (_, _, out, _) = post(&h2, &server, &path, &agent, &call("check_item", json!({ "note": inbox.to_string(), "item": capture, "done": true }))).await;
